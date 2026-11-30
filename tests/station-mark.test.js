@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stationMark, stationProblem, STATION_MIN, STATION_MAX, newGame } from '../public/empire-rules.js';
+import { outOfRange, stationMark, stationProblem, STATION_MIN, STATION_MAX, newGame } from '../public/empire-rules.js';
 
 test('a click where the captain points is nudged into the band a course may occupy', () => {
   // Inside the world: pushed out along its own bearing.
@@ -23,4 +23,22 @@ test('the nudged mark always satisfies the rule that refuses a bad one', () => {
   for (const point of [{ x: 0, y: 0, z: 0 }, { x: 500, y: 900, z: -300 }, { x: 90000, y: 0, z: 0 }, { x: 12000, y: 0, z: -15000 }]) {
     assert.equal(stationProblem(state, 0, { fleet: fleet.id, to: stationMark(point) }), null, `a click at ${JSON.stringify(point)} flies`);
   }
+});
+
+test('a mark past the rim is out of range, and one on the rim is not', () => {
+  // The indicator draws the point the pointer is on, not the nudged one: a mark beyond the rim
+  // has to be readable as "cannot fly there", so the rule is asked about the raw point.
+  assert.equal(outOfRange({ x: STATION_MAX, y: 0, z: 0 }), false);
+  assert.equal(outOfRange({ x: STATION_MAX + 1, y: 0, z: 0 }), true);
+  assert.equal(outOfRange({ x: 0, y: 0, z: -(STATION_MAX + 500) }), true);
+  // Height counts: a mark straight up is as far out as one across the plane.
+  assert.equal(outOfRange({ x: 0, y: STATION_MAX + 10, z: 0 }), true);
+  assert.equal(outOfRange({ x: 0, y: 0, z: 0 }), false);
+  // The very same points are refused by the rule that protects the order path.
+  const state = newGame({ seed: 3, seats: ['Me', 'Rival'], human: [true, false] });
+  const fleet = state.fleets.find((entry) => entry.seat === 0 && entry.ships.length);
+  assert.match(
+    stationProblem(state, 0, { fleet: fleet.id, to: { x: 0, y: 0, z: -(STATION_MAX + 500) } }),
+    /outside the sector/,
+  );
 });

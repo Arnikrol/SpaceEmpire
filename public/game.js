@@ -13,7 +13,7 @@
 import {
   ERAS, PLANET_TYPES, SHIPS,
   beltOf, buildOptions, canAdvance, capacityOf, eraMilestones, findPath, hasShipyard, militiaOf, miningYield, popCap,
-  coursePoint, seatOf, seatYields, stationMark, stationProblem, stationTurns, systemYield, systemOf,
+  coursePoint, outOfRange, seatOf, seatYields, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
 } from './empire-rules.js';
 import { createStarMap } from './map3d.js';
 import { createBattleView } from './battle3d.js';
@@ -390,7 +390,7 @@ function queueAdvance() {
   sendOrders();
 }
 
-async function endTurn(undo = false) {
+async function endTurn(undo = false, { quiet = false } = {}) {
   if (!session || !game || ui.busy) return;
   ui.busy = true;
   try {
@@ -405,7 +405,9 @@ async function endTurn(undo = false) {
     game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
     ui.orders = syncOrders(answer.state, answer.seat);
     ui.fleet = null;
-    render();
+    // A quiet turn is spent without a repaint: the console is flying a course, and the scene
+    // must not jump to the server's half-way position between one turn and the next.
+    if (!quiet) render();
     if (answer.resolved) note(`Turn ${game.turn} begins.`, 'ok');
   } catch (error) {
     note(error.message, 'warn');
@@ -437,6 +439,7 @@ function ensureBattleView() {
     onGround: onBattleGround,
     onMarquee: onBattleMarquee,
     onCourse: onBattleCourse,
+    onCoursePoint: onSectorCourse,
   });
   // The target bracket is a DOM overlay, so it is placed from the same frame the hulls move on.
   battleView.onFrame(updateTargetMarker);
@@ -564,6 +567,48 @@ function animateFlight(systemId, fleet, to) {
   return battleView.fly(ids, to);
 }
 
+/**
+ * What a point in the sector means for the fleet in hand: the mark a click would fly to, and
+ * whether the rule allows it. A point past the sector's rim is *out of range* — it is drawn red
+ * and refused by name, because a course the captain cannot fly must not look like one he can.
+ * A point closer than the near band is nudged out along its own bearing and still flies, which is
+ * what keeps a click next to the world from being a wasted click.
+ */
+function courseVerdict(point) {
+  const fleet = game?.state ? markedFleet(game.state) : null;
+  if (!fleet) {
+    return {
+      fleet: null,
+      to: point,
+      ok: false,
+      reason: 'Mark a hull in the sector (or pick a fleet in the panel), then click where it should fly.',
+    };
+  }
+  const radius = Math.hypot(point.x, point.y ?? 0, point.z);
+  if (outOfRange(point)) {
+    return {
+      fleet,
+      to: point,
+      ok: false,
+      reason: `Out of range — the sector ends at ${STATION_MAX} u and that mark is ${Math.round(radius)} u out.`,
+    };
+  }
+  const to = stationMark(point);
+  const problem = stationProblem(game.state, game.seat, { fleet: fleet.id, to });
+  return { fleet, to, ok: !problem, reason: problem };
+}
+
+/** The pointer over a peaceful sector: draw the course it would fly, green or red. */
+function onSectorCourse(point) {
+  if (!game?.state || game.state.battle || !ui.sector) return;
+  const verdict = courseVerdict(point);
+  if (!verdict.fleet) {
+    battleView?.hideCourse();
+    return;
+  }
+  battleView?.showCourse({ fleet: verdict.fleet.id, to: verdict.to, ok: verdict.ok });
+}
+
 /** A click on bare space: a course to that mark in three dimensions, or the bearing to swing to. */
 async function onBattleGround(point) {
   // Peacetime: with no fight on, a click in the sector lays a course for the selected fleet.
@@ -571,34 +616,36 @@ async function onBattleGround(point) {
   // distance costs, and the console draws them gliding rather than blinking across.
   if (game?.state && !game.state.battle) {
     if (ui.busy) return;
-    const fleet = markedFleet(game.state);
-    if (!fleet) {
-      setHint('Mark a hull in the sector (or pick a fleet in the panel), then click where it should fly.');
+    const verdict = courseVerdict(point);
+    if (!verdict.ok) {
+      setHint(verdict.reason);
       return;
     }
-    const to = stationMark(point);
-    const problem = stationProblem(game.state, game.seat, { fleet: fleet.id, to });
-    if (problem) {
-      setHint(problem);
-      return;
-    }
+    const { fleet, to } = verdict;
     ui.orders.station = [...(ui.orders.station ?? []), { fleet: fleet.id, to }];
     const turns = stationTurns(fleet.station, to);
     render();
     // The course has to reach the server, or End turn flies nothing. `sendOrders` refuses while
     // the console is busy, so the flight takes the lock only after the order is on the wire.
     await sendOrders();
-    // The click flies the course in front of the captain: the hulls swing onto the bearing,
-    // light their drives and travel to the mark, and only then are the turns spent — nothing
-    // blinks across the sector. The lock is held only for the flight itself: `endTurn` takes it
-    // for the turn, and would refuse if it were still held here.
     ui.busy = true;
     try {
+      // The dots stay for the whole flight, so the hulls are always seen on the line they were
+      // sent down.
+      battleView?.showCourse({ fleet: fleet.id, to, ok: true, locked: true });
       await animateFlight(ui.selected, fleet, to);
+      // Hold the hulls where the flight left them while the turns are spent: the server walks
+      // the fleet to the mark underneath, and a repaint in between must not show it half-way.
+      battleView?.pin(fleet.id);
     } finally {
       ui.busy = false;
     }
-    for (let flown = 0; flown < Math.max(1, turns); flown += 1) await endTurn(false);
+    // The turns are spent quietly: a repaint between them would put the hulls back at the
+    // server's interpolated positions, which is exactly the teleport the captain must not see.
+    for (let flown = 0; flown < Math.max(1, turns); flown += 1) await endTurn(false, { quiet: true });
+    battleView?.hideCourse(true);
+    battleView?.unpin();
+    render();
     setHint(`Course flown — ${fleet.ships.length} hull${fleet.ships.length === 1 ? "" : "s"} on the mark after ${turns} turn${turns === 1 ? "" : "s"}.`);
     return;
   }
@@ -1438,6 +1485,7 @@ $('battle-close').addEventListener('click', () => {
   ui.sector = false;
   ui.sectorHint = false;
   ui.skill = null;
+  battleView?.hideCourse(true);
   render();
 });
 
@@ -1489,6 +1537,14 @@ window.addEventListener('keydown', (event) => {
       const { fleet, point } = aimed();
       const yaw = Math.round((((ui.courseYaw ?? 0) * 180) / Math.PI + 360) % 360);
       const pitch = Math.round(((ui.coursePitch ?? 0) * 180) / Math.PI);
+      // The director draws its course the same way the pointer does, so the captain can see the
+      // line and its range while steering rather than only after Enter.
+      if (fleet) {
+        const ok = !stationProblem(game.state, game.seat, { fleet: fleet.id, to: point });
+        battleView?.showCourse({ fleet: fleet.id, to: point, ok });
+      } else {
+        battleView?.hideCourse();
+      }
       setHint(`${fleet ? `${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : 'No fleet picked'} · course ${yaw}° ${pitch >= 0 ? '+' : ''}${pitch}° ${(ui.courseDistance ?? 14000) / 1000}k u → ${Math.round(point.x)}, ${Math.round(point.y)}, ${Math.round(point.z)} — Enter flies it, [ ] distance, arrows steer.${extra}`);
     };
     const step = { ArrowLeft: ['yaw', -Math.PI / 18], ArrowRight: ['yaw', Math.PI / 18], ArrowUp: ['pitch', Math.PI / 24], ArrowDown: ['pitch', -Math.PI / 24] }[event.key];
@@ -1513,9 +1569,24 @@ window.addEventListener('keydown', (event) => {
       if (problem) { setHint(problem); return; }
       ui.orders.station = [...(ui.orders.station ?? []), { fleet: fleet.id, to: point }];
       const turns = stationTurns(fleet.station, point);
-      setHint(`Course laid — ${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'} fly there in ${turns} turn${turns === 1 ? '' : 's'} (end the turn to fly it).`);
       render();
-      sendOrders();
+      // Enter flies the course the director drew: the same flight and the same quiet turns a
+      // click takes, so steering with the arrows never teleports either.
+      sendOrders().then(async () => {
+        ui.busy = true;
+        try {
+          battleView?.showCourse({ fleet: fleet.id, to: point, ok: true, locked: true });
+          await animateFlight(ui.selected, fleet, point);
+          battleView?.pin(fleet.id);
+        } finally {
+          ui.busy = false;
+        }
+        for (let flown = 0; flown < Math.max(1, turns); flown += 1) await endTurn(false, { quiet: true });
+        battleView?.hideCourse(true);
+        battleView?.unpin();
+        render();
+        setHint(`Course flown — ${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'} on the mark after ${turns} turn${turns === 1 ? '' : 's'}.`);
+      });
       event.preventDefault();
       return;
     }
@@ -1549,6 +1620,7 @@ window.addEventListener('keydown', (event) => {
   ui.sector = false;
   ui.sectorHint = false;
   ui.skill = null;
+  battleView?.hideCourse(true);
   render();
 });
 
@@ -2065,6 +2137,18 @@ window.__empire = {
   /** Where every drawn hull sits right now, parked or flying — for the console probe. */
   poses() {
     return battleView?.poses() ?? [];
+  },
+  /** The course indicator: shown or not, its colour, how many dots, and the mark. */
+  course() {
+    return battleView?.course() ?? null;
+  },
+  /** Draw the course the console would draw to a point, and say whether the rule allows it. */
+  aim(point) {
+    const verdict = courseVerdict(point);
+    if (verdict.fleet) {
+      battleView?.showCourse({ fleet: verdict.fleet.id, to: verdict.to, ok: verdict.ok });
+    }
+    return { ok: verdict.ok, reason: verdict.reason ?? null, to: verdict.to };
   },
   /** Fly a fleet to a mark exactly as a click on space does, and wait for the hulls to land. */
   fly(fleetId, point) {

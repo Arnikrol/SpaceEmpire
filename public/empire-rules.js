@@ -712,6 +712,15 @@ export function stationMark(point) {
   return { x: Math.round(x * scale), y: Math.round(y * scale), z: Math.round(z * scale) };
 }
 
+/**
+ * Is that point past the rim of a sector? A course cannot end outside `STATION_MAX`, so a mark
+ * out there is *out of range* rather than a course the console would quietly shorten — the
+ * indicator draws it red and the click refuses it by name.
+ */
+export function outOfRange(point) {
+  return Math.hypot(Number(point?.x) || 0, Number(point?.y) || 0, Number(point?.z) || 0) > STATION_MAX;
+}
+
 export function stationProblem(state, seatId, order) {
   const fleet = state.fleets.find((entry) => entry.id === order?.fleet);
   if (!fleet) return 'No such fleet.';

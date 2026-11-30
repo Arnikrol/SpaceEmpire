@@ -257,7 +257,7 @@ function proceduralHull(type, colour, length = 100) {
   return group;
 }
 
-export function createBattleView({ canvas, container, onPick, onGround, onMarquee, onCourse } = {}) {
+export function createBattleView({ canvas, container, onPick, onGround, onMarquee, onCourse, onCoursePoint } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x04070e, 1);
@@ -671,6 +671,59 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   const markRings = new THREE.Group();
   scene.add(markRings);
 
+  /**
+   * The course indicator: a row of small dots from every hull of the fleet to the mark, and a
+   * ring on the mark itself. It is the connection the captain aims with — and it is red the
+   * moment the point it points at is one the rule would refuse, so "out of range" is something
+   * the eye sees before the click, not a sentence afterwards.
+   */
+  const COURSE_OK = 0x9fe8ff;
+  const COURSE_NO = 0xff4d5f;
+  const courseGroup = new THREE.Group();
+  courseGroup.visible = false;
+  scene.add(courseGroup);
+  /**
+   * A round dot: `Points` draws squares without a map, and a course made of squares reads as a
+   * row of debris rather than a flight path.
+   */
+  const courseDot = (() => {
+    const size = 64;
+    const tile = document.createElement('canvas');
+    tile.width = size;
+    tile.height = size;
+    const ctx = tile.getContext('2d');
+    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    gradient.addColorStop(0, 'rgba(255,255,255,1)');
+    gradient.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+    const texture = new THREE.CanvasTexture(tile);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  })();
+  const courseDots = new THREE.Points(
+    new THREE.BufferGeometry(),
+    new THREE.PointsMaterial({
+      color: COURSE_OK,
+      map: courseDot,
+      size: 7 * SECTOR_SCALE,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    }),
+  );
+  const courseRing = new THREE.Mesh(
+    new THREE.RingGeometry(9 * SECTOR_SCALE, 12 * SECTOR_SCALE, 40),
+    new THREE.MeshBasicMaterial({ color: COURSE_OK, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+  );
+  courseRing.rotation.x = -Math.PI / 2;
+  courseGroup.add(courseDots, courseRing);
+  /** A course held for the length of a flight: the pointer leaving the canvas does not erase it. */
+  let courseLocked = false;
+  let courseKey = '';
+
   /** The rubber band the pointer drags: a DOM box over the canvas, not a mesh. */
   const marquee = document.createElement('div');
   marquee.className = 'marquee';
@@ -687,6 +740,28 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
    */
   const flights = new Map();
   let flightWaiters = [];
+  /**
+   * Hulls held where the eye last saw them. A course is flown to the mark and then the turns are
+   * spent underneath; the server walks the fleet to the mark over those turns, so a repaint
+   * between them would show a hull half-way back — the teleport this whole model exists to
+   * avoid. The console pins the fleet for that window and unpins when the server has caught up.
+   */
+  const pinned = new Map();
+
+  /** Hold a fleet exactly where it is drawn now, whatever a repaint is told. */
+  function pinFleet(fleetId) {
+    for (const [id, node] of nodes) {
+      if (String(id).split('-')[0] !== String(fleetId)) continue;
+      pinned.set(id, {
+        x: node.base.x,
+        y: node.base.y,
+        z: node.base.z,
+        yaw: node.base.yaw,
+        pitch: node.base.pitch,
+        roll: node.base.roll ?? 0,
+      });
+    }
+  }
 
   /** Put a hull where its course has flown it to, so a redraw cannot undo a flight. */
   function applyFlight(shipId, node) {
@@ -708,6 +783,63 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     const waiters = flightWaiters;
     flightWaiters = [];
     for (const resolve of waiters) resolve();
+  }
+
+  /**
+   * Draw the course a captain is aiming: a dot every few hundred units from each hull of the
+   * fleet to the mark, and a ring where it ends. `ok` is the rule's verdict — a refused point is
+   * drawn red, so range is read while aiming instead of learned from a refusal.
+   *
+   * The geometry is rebuilt only when the mark or the verdict actually changes: a pointer at
+   * sixty frames a second would otherwise reallocate a buffer a frame.
+   */
+  function showCourse({ fleet = null, to = null, ok = true, locked = false } = {}) {
+    courseLocked = Boolean(locked);
+    if (!fleet || !to) {
+      hideCourse();
+      return;
+    }
+    const key = `${fleet}|${Math.round(to.x)}|${Math.round(to.y ?? 0)}|${Math.round(to.z)}|${ok ? 1 : 0}`;
+    if (key === courseKey) {
+      courseGroup.visible = true;
+      return;
+    }
+    courseKey = key;
+    const positions = [];
+    const step = 520;
+    for (const [id, node] of nodes) {
+      if (String(id).split('-')[0] !== String(fleet)) continue;
+      const from = node.base;
+      const span = Math.hypot(to.x - from.x, (to.y ?? 0) - from.y, to.z - from.z);
+      const count = Math.max(2, Math.min(90, Math.round(span / step)));
+      for (let i = 1; i < count; i += 1) {
+        const t = i / count;
+        positions.push(
+          from.x + (to.x - from.x) * t,
+          from.y + ((to.y ?? 0) - from.y) * t,
+          from.z + (to.z - from.z) * t,
+        );
+      }
+    }
+    if (!positions.length) {
+      hideCourse();
+      return;
+    }
+    courseDots.geometry.dispose();
+    courseDots.geometry = new THREE.BufferGeometry();
+    courseDots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    courseDots.material.color.set(ok ? COURSE_OK : COURSE_NO);
+    courseRing.position.set(to.x, to.y ?? 0, to.z);
+    courseRing.material.color.set(ok ? COURSE_OK : COURSE_NO);
+    courseGroup.visible = true;
+  }
+
+  /** Put the course away — unless it is held for a flight and the caller is only the pointer. */
+  function hideCourse(force = false) {
+    if (courseLocked && !force) return;
+    courseLocked = false;
+    courseKey = '';
+    courseGroup.visible = false;
   }
   const models = new Map(); // hull type -> loaded scene
   const planetMeshes = new Map(); // planet type -> meshes from the manifest's planet file
@@ -1307,8 +1439,11 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
       };
       nodes.set(ship.id, node);
       // A redraw in the middle of a course must not put the hull back where the server last
-      // said it was: the flight owns the pose until it lands.
+      // said it was: the flight owns the pose until it lands, and a pinned fleet is held at the
+      // pose the captain already watched it reach.
       applyFlight(ship.id, node);
+      const hold = pinned.get(ship.id);
+      if (hold) Object.assign(node.base, hold);
       poseNode(node);
       updatePlume(node);
       // Build this hull's shield shell now, on the order that caused the redraw, rather than
@@ -1624,6 +1759,23 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   }
 
   /**
+   * The same ray, without the arena's own clamp: the course indicator has to be able to point
+   * *past* the rim, or "out of range" could never be drawn. The plane is the marked hull's own,
+   * so the dots end exactly where the click will lay the course.
+   */
+  function rawPoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const ship = battle?.ships.find((entry) => entry.id === selectedShip) ?? null;
+    const planeY = ship ? (Number(ship.y) || 0) : 0;
+    const hitPoint = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY), hitPoint)) return null;
+    return { x: Math.round(hitPoint.x), y: planeY, z: Math.round(hitPoint.z) };
+  }
+
+  /**
    * A turn is an attitude, not a place: its mark may lie above or below the reference plane,
    * so it keeps the camera-facing plane through the hull. The nose swings toward that bearing
    * in three dimensions; no burn follows it.
@@ -1857,6 +2009,20 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
     const overShip = raycaster.intersectObjects([...nodes.values()].map((node) => node.hit), false)[0];
+    // A peaceful sector has no skills: the pointer draws the course instead. The console owns
+    // the rule (a course has a band it may occupy), so the view only says where the ray landed.
+    // A hull under the pointer does not put the line away — a course is aimed *from* one, and a
+    // line that blinks out whenever the pointer crosses its own fleet is unreadable.
+    if (battle.kind === 'sector') {
+      if (!marked.size) {
+        hideCourse();
+        return;
+      }
+      const spot = rawPoint(event);
+      if (spot) onCoursePoint?.(spot);
+      else hideCourse();
+      return;
+    }
     const ship = battle.ships.find((entry) => entry.id === selectedShip);
     if (overShip) {
       const target = battle.ships.find((entry) => entry.id === overShip.object.userData.shipId);
@@ -1872,7 +2038,10 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     if (point) showMovePreview(ship, point, battle.ap?.[ship.seat] ?? 0, armed.kind);
     else hidePreview();
   });
-  canvas.addEventListener('pointerleave', hidePreview);
+  canvas.addEventListener('pointerleave', () => {
+    hidePreview();
+    hideCourse();
+  });
   canvas.addEventListener('pointercancel', (event) => {
     if (panDrag?.pointerId === event.pointerId) panDrag = null;
     if (courseDrag?.pointerId === event.pointerId) courseDrag = null;
@@ -2147,6 +2316,23 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
         yaw: Number(flight.yaw.toFixed(3)),
         roll: Number(flight.roll.toFixed(3)),
       }));
+    },
+    /** The course indicator: dots from the fleet to the mark, red when the rule would refuse it. */
+    showCourse,
+    hideCourse,
+    /** Hold a fleet where it is drawn, and let go once the server has caught up with it. */
+    pin: pinFleet,
+    unpin() {
+      pinned.clear();
+    },
+    /** The course indicator's own state, for the console probe. */
+    course() {
+      return {
+        shown: courseGroup.visible,
+        colour: `#${courseDots.material.color.getHexString()}`,
+        dots: courseDots.geometry.getAttribute('position')?.count ?? 0,
+        to: courseRing.position.toArray().map((value) => Math.round(value)),
+      };
     },
     /** Where every drawn hull sits right now, parked or flying — for the console probe. */
     poses() {
