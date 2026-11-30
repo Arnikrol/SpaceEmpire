@@ -30,6 +30,7 @@ import { boxOf, hullsInBox } from './selection.js';
 import { createCombatVfx } from './vfx-combat.js';
 import { PLUME_ART } from './plume-art.js';
 import { plumeFor } from './plume-thrust.js';
+import { planFlight, stepFlight } from './flight-model.js';
 
 const SEAT_FALLBACK = { 0: 0x4fd1c5, 1: 0xf56565, 2: 0xecc94b, 3: 0xa78bfa };
 
@@ -192,7 +193,7 @@ function poseNode(node, pose = null) {
   const base = node.base;
   if (!base) return;
   const p = pose ?? { side: 0, lift: 0, fore: 0, pitch: 0, roll: 0, yaw: 0 };
-  poseHull(node.fitted, base.yaw + p.yaw, base.pitch + p.pitch, p.roll);
+  poseHull(node.fitted, base.yaw + p.yaw, base.pitch + p.pitch, (base.roll ?? 0) + p.roll);
   const nose = forwardOf({ yaw: base.yaw, pitch: base.pitch });
   const deck = upOf({ yaw: base.yaw, pitch: base.pitch });
   const forward = new THREE.Vector3(nose.x, nose.y, nose.z).normalize();
@@ -679,6 +680,35 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const nodes = new Map(); // ship id -> { group, mesh }
+  /**
+   * The courses being flown right now: ship id -> the flight `planFlight` planned. The frame
+   * loop advances them, so a hull moves on the drive's own terms — nose onto the bearing, then
+   * thrust — and the plume burns as hard as the throttle it is given.
+   */
+  const flights = new Map();
+  let flightWaiters = [];
+
+  /** Put a hull where its course has flown it to, so a redraw cannot undo a flight. */
+  function applyFlight(shipId, node) {
+    const flight = flights.get(shipId);
+    if (!flight) return false;
+    node.base.x = flight.x;
+    node.base.y = flight.y;
+    node.base.z = flight.z;
+    node.base.yaw = flight.yaw;
+    node.base.pitch = flight.pitch;
+    node.base.roll = flight.roll;
+    node.throttle = flight.throttle;
+    return true;
+  }
+
+  /** Every course that was flying has landed: answer the captains waiting on them. */
+  function settleFlights() {
+    if (flights.size) return;
+    const waiters = flightWaiters;
+    flightWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
   const models = new Map(); // hull type -> loaded scene
   const planetMeshes = new Map(); // planet type -> meshes from the manifest's planet file
   let battle = null;
@@ -1271,11 +1301,14 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
         plume,
         length,
         throttle: 0,
-        base: { x: ship.x, y: ship.y, z: ship.z, yaw: Number(ship.yaw) || 0, pitch: Number(ship.pitch) || 0 },
+        base: { x: ship.x, y: ship.y, z: ship.z, yaw: Number(ship.yaw) || 0, pitch: Number(ship.pitch) || 0, roll: 0 },
         handle: { group: fitted },
         actor: actorFor(ship.id),
       };
       nodes.set(ship.id, node);
+      // A redraw in the middle of a course must not put the hull back where the server last
+      // said it was: the flight owns the pose until it lands.
+      applyFlight(ship.id, node);
       poseNode(node);
       updatePlume(node);
       // Build this hull's shield shell now, on the order that caused the redraw, rather than
@@ -1989,13 +2022,21 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     nebulaSky?.update(dt, camera);
     nebulaField?.update(dt, camera);
     // The action channels ride on every hull's flight pose, and the effects engine advances.
-    for (const node of nodes.values()) {
-      poseNode(node, node.actor.update(dt));
+    for (const [id, node] of nodes) {
+      const channel = node.actor.update(dt);
       // A flame burns only as hard as the tick's flight makes it; a parked hull keeps the
       // arena's pilot flame, and the drive's light bleeds off between rounds.
       node.throttle = Math.max(0, (node.throttle ?? 0) * Math.exp(-dt * 2.4));
+      const flight = flights.get(id);
+      if (flight) {
+        stepFlight(flight, dt);
+        applyFlight(id, node);
+        if (flight.phase === 'done') flights.delete(id);
+      }
+      poseNode(node, channel);
       updatePlume(node);
     }
+    settleFlights();
     // The selection and swarm rings are the hulls', not the map's: they follow a replay.
     if (selectedShip && nodes.has(selectedShip)) {
       const place = nodes.get(selectedShip).group.position;
@@ -2055,6 +2096,70 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
       } else {
         draw();
       }
+    },
+    /**
+     * Fly hulls to a mark, the way the arena flies.
+     *
+     * Each hull is planned from where it actually is — nose, attitude and all — so a course
+     * across the bow is a swing onto the bearing before the drive opens, and the flame burns as
+     * hard as the throttle the profile asks for. The formation is kept: a fleet arrives in the
+     * shape it left in instead of collapsing onto one point. The promise resolves when the last
+     * hull is on its mark, so a caller can spend the turn after the captains have watched it.
+     */
+    fly(shipIds, to, { spread = true } = {}) {
+      const ids = (Array.isArray(shipIds) ? shipIds : [shipIds]).filter((id) => id && nodes.has(id));
+      if (!ids.length || !to) return Promise.resolve();
+      const centre = { x: 0, y: 0, z: 0 };
+      for (const id of ids) {
+        const base = nodes.get(id).base;
+        centre.x += base.x / ids.length;
+        centre.y += base.y / ids.length;
+        centre.z += base.z / ids.length;
+      }
+      // The formation is kept in *shape*, not in size: hulls drawn round a world sit tens of
+      // thousands of units apart, and a squadron that arrives that wide is not a squadron on
+      // the mark. The offsets are capped to a circle a few hull lengths across.
+      const spreadRadius = 120 * SECTOR_SCALE;
+      for (const id of ids) {
+        const base = nodes.get(id).base;
+        const offset = { x: base.x - centre.x, y: base.y - centre.y, z: base.z - centre.z };
+        const size = Math.hypot(offset.x, offset.y, offset.z);
+        const shrink = size > spreadRadius ? spreadRadius / size : 1;
+        const mark = spread
+          ? { x: to.x + offset.x * shrink, y: (to.y ?? 0) + offset.y * shrink, z: to.z + offset.z * shrink }
+          : { x: to.x, y: to.y ?? 0, z: to.z };
+        flights.set(id, planFlight(base, mark, { yaw: base.yaw, pitch: base.pitch }));
+      }
+      return new Promise((resolve) => {
+        flightWaiters.push(resolve);
+      });
+    },
+    /** The courses still being flown, for the console probe: pose, speed and thrust per hull. */
+    flights() {
+      return [...flights].map(([id, flight]) => ({
+        id,
+        phase: flight.phase,
+        throttle: Number(flight.throttle.toFixed(3)),
+        speed: Math.round(flight.speed),
+        x: Math.round(flight.x),
+        y: Math.round(flight.y),
+        z: Math.round(flight.z),
+        yaw: Number(flight.yaw.toFixed(3)),
+        roll: Number(flight.roll.toFixed(3)),
+      }));
+    },
+    /** Where every drawn hull sits right now, parked or flying — for the console probe. */
+    poses() {
+      return [...nodes].map(([id, node]) => ({
+        id,
+        x: Math.round(node.base.x),
+        y: Math.round(node.base.y),
+        z: Math.round(node.base.z),
+        yaw: Number(node.base.yaw.toFixed(3)),
+        pitch: Number(node.base.pitch.toFixed(3)),
+        roll: Number((node.base.roll ?? 0).toFixed(3)),
+        throttle: Number((node.throttle ?? 0).toFixed(3)),
+      }));
     },
     select(shipIds) {
       // One hull, a whole swarm, or nothing — the lead of the swarm is the one whose card is read

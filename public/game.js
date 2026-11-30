@@ -549,40 +549,19 @@ function markedFleet(state) {
 }
 
 /**
- * Fly a fleet's hulls to their mark in front of the captain, then hand back to the caller.
+ * Fly a fleet's hulls to their mark, then hand back to the caller.
  *
- * The server still owns the position — this is the flight the eye needs in order to believe the
- * order happened. The scene is redrawn each frame with the hulls eased along the straight line to
- * the mark, and the promise resolves when they arrive, so the turn is spent after the animation
- * rather than before it.
+ * The server still owns the position; this is the flight the eye needs in order to believe the
+ * order happened. `battleView.fly` runs the arena's own model — nose onto the bearing on the
+ * attitude jets, then the drive opens and the plume burns as hard as the thrust asked of it —
+ * and the promise resolves when the last hull is on its mark, so the turns are spent after the
+ * captains have watched the course flown.
  */
-function animateFlight(systemId, fleet, to, ms = 1200) {
-  const view = battleView;
+function animateFlight(systemId, fleet, to) {
   const scene = systemId ? sectorScene(game.state, systemId) : null;
-  if (!view || !scene) return Promise.resolve();
-  const mine = new Set(fleet.ships.map((ship, index) => `${fleet.id}-${index}`));
-  const moving = scene.ships.filter((ship) => mine.has(ship.id));
-  if (!moving.length) return Promise.resolve();
-  const from = new Map(moving.map((ship) => [ship.id, { x: ship.x, y: ship.y, z: ship.z }]));
-  return new Promise((resolve) => {
-    const started = performance.now();
-    const step = (now) => {
-      const t = Math.min(1, (now - started) / ms);
-      const ease = t * t * (3 - 2 * t);
-      const ships = scene.ships.map((ship) => {
-        const was = from.get(ship.id);
-        if (!was) return ship;
-        const x = was.x + (to.x - was.x) * ease;
-        const y = was.y + ((to.y ?? 0) - was.y) * ease;
-        const z = was.z + (to.z - was.z) * ease;
-        return { ...ship, x: Math.round(x), y: Math.round(y), z: Math.round(z), yaw: Math.atan2(-(to.x - was.x), -(to.z - was.z)) };
-      });
-      view.setBattle({ ...scene, ships, kind: 'sector' }, game.seat);
-      if (t < 1) requestAnimationFrame(step);
-      else resolve();
-    };
-    requestAnimationFrame(step);
-  });
+  if (!battleView || !scene) return Promise.resolve();
+  const ids = fleet.ships.map((ship, index) => `${fleet.id}-${index}`);
+  return battleView.fly(ids, to);
 }
 
 /** A click on bare space: a course to that mark in three dimensions, or the bearing to swing to. */
@@ -606,11 +585,19 @@ async function onBattleGround(point) {
     ui.orders.station = [...(ui.orders.station ?? []), { fleet: fleet.id, to }];
     const turns = stationTurns(fleet.station, to);
     render();
-    // The course has to reach the server, or End turn flies nothing.
+    // The course has to reach the server, or End turn flies nothing. `sendOrders` refuses while
+    // the console is busy, so the flight takes the lock only after the order is on the wire.
     await sendOrders();
-    // The click flies the course in front of the captain: the hulls travel to the mark over a
-    // breath, and only then are the turns spent — nothing blinks across the sector.
-    await animateFlight(ui.selected, fleet, to);
+    // The click flies the course in front of the captain: the hulls swing onto the bearing,
+    // light their drives and travel to the mark, and only then are the turns spent — nothing
+    // blinks across the sector. The lock is held only for the flight itself: `endTurn` takes it
+    // for the turn, and would refuse if it were still held here.
+    ui.busy = true;
+    try {
+      await animateFlight(ui.selected, fleet, to);
+    } finally {
+      ui.busy = false;
+    }
     for (let flown = 0; flown < Math.max(1, turns); flown += 1) await endTurn(false);
     setHint(`Course flown — ${fleet.ships.length} hull${fleet.ships.length === 1 ? "" : "s"} on the mark after ${turns} turn${turns === 1 ? "" : "s"}.`);
     return;
@@ -2070,6 +2057,20 @@ window.__empire = {
   /** Where a hull sits on the glass, in the container's pixels — for a pointer probe. */
   screen(shipId) {
     return battleView?.screenOf(shipId) ?? null;
+  },
+  /** The courses being flown right now: phase, thrust, speed and pose, per hull. */
+  flights() {
+    return battleView?.flights() ?? [];
+  },
+  /** Where every drawn hull sits right now, parked or flying — for the console probe. */
+  poses() {
+    return battleView?.poses() ?? [];
+  },
+  /** Fly a fleet to a mark exactly as a click on space does, and wait for the hulls to land. */
+  fly(fleetId, point) {
+    const fleet = game?.state?.fleets.find((entry) => entry.id === fleetId);
+    if (!fleet) return Promise.resolve(false);
+    return animateFlight(ui.selected, fleet, point).then(() => true);
   },
   state: () => game?.state ?? null,
   game: () => game,
