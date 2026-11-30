@@ -26,9 +26,9 @@ export const CONTROL_GROUPS = Object.freeze([
     blurb: 'One world in 3D, with the hulls that are over it and the stones and gas around it.',
     rows: Object.freeze([
       Object.freeze({ keys: ['Left click'], what: 'mark one hull; a click on the world or a stone reads it instead of flying into it' }),
-      Object.freeze({ keys: ['Left hold', 'drag'], what: 'the marking square grows out of the press and marks every own hull inside — they then fly as one swarm' }),
-      Object.freeze({ keys: ['Shift', 'left drag'], what: 'the same marking square, for the habit of the older binding' }),
-      Object.freeze({ keys: ['Left click space'], what: 'with hulls marked: write the course to that point in three dimensions' }),
+      Object.freeze({ keys: ['Left hold', 'drag'], what: 'with hulls marked: aim the course in three dimensions — the drag sets the place and its vertical travel sets the altitude, and the release flies it' }),
+      Object.freeze({ keys: ['Shift', 'left drag'], what: 'the marking square: it marks every own hull inside, and they then fly as one swarm' }),
+      Object.freeze({ keys: ['Left click space'], what: 'with hulls marked: fly the course to that point on the fleet\'s own plane' }),
       Object.freeze({ keys: ['Middle hold', 'drag'], what: 'slide the view across the screen' }),
       Object.freeze({ keys: ['Middle click'], what: 'put the view back on the fitted shot' }),
       Object.freeze({ keys: ['Right drag'], what: 'orbit the camera; the angle you leave it at is kept' }),

@@ -719,7 +719,14 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     new THREE.MeshBasicMaterial({ color: COURSE_OK, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
   );
   courseRing.rotation.x = -Math.PI / 2;
-  courseGroup.add(courseDots, courseRing);
+  /** The mark's shadow on the plane the fleet flies in, so a climb reads as a climb. */
+  const courseFoot = new THREE.Mesh(
+    new THREE.RingGeometry(5 * SECTOR_SCALE, 6.5 * SECTOR_SCALE, 32),
+    new THREE.MeshBasicMaterial({ color: COURSE_OK, side: THREE.DoubleSide, transparent: true, opacity: 0.45 }),
+  );
+  courseFoot.rotation.x = -Math.PI / 2;
+  courseFoot.visible = false;
+  courseGroup.add(courseDots, courseRing, courseFoot);
   /** A course held for the length of a flight: the pointer leaving the canvas does not erase it. */
   let courseLocked = false;
   let courseKey = '';
@@ -740,6 +747,12 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
    */
   const flights = new Map();
   let flightWaiters = [];
+  /**
+   * The aim in progress in a peaceful sector: where the press landed on the plane, and how far the
+   * drag has lifted it. A course is a point in three dimensions, and a mouse ray alone can only
+   * ever name two of them — so the third is the drag.
+   */
+  let courseAim = null;
   /**
    * Hulls held where the eye last saw them. A course is flown to the mark and then the turns are
    * spent underneath; the server walks the fleet to the mark over those turns, so a repaint
@@ -807,9 +820,11 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     courseKey = key;
     const positions = [];
     const step = 520;
+    let planeY = null;
     for (const [id, node] of nodes) {
       if (String(id).split('-')[0] !== String(fleet)) continue;
       const from = node.base;
+      planeY = planeY === null ? from.y : (planeY + from.y) / 2;
       const span = Math.hypot(to.x - from.x, (to.y ?? 0) - from.y, to.z - from.z);
       const count = Math.max(2, Math.min(90, Math.round(span / step)));
       for (let i = 1; i < count; i += 1) {
@@ -821,10 +836,22 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
         );
       }
     }
+    // A mark that is above or below the fleet is a climb or a dive: a dotted stem drops from it
+    // to the plane the squadron is on, and the foot ring shows where it would arrive from above.
+    const lift = to.y - (planeY ?? 0);
+    if (positions.length && Math.abs(lift) > 300) {
+      const count = Math.max(2, Math.min(40, Math.round(Math.abs(lift) / step)));
+      for (let i = 1; i <= count; i += 1) {
+        positions.push(to.x, planeY + (lift * i) / count, to.z);
+      }
+    }
     if (!positions.length) {
       hideCourse();
       return;
     }
+    courseFoot.position.set(to.x, planeY ?? 0, to.z);
+    courseFoot.visible = Math.abs(lift) > 300;
+    courseFoot.material.color.set(ok ? COURSE_OK : COURSE_NO);
     courseDots.geometry.dispose();
     courseDots.geometry = new THREE.BufferGeometry();
     courseDots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -840,6 +867,7 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     courseLocked = false;
     courseKey = '';
     courseGroup.visible = false;
+    courseFoot.visible = false;
   }
   const models = new Map(); // hull type -> loaded scene
   const planetMeshes = new Map(); // planet type -> meshes from the manifest's planet file
@@ -1853,6 +1881,25 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     // The left button grows the marking square: press, hold, drag, release. A finger keeps its
     // own one-finger orbit — a box dragged by a thumb would fight it.
     if (event.button === 0) {
+      // A peaceful sector with hulls in hand aims instead: the press sets the place, the drag's
+      // own vertical travel sets the **altitude**, and the release lays the course to that point
+      // in three dimensions. A box is still a box when nothing is marked, or with Shift held.
+      if (battle && battle.kind === 'sector' && marked.size && !busy && !event.shiftKey
+        && event.pointerType !== 'touch') {
+        const spot = rawPoint(event);
+        courseAim = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          lastY: event.clientY,
+          live: false,
+          base: spot,
+          rise: 0,
+          mark: spot,
+        };
+        canvas.setPointerCapture?.(event.pointerId);
+        return;
+      }
       if (battle && !busy && event.pointerType !== 'touch') {
         band = { x0: event.clientX, y0: event.clientY, live: false };
       }
@@ -1931,6 +1978,34 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
 
   /** Hover is the preview: where a click would send a hull, and what it would cost. */
   canvas.addEventListener('pointermove', (event) => {
+    // The aim owns the pointer: the drag's vertical travel lifts or drops the mark, and the
+    // console is told the point in three dimensions on every step.
+    if (courseAim && event.pointerId === courseAim.pointerId) {
+      if (!(event.buttons & 1)) {
+        courseAim = null;
+      } else {
+        if (!courseAim.live
+          && Math.hypot(event.clientX - courseAim.startX, event.clientY - courseAim.startY) > 6) {
+          courseAim.live = true;
+        }
+        if (courseAim.live) {
+          const dy = event.clientY - courseAim.lastY;
+          courseAim.lastY = event.clientY;
+          courseAim.rise -= dy * worldPerPixel();
+          const base = rawPoint(event);
+          if (base) courseAim.base = base;
+          if (courseAim.base) {
+            courseAim.mark = {
+              x: courseAim.base.x,
+              y: Math.round(courseAim.base.y + courseAim.rise),
+              z: courseAim.base.z,
+            };
+            onCoursePoint?.(courseAim.mark, { aiming: true });
+          }
+          return;
+        }
+      }
+    }
     // A course drag owns the pointer from the hull to the mark: the preview is the arc the hull
     // will fly, drawn by the same predictor as the written ghost.
     if (courseDrag && event.pointerId === courseDrag.pointerId) {
@@ -2019,7 +2094,7 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
         return;
       }
       const spot = rawPoint(event);
-      if (spot) onCoursePoint?.(spot);
+      if (spot) onCoursePoint?.(spot, { aiming: Boolean(courseAim?.live) });
       else hideCourse();
       return;
     }
@@ -2045,6 +2120,7 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   canvas.addEventListener('pointercancel', (event) => {
     if (panDrag?.pointerId === event.pointerId) panDrag = null;
     if (courseDrag?.pointerId === event.pointerId) courseDrag = null;
+    if (courseAim?.pointerId === event.pointerId) courseAim = null;
     if (band) {
       band = null;
       marquee.hidden = true;
@@ -2052,6 +2128,22 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   });
 
   canvas.addEventListener('pointerup', (event) => {
+    // A sector aim releases its mark in three dimensions; a press that never moved is the click
+    // it always was, and falls through to the ordinary path below.
+    if (courseAim && event.pointerId === courseAim.pointerId) {
+      const aim = courseAim;
+      courseAim = null;
+      canvas.releasePointerCapture?.(event.pointerId);
+      if (aim.live && aim.mark) {
+        onGround?.({
+          x: Math.round(aim.mark.x),
+          y: Math.round(aim.mark.y),
+          z: Math.round(aim.mark.z),
+        });
+        downAt = null;
+        return;
+      }
+    }
     // A course drag has its own release: a mark if it moved, a selection if it did not.
     if (courseDrag && event.pointerId === courseDrag.pointerId) {
       const course = courseDrag;
@@ -2332,6 +2424,8 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
         colour: `#${courseDots.material.color.getHexString()}`,
         dots: courseDots.geometry.getAttribute('position')?.count ?? 0,
         to: courseRing.position.toArray().map((value) => Math.round(value)),
+        foot: courseFoot.visible,
+        aiming: Boolean(courseAim?.live),
       };
     },
     /** Where every drawn hull sits right now, parked or flying — for the console probe. */

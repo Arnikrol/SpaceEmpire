@@ -599,7 +599,7 @@ function courseVerdict(point) {
 }
 
 /** The pointer over a peaceful sector: draw the course it would fly, green or red. */
-function onSectorCourse(point) {
+function onSectorCourse(point, { aiming = false } = {}) {
   if (!game?.state || game.state.battle || !ui.sector) return;
   const verdict = courseVerdict(point);
   if (!verdict.fleet) {
@@ -607,6 +607,15 @@ function onSectorCourse(point) {
     return;
   }
   battleView?.showCourse({ fleet: verdict.fleet.id, to: verdict.to, ok: verdict.ok });
+  // While a drag is setting the altitude the captain needs the numbers: where the mark is, how
+  // high it is, and what the release will do.
+  if (aiming) {
+    const lift = Math.round(verdict.to.y ?? 0);
+    const spot = `${Math.round(verdict.to.x)}, ${lift >= 0 ? '+' : ''}${lift}, ${Math.round(verdict.to.z)}`;
+    setHint(verdict.ok
+      ? `Course → ${spot} · release to fly it.`
+      : `Course → ${spot} · ${verdict.reason}`);
+  }
 }
 
 /** A click on bare space: a course to that mark in three dimensions, or the bearing to swing to. */
