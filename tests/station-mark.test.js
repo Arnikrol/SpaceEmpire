@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { stationMark, stationProblem, STATION_MIN, STATION_MAX, newGame } from '../public/empire-rules.js';
+
+test('a click where the captain points is nudged into the band a course may occupy', () => {
+  // Inside the world: pushed out along its own bearing.
+  const inside = stationMark({ x: 100, y: 0, z: 0 });
+  assert.equal(Math.round(Math.hypot(inside.x, inside.y, inside.z)), STATION_MIN + 1);
+  assert.equal(inside.z, 0, 'the bearing is kept');
+  // Beyond the sector: pulled in onto the rim.
+  const outside = stationMark({ x: 60000, y: 0, z: 20000 });
+  assert.equal(Math.round(Math.hypot(outside.x, outside.y, outside.z)), STATION_MAX - 1);
+  // Already legal: untouched.
+  const fine = { x: 20000, y: 4000, z: -9000 };
+  assert.deepEqual(stationMark(fine), fine);
+  // Dead centre has no bearing to keep: it is put on the near rim.
+  assert.deepEqual(stationMark({ x: 0, y: 0, z: 0 }), { x: STATION_MIN + 1, y: 0, z: 0 });
+});
+
+test('the nudged mark always satisfies the rule that refuses a bad one', () => {
+  const state = newGame({ seed: 3, seats: ['Me', 'Rival'], human: [true, false] });
+  const fleet = state.fleets.find((entry) => entry.seat === 0 && entry.ships.length);
+  for (const point of [{ x: 0, y: 0, z: 0 }, { x: 500, y: 900, z: -300 }, { x: 90000, y: 0, z: 0 }, { x: 12000, y: 0, z: -15000 }]) {
+    assert.equal(stationProblem(state, 0, { fleet: fleet.id, to: stationMark(point) }), null, `a click at ${JSON.stringify(point)} flies`);
+  }
+});

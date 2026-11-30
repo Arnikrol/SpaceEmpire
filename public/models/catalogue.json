@@ -1,0 +1,136 @@
+{
+  "_verified": "Every entry was checked against the Sketchfab API on 2026-11-30: isDownloadable true, licence CC Attribution, canonical viewer link resolves. The download button needs a free Sketchfab account.",
+  "_licence": "CC Attribution means the model may be used, including commercially, as long as the author is credited. The credit line is in each entry; put it in the game's About panel or credits screen.",
+  "models": [
+    {
+      "role": "ship",
+      "name": "space cruiser",
+      "author": "spicy cheem",
+      "faces": 9020,
+      "licence": "CC Attribution",
+      "uid": "2419848acc104500b1413be2ee75425d",
+      "viewer": "https://sketchfab.com/3d-models/space-cruiser-2419848acc104500b1413be2ee75425d",
+      "why": "Lightest warship here; safe as the fleet marker drawn many times over one map."
+    },
+    {
+      "role": "ship",
+      "name": "Assault_Frigate_Model",
+      "author": "flannelandfilm",
+      "faces": 175681,
+      "licence": "CC Attribution",
+      "uid": "3602f36759714da29d3a21d760aeaabc",
+      "viewer": "https://sketchfab.com/3d-models/assault-frigate-model-3602f36759714da29d3a21d760aeaabc",
+      "why": "Frigate silhouette; heavier, so better as the selected-fleet close-up than the marker."
+    },
+    {
+      "role": "capital",
+      "name": "Viking Space Frigate",
+      "author": "Gui Alexandru",
+      "faces": 216346,
+      "licence": "CC Attribution",
+      "uid": "0d1fd9f3be2a4c4580b1af608fdc2b43",
+      "viewer": "https://sketchfab.com/3d-models/viking-space-frigate-0d1fd9f3be2a4c4580b1af608fdc2b43",
+      "why": "Strong capital-ship read, hard edges, reads well small."
+    },
+    {
+      "role": "capital",
+      "name": "V T.  F-003 Space cruiser",
+      "author": "schmok",
+      "faces": 93787,
+      "licence": "CC Attribution",
+      "uid": "0bd5ef0554ae49a596dc4712bf58a9e9",
+      "viewer": "https://sketchfab.com/3d-models/v-t-f-003-space-cruiser-0bd5ef0554ae49a596dc4712bf58a9e9",
+      "why": "Clean cruiser; a good middle weight for a fleet marker."
+    },
+    {
+      "role": "capital",
+      "name": "Golden Retro Cruiser",
+      "author": "NETRUNNER_pl",
+      "faces": 163451,
+      "licence": "CC Attribution",
+      "uid": "abb0513c802049a6b5f07b18c2f151c8",
+      "viewer": "https://sketchfab.com/3d-models/golden-retro-cruiser-abb0513c802049a6b5f07b18c2f151c8",
+      "why": "Retro-future cruiser; a distinct silhouette next to the others."
+    },
+    {
+      "role": "colony",
+      "name": "Colony Tactical Ship",
+      "author": "R-LAB",
+      "faces": 52724,
+      "licence": "CC Attribution",
+      "uid": "050dae751a404f3087aac9241958e2b1",
+      "viewer": "https://sketchfab.com/3d-models/colony-tactical-ship-050dae751a404f3087aac9241958e2b1",
+      "why": "Mid weight and reads as a colony vessel."
+    },
+    {
+      "role": "colony",
+      "name": "Ancient Colony Ship",
+      "author": "Vaportrash",
+      "faces": 31328,
+      "licence": "CC Attribution",
+      "uid": "956d09cb2e53483f90c24c72ab69bb0d",
+      "viewer": "https://sketchfab.com/3d-models/ancient-colony-ship-956d09cb2e53483f90c24c72ab69bb0d",
+      "why": "Light colony ship; fits the early eras."
+    },
+    {
+      "role": "ship",
+      "name": "Sci-Fi Personal Space Pod Ship(weekly challenge)",
+      "author": "futaba@blender",
+      "faces": 55136,
+      "licence": "CC Attribution",
+      "uid": "b158f01dd4a9416fb689ca4401856e7a",
+      "viewer": "https://sketchfab.com/3d-models/sci-fi-personal-space-pod-shipweekly-challenge-b158f01dd4a9416fb689ca4401856e7a",
+      "why": "Small scout look for a one-hull fleet."
+    },
+    {
+      "role": "station",
+      "name": "Space Station 3",
+      "author": "re1monsen",
+      "faces": 68328,
+      "licence": "CC Attribution",
+      "uid": "a7a6ad10261149cab31aa394bfcf8940",
+      "viewer": "https://sketchfab.com/3d-models/space-station-3-a7a6ad10261149cab31aa394bfcf8940",
+      "why": "Orbital station; an optional marker for a fortified system."
+    },
+    {
+      "role": "planet",
+      "name": "Ringed Gas Giant Planet",
+      "author": "berzerkey",
+      "faces": 3200,
+      "licence": "CC Attribution",
+      "uid": "b4e21775e84e4cf3890f7796cfab1aca",
+      "viewer": "https://sketchfab.com/3d-models/ringed-gas-giant-planet-b4e21775e84e4cf3890f7796cfab1aca",
+      "why": "Cheapest planet; the ring replaces the procedural ring in the map."
+    },
+    {
+      "role": "planet",
+      "name": "Gas Giant",
+      "author": "VM-Models",
+      "faces": 5056,
+      "licence": "CC Attribution",
+      "uid": "aa328c29ddb94b6db32e44a1c2bf6993",
+      "viewer": "https://sketchfab.com/3d-models/gas-giant-aa328c29ddb94b6db32e44a1c2bf6993",
+      "why": "Neutral gas giant for the `gas` planet type."
+    },
+    {
+      "role": "planet",
+      "name": "Gas Giant (Blue)",
+      "author": "Michael D. Theodore H.",
+      "faces": 2280,
+      "licence": "CC Attribution",
+      "uid": "6df8616351a94ec598da8f57cf1b8b81",
+      "viewer": "https://sketchfab.com/3d-models/gas-giant-blue-6df8616351a94ec598da8f57cf1b8b81",
+      "why": "Lightest of all; usable for every system without cost."
+    },
+    {
+      "role": "planet",
+      "name": "Various Planets",
+      "author": "Feivelyn",
+      "faces": 13680,
+      "licence": "CC Attribution",
+      "uid": "73c6c24e7c40409cafc6adacd5d71ff5",
+      "viewer": "https://sketchfab.com/3d-models/various-planets-73c6c24e7c40409cafc6adacd5d71ff5",
+      "why": "A set of worlds in one file; split it and each planet type gets its own look."
+    }
+  ]
+}

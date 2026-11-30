@@ -1,0 +1,4 @@
+data/games/
+data/public-url.json
+node_modules/
+*.log

@@ -1,0 +1,46 @@
+{
+  "_readme": "The hull art is the Battleships fleet (Battleships/starship-tactics/public/models, copied to models/bships with a bs- prefix); the planet set is the owner's own various_planets.glb. A missing or broken file falls back to procedural art, so the game still runs without this folder.",
+  "ships": {
+    "scout": "bships/bs-sabre.glb",
+    "corvette": "bships/bs-hydra.glb",
+    "colony": "bships/bs-lexington.glb",
+    "cruiser": "bships/bs-cruiser.glb",
+    "dreadnought": "bships/bs-dreadnought.glb",
+    "militia": "bships/bs-unsa.glb"
+  },
+  "_length": "Ships are drawn at their class's length (hullLengthOf in tactical-rules.js: fighter 42, warship 126, destroyer 252 arena units), so this file names art only — there is no per-file scale to drift.",
+  "_planets": "various_planets.glb holds ten separate worlds, one mesh per material. Each planet type names the meshes it is built from, in order: the surface first, then any cloud shell.",
+  "planetFile": "planets/various.glb",
+  "planets": {
+    "terran": [
+      "Planet_smac",
+      "planet_smac_cloud"
+    ],
+    "ocean": [
+      "Planet_continental",
+      "planet_continental_cloud"
+    ],
+    "barren": [
+      "Planet_barren"
+    ],
+    "volcanic": [
+      "Planet_lava"
+    ],
+    "ice": [
+      "Planet_frozen"
+    ],
+    "gas": [
+      "Planet_gas",
+      "planet_gas_cloud_01"
+    ]
+  },
+  "_nose": "A yaw correction in degrees, added when the model is drawn, for art whose nose does not point down its own +x.",
+  "nose": {
+    "scout": 0,
+    "corvette": 0,
+    "colony": 0,
+    "cruiser": 0,
+    "dreadnought": 0,
+    "militia": 0
+  }
+}

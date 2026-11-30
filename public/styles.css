@@ -1,0 +1,990 @@
+/* SpaceEmpire — a console, not a cockpit: monospaced figures, thin rules, one accent per
+   idea. Teal is yours, red is theirs, amber is a warning, violet is research. */
+
+:root {
+  --bg: #060a14;
+  --bg-2: #0a1120;
+  --panel: rgba(12, 20, 36, 0.92);
+  --line: #1d2c46;
+  --line-soft: #162238;
+  --ink: #d7e3f4;
+  --dim: #7f92ad;
+  --accent: #4fd1c5;
+  --enemy: #f56565;
+  --warn: #ecc94b;
+  --research: #a78bfa;
+  --ok: #68d391;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: radial-gradient(circle at 60% 10%, #0d1a30 0%, var(--bg) 60%);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+body { display: grid; grid-template-rows: 56px 1fr 96px; }
+
+/* ------------------------------------------------------------------ top bar -- */
+
+#topbar {
+  position: relative;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(18, 30, 50, 0.95), rgba(8, 14, 26, 0.95));
+  overflow: hidden;
+}
+
+.brand {
+  font-size: 17px;
+  letter-spacing: 0.24em;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.brand span { color: var(--ink); letter-spacing: 0.18em; }
+
+.topcell { display: flex; flex-direction: column; gap: 2px; min-width: 62px; }
+.topcell label { font-size: 9px; letter-spacing: 0.18em; color: var(--dim); white-space: nowrap; }
+.topcell b { font-size: 15px; letter-spacing: 0.04em; white-space: nowrap; }
+.topcell i { font-style: normal; font-size: 10px; color: var(--dim); }
+.topcell.res { min-width: 58px; }
+.topcell.res b { color: var(--ink); }
+.topcell.res i { position: absolute; margin-left: 34px; margin-top: 15px; }
+.topcell.res i.plus { color: var(--ok); }
+.topcell.res i.minus { color: var(--enemy); }
+.topcell.era { min-width: 116px; }
+
+.ladder { display: flex; gap: 3px; margin-top: 3px; }
+.ladder i { width: 18px; height: 4px; background: #1b2942; border-radius: 1px; display: block; }
+.ladder i.done { background: var(--research); }
+.ladder i.now { background: var(--accent); }
+
+.spacer { flex: 1; }
+
+.code { align-items: flex-start; gap: 3px; min-width: 108px; }
+.code b { color: var(--warn); letter-spacing: 0.28em; font-size: 14px; }
+.code button { padding: 3px 7px; font-size: 9px; letter-spacing: 0.1em; }
+
+/* ------------------------------------------------------------------- layout -- */
+
+main { position: relative; min-height: 0; overflow: hidden; }
+
+/* The scene is the whole window and the panels are glass columns over it, so the map is never
+   a strip between two bookcases. `H` (or the Panels button) puts them away. */
+#viewport { position: absolute; inset: 0; min-width: 0; }
+
+.panel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 8;
+  width: 330px;
+  padding: 12px 14px 20px;
+  overflow-y: auto;
+  background: rgba(8, 13, 23, 0.88);
+  backdrop-filter: blur(9px);
+  border-right: 1px solid var(--line);
+  scrollbar-width: thin;
+  transition: transform 0.18s ease;
+}
+#left { left: 0; }
+#right { right: 0; border-right: 0; border-left: 1px solid var(--line); }
+body.panels-away #left { transform: translateX(-101%); }
+body.panels-away #right { transform: translateX(101%); }
+
+.panel h2 {
+  margin: 16px 0 8px;
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--dim);
+  border-bottom: 1px solid var(--line-soft);
+  padding-bottom: 4px;
+}
+.panel h2:first-child { margin-top: 0; }
+
+#viewport { position: relative; min-width: 0; }
+#map { width: 100%; height: 100%; display: block; cursor: grab; }
+#map:active { cursor: grabbing; }
+
+#hint {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  font-size: 10px;
+  color: var(--dim);
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+
+#banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border: 1px solid var(--accent);
+  background: rgba(8, 20, 32, 0.92);
+  color: var(--accent);
+  letter-spacing: 0.18em;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+/* ----------------------------------------------------------------- selected -- */
+
+.title { font-size: 16px; letter-spacing: 0.08em; color: var(--ink); }
+.meta { color: var(--dim); font-size: 11px; margin-top: 3px; line-height: 1.5; }
+.meta b { color: var(--ink); font-weight: 500; }
+
+.yields { display: flex; gap: 10px; margin: 8px 0; font-size: 11px; }
+.yields span { padding: 3px 7px; border: 1px solid var(--line-soft); background: #0b1526; }
+.yields span b { color: var(--accent); }
+
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+
+/* ------------------------------------------------------------------ controls -- */
+
+button {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  background: #12203a;
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary { border-color: var(--accent); color: var(--accent); background: rgba(79, 209, 197, 0.08); }
+button.primary:hover:not(:disabled) { background: rgba(79, 209, 197, 0.18); }
+button.ghost { background: transparent; }
+button.danger { border-color: var(--enemy); color: var(--enemy); }
+button.big { padding: 10px 22px; font-size: 13px; letter-spacing: 0.16em; }
+button.tiny { padding: 2px 6px; font-size: 10px; }
+
+input, select {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  background: #0b1526;
+  border: 1px solid var(--line);
+  padding: 7px 9px;
+  width: 100%;
+}
+
+/* ------------------------------------------------------------------- queue -- */
+
+.queue { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.queue li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 7px;
+  background: #0b1526;
+  border-left: 2px solid var(--accent);
+  font-size: 11px;
+}
+.queue li b { color: var(--dim); font-weight: 400; }
+.queue li .bar { width: 54px; height: 4px; background: #16233a; }
+.queue li .bar i { display: block; height: 4px; background: var(--accent); }
+
+.options { display: grid; gap: 4px; margin-top: 8px; }
+.options button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  text-align: left;
+  gap: 8px;
+}
+.options button small { display: block; color: var(--dim); font-size: 10px; letter-spacing: 0; }
+.options button b { color: var(--warn); font-weight: 400; }
+
+/* ---------------------------------------------------------------- right side -- */
+
+.erapanel { display: grid; gap: 4px; }
+.erapanel div {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 8px;
+  align-items: start;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  background: #0b1526;
+  font-size: 11px;
+  color: var(--dim);
+}
+.erapanel div.done { border-color: rgba(167, 139, 250, 0.45); color: var(--ink); }
+.erapanel div.now { border-color: var(--accent); color: var(--ink); }
+.erapanel div.next { border-style: dashed; }
+.erapanel b { font-weight: 500; font-size: 13px; color: var(--dim); }
+.erapanel div.done b, .erapanel div.now b { color: var(--accent); }
+.erapanel small { color: var(--dim); font-size: 10px; display: block; line-height: 1.45; }
+.erapanel small.cost { color: var(--warn); margin-top: 2px; letter-spacing: 0.06em; }
+.erapanel small.needs { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; }
+.erapanel small.needs em { font-style: normal; color: var(--muted, #8fa3b8); font-size: 10px; letter-spacing: 0.04em; }
+.erapanel small.needs em.ok { color: var(--good, #4fd1c5); }
+.erapanel span { display: block; }
+
+/* The class ladder: every hull in the game, the age that unlocks it, and the price. */
+.classes { display: grid; gap: 3px; }
+.classes .cls {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-soft);
+  background: #0b1526;
+  font-size: 11px;
+}
+.classes .cls span { color: var(--ink); }
+.classes .cls small { display: block; color: var(--dim); font-size: 10px; }
+.classes .cls b { color: var(--accent); font-weight: 400; white-space: nowrap; }
+.classes .cls.locked { opacity: 0.45; }
+.classes .cls.locked b { color: var(--dim); }
+
+.yields span.ore b { color: var(--warn); }
+
+.queue li.blocked { border-color: rgba(236, 201, 75, 0.6); }
+.queue li.blocked b { color: var(--warn); }
+
+.actions .note { flex-basis: 100%; }
+
+.starlabel.relay { color: #a9c1ff; }
+
+.note { color: var(--dim); font-size: 10px; line-height: 1.5; margin: 6px 0; }
+.note.warn { color: var(--warn); }
+.note.ok { color: var(--ok); }
+
+.fleets { display: grid; gap: 4px; }
+.fleets .fleet {
+  border: 1px solid var(--line-soft);
+  background: #0b1526;
+  padding: 6px 8px;
+  font-size: 11px;
+  display: grid;
+  gap: 3px;
+}
+.fleets .fleet.selected { border-color: var(--accent); }
+.fleets .fleet .ships { color: var(--dim); font-size: 10px; }
+.fleets .fleet .go { color: var(--warn); font-size: 10px; }
+
+.rivals { display: grid; gap: 4px; font-size: 11px; }
+.rivals div { display: grid; grid-template-columns: 10px 1fr auto; gap: 7px; align-items: center; }
+.rivals i { width: 9px; height: 9px; border-radius: 50%; display: block; }
+.rivals span { color: var(--dim); }
+
+.orders { display: grid; gap: 4px; font-size: 11px; }
+.orders div { color: var(--dim); }
+.orders div b { color: var(--ink); font-weight: 400; }
+.orders button { justify-self: start; }
+
+/* -------------------------------------------------------------------- footer -- */
+
+#bottom {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  border-top: 1px solid var(--line);
+  background: linear-gradient(0deg, rgba(10, 18, 32, 0.98), rgba(12, 22, 38, 0.9));
+}
+
+.log { padding: 8px 14px; overflow: hidden; display: grid; align-content: end; gap: 2px; font-size: 11px; }
+.log div { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log div:last-child { color: var(--ink); }
+.log div b { color: var(--accent); font-weight: 400; }
+.log div em { color: var(--enemy); font-style: normal; }
+
+.endcap { display: flex; align-items: center; gap: 10px; padding: 0 16px; }
+
+/* -------------------------------------------------------------------- modals -- */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(3, 7, 14, 0.82);
+  backdrop-filter: blur(3px);
+  z-index: 70;
+}
+.modal.hidden, .hidden { display: none !important; }
+
+.card { 
+  width: min(460px, 92vw);
+  padding: 22px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, #0d1728, #070d18);
+  box-shadow: 0 0 40px rgba(79, 209, 197, 0.08);
+  display: grid;
+  gap: 10px;
+}
+/* The controls list needs the room two columns take; the form stays narrow above it. */
+.card.wide { width: min(760px, 94vw); max-height: 92vh; overflow: auto; }
+.card h1 { margin: 0; font-size: 22px; letter-spacing: 0.2em; color: var(--accent); }
+.card h1 span { color: var(--ink); }
+.tagline { color: var(--dim); font-size: 11px; line-height: 1.6; margin: 0 0 4px; }
+.field { display: grid; gap: 4px; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+.field i { text-transform: none; letter-spacing: 0; font-style: normal; }
+.row { display: flex; gap: 8px; }
+.row button { flex: 1; }
+
+/* The bindings, grouped by the place they work: galaxy, sector, battle. */
+.controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(214px, 1fr));
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  text-align: left;
+}
+.ctrl-group {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 8px 9px 9px;
+  background: rgba(8, 14, 24, 0.6);
+}
+.ctrl-group h3 {
+  margin: 0 0 2px;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.ctrl-group p { margin: 0 0 6px; font-size: 9.5px; line-height: 1.4; color: var(--dim); }
+.ctrl-rows { display: grid; gap: 4px; margin: 0; }
+.ctrl-row { display: grid; grid-template-columns: 1fr; gap: 1px; align-items: start; }
+.ctrl-row dt { display: flex; flex-wrap: wrap; gap: 3px; margin: 0; }
+.ctrl-row dd { margin: 0; font-size: 10px; line-height: 1.35; color: var(--ink); }
+kbd {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: #0b1420;
+  background: linear-gradient(180deg, #9fb3cf, #7f92ad);
+  border-radius: 2px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+/* Labels the 3D map draws with the CSS2D renderer. */
+.starlabel {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: #93a7c4;
+  text-shadow: 0 0 6px #000;
+  pointer-events: none;
+  white-space: nowrap;
+  transform: translateY(-2px);
+}
+.starlabel.mine { color: var(--accent); }
+.starlabel.theirs { color: var(--enemy); }
+.starlabel.home { font-weight: 700; }
+.fleetlabel {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: #0a1120;
+  background: var(--accent);
+  padding: 0 4px;
+  border-radius: 2px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.fleetlabel.theirs { background: var(--enemy); }
+
+/* ------------------------------------------------------------------- battle -- */
+/* The arena's in-bank veil: the glass takes the cloud's violet when the chosen (or the
+   captain's own) hull is inside a gas bank, and a single line says the one thing that
+   matters while it is: nobody can see you, and you can see nobody. */
+/* The arena's screen flash: the whole lens blooms for a hit, gone in 260 ms. It sits over
+   the map and the hull labels but under every instrument a captain reads. */
+.battle-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 45%, rgba(190, 235, 255, 0.9), rgba(120, 190, 255, 0) 66%);
+  mix-blend-mode: screen;
+  transition: opacity 260ms ease-out;
+}
+
+.bank-wash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 700ms ease-out;
+  background:
+    radial-gradient(120% 90% at 50% 45%, rgba(154, 107, 255, 0) 32%, rgba(90, 31, 110, 0.42) 100%),
+    radial-gradient(60% 60% at 50% 55%, rgba(154, 107, 255, 0.16), rgba(10, 26, 36, 0) 70%);
+}
+#battle-stage.in-bank .bank-wash { opacity: 1; }
+.bank-cover {
+  position: absolute;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  border: 1px solid rgba(154, 107, 255, 0.6);
+  border-radius: 999px;
+  background: rgba(20, 11, 38, 0.72);
+  color: #d6bcfa;
+  font: 600 12px/1 var(--mono, monospace);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.bank-cover.hidden { display: none; }
+
+/* ------------------------------------------------------------ the unit menu -- */
+/* A hull is not one number: click it and its class shows what it is for — the signature
+   skill, the guns it carries now, and the path of refits it has not taken yet. */
+.unit-body { display: grid; gap: 10px; text-align: left; }
+.unit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.unit-stat {
+  border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px;
+  background: rgba(8, 14, 24, 0.6); font-size: 10px; color: var(--dim);
+}
+.unit-stat b { display: block; font-size: 15px; color: var(--ink); }
+.unit-skill { border-left: 2px solid var(--accent); padding: 4px 0 4px 9px; }
+.unit-skill b { color: var(--accent); font-size: 11px; letter-spacing: 0.06em; }
+.unit-skill p { margin: 2px 0 0; font-size: 10.5px; line-height: 1.45; color: var(--ink); }
+.unit-skill i { display: block; margin-top: 3px; font-style: normal; font-size: 9.5px; color: var(--dim); }
+.path { display: grid; gap: 6px; }
+.refit {
+  display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
+  border: 1px solid var(--line); border-radius: 3px; padding: 7px 9px;
+  background: rgba(8, 14, 24, 0.5);
+}
+.refit.taken { border-color: #23554f; background: rgba(79, 209, 197, 0.09); }
+.refit.next { border-color: var(--warn); }
+.refit b { font-size: 11px; }
+.refit p { margin: 2px 0 0; font-size: 10px; line-height: 1.4; color: var(--dim); }
+.refit button { pointer-events: auto; }
+.refit .tier { font-size: 9px; letter-spacing: 0.14em; color: var(--dim); }
+
+
+.marquee {
+  position: absolute;
+  border: 1px solid rgba(79, 209, 197, 0.9);
+  background: rgba(79, 209, 197, 0.12);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 3;
+}
+.marquee[hidden] { display: none; }
+
+/* The swarm line on the unit card. */
+.bcard-foot.swarm { color: #4fd1c5; }
+
+/* The fight takes the whole window: a battle is a place, and the galaxy can wait. */
+/* A sector takes over the map; a battle takes over the window. Same scene, two sizes. */
+.battle {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-rows: 1fr auto auto;
+  background: #04070e;
+}
+
+/* A sector has no skills to spend, so its bar stays a single line. */
+.battle.sector { grid-template-rows: 1fr auto auto; }
+
+.battle.fullscreen {
+  position: fixed;
+  /* The bar stays the captain's during a fight: a battle takes the window below it,
+     so New game and Controls can never be trapped behind the overlay. */
+  inset: 56px 0 0 0;
+  z-index: 40;
+}
+
+.battle.hidden { display: none; }
+
+#battle-stage { position: relative; overflow: hidden; }
+#battle-map { display: block; width: 100%; height: 100%; cursor: crosshair; }
+
+.battle-top {
+  position: absolute;
+  inset: 0 0 auto 0;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 10px 16px;
+  background: linear-gradient(180deg, rgba(4, 8, 16, 0.92), rgba(4, 8, 16, 0));
+  pointer-events: none;
+  /* The instruments are the captain's, so a hull label never paints over a number. */
+  z-index: 60;
+}
+/* three's CSS2DRenderer depth-sorts its labels with inline z-indexes; in a fight they
+   belong over the hulls, under every instrument. */
+#battle-stage .shiplabel { z-index: 3 !important; }
+
+.battle-top button { pointer-events: auto; white-space: nowrap; }
+.battle-top .spacer { flex: 1; }
+
+.bcell { display: flex; flex-direction: column; gap: 2px; min-width: 84px; }
+.bcell label { font-size: 9px; letter-spacing: 0.16em; color: var(--dim); white-space: nowrap; }
+.bcell b { font-size: 17px; color: var(--ink); font-weight: 600; white-space: nowrap; }
+.bcell.ap b { color: var(--accent); }
+
+.pips { display: flex; gap: 3px; margin-top: 3px; }
+.pips i {
+  width: 13px; height: 5px;
+  background: #17263c;
+  border-radius: 1px;
+}
+.pips i.on { background: var(--accent); box-shadow: 0 0 6px rgba(79, 209, 197, 0.6); }
+
+/* --------------------------------------------------------- battle cards -- */
+/* The arena's HUD, ported: two glass cards over the map, a contact list, a target
+   bracket and a typed console line. Teal is yours, red is theirs, amber is a shot's
+   aim. Nothing on a card is a rule — the server owns every number, and these only say
+   what it returned. */
+.hudcard {
+  position: absolute;
+  width: 300px;
+  padding: 9px 11px 7px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  z-index: 50;
+  pointer-events: none;
+}
+.hudcard button { pointer-events: auto; }
+#enemy-card { top: 62px; left: 16px; border-color: rgba(245, 101, 101, 0.42); }
+#player-card { top: 62px; right: 16px; border-color: rgba(79, 209, 197, 0.4); }
+
+.cardhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.cardhead b { font-size: 12px; letter-spacing: 0.08em; color: var(--ink); font-weight: 600; }
+.cardhead span { font-size: 9px; letter-spacing: 0.1em; color: var(--dim); text-align: right; white-space: nowrap; }
+#enemy-card .cardhead b { color: #ffc7cc; }
+
+/* Every rival hull in the fight, one row each: a target is one click here as well as
+   one click on the map. */
+#contacts {
+  position: absolute;
+  top: 300px;
+  bottom: 14px;
+  left: 16px;
+  width: 300px;
+  overflow-y: auto;
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  z-index: 50;
+  scrollbar-width: thin;
+}
+#contacts:empty { display: none; }
+.contact {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 10px;
+  padding: 6px 9px 7px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 600 11px/1.35 var(--mono);
+  text-align: left;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+}
+.contact .where { color: var(--dim); }
+.contact .dist { color: var(--ink); font-variant-numeric: tabular-nums; }
+.contact .hp {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.contact .hp i { display: block; height: 100%; background: var(--ok); }
+.contact[data-target="yes"] { border-color: var(--enemy); box-shadow: 0 0 0 1px var(--enemy), 0 0 14px rgba(245, 101, 101, 0.3); }
+.contact[data-dead="yes"] { opacity: 0.42; cursor: default; }
+.contact[data-dead="yes"] .hp i { background: var(--enemy); }
+
+.track {
+  height: 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+.fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 99px;
+  background: var(--ok);
+  transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1), background-color 260ms linear;
+}
+.fill.warn { background: var(--warn); }
+.fill.crit { background: var(--enemy); }
+#enemy-card .track { background: rgba(245, 101, 101, 0.14); box-shadow: inset 0 0 0 1px rgba(245, 101, 101, 0.28); }
+#enemy-card .fill { background: var(--enemy); }
+#enemy-card .fill.warn { background: #ff8a3d; }
+#enemy-card .fill.crit { background: #b3122c; }
+
+.nums {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--dim);
+  letter-spacing: 0.08em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.nums .slash { opacity: 0.5; margin: 0 3px; }
+#enemy-card .nums { color: #ff9aa4; }
+
+/* Four part tiles: the lit one is what the guns are pointed at (the target's card) or
+   what the damage-control crew will patch (yours). */
+.aim-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin: 0 0 7px;
+}
+.aim-tiles button {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #0e1526;
+  border-radius: 5px;
+  padding: 4px 3px 3px;
+  font: inherit;
+  font-size: 8px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dim);
+  cursor: pointer;
+  display: grid;
+  gap: 1px;
+  justify-items: center;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.aim-tiles button b { font-size: 10px; color: var(--ink); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+.aim-tiles button:hover { border-color: #45567f; }
+.aim-tiles button[aria-pressed="true"] {
+  border-color: var(--warn);
+  background: rgba(236, 201, 75, 0.14);
+  color: var(--warn);
+  box-shadow: inset 0 0 0 1px rgba(236, 201, 75, 0.35);
+}
+.aim-tiles button.hit b { color: #ff9f68; }
+.aim-tiles button.gone { color: var(--enemy); }
+.aim-tiles button.gone b { color: var(--enemy); text-decoration: line-through; }
+#enemy-card .aim-tiles button {
+  border-color: rgba(245, 101, 101, 0.4);
+  background: rgba(245, 101, 101, 0.07);
+  color: rgba(255, 168, 176, 0.85);
+}
+#enemy-card .aim-tiles button b { color: #ffc7cc; }
+#enemy-card .aim-tiles button[aria-pressed="true"] {
+  border-color: var(--enemy);
+  background: rgba(245, 101, 101, 0.18);
+  color: #ffd7da;
+  box-shadow: inset 0 0 0 1px rgba(245, 101, 101, 0.5);
+}
+#enemy-card .aim-tiles button.gone,
+#enemy-card .aim-tiles button.gone b { color: #ff2f46; }
+.crew-tiles button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: rgba(79, 209, 197, 0.14);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(79, 209, 197, 0.35);
+}
+
+/* The shield ring: four quadrant arcs, one per face. The ring turns so the face that
+   bears the next shot sits under the marker at the top. */
+.shields { display: block; }
+.shield-ring { display: block; width: 100%; height: 124px; overflow: visible; }
+.shield-ring .arc path { stroke-width: 1.4; transition: fill 180ms linear, stroke 180ms linear; }
+.shield-ring .arc text {
+  font: 700 12px/1 var(--mono);
+  fill: var(--ink);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+.shield-ring .hull {
+  fill: rgba(79, 209, 197, 0.14);
+  stroke: rgba(79, 209, 197, 0.75);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+}
+.shield-ring .bearing { fill: rgba(255, 138, 138, 0.9); }
+.shield-ring .arc.bearing path { stroke-width: 2.4; }
+.shield-ring .arc.down text.value { fill: var(--enemy); }
+.shield-ring .arc.over text.value { fill: var(--warn); }
+#player-card .shield-ring .arc[role="button"] path { pointer-events: auto; cursor: pointer; }
+#player-card .shield-ring .arc[role="button"]:focus { outline: none; }
+#player-card .shield-ring .arc[role="button"]:focus-visible path { stroke-dasharray: 3 2; }
+#enemy-card .shield-ring .hull { fill: rgba(245, 101, 101, 0.13); stroke: rgba(255, 120, 130, 0.8); }
+#enemy-card .shield-ring .arc text { fill: #ffc7cc; }
+.shield-note { min-height: 11px; color: var(--dim); font-size: 9px; letter-spacing: 0.06em; text-align: center; }
+
+/* The target bracket, the arena's own mark: a diamond over the hull under the guns,
+   with the range under it. It rides the camera and the replay, not a repaint. */
+#target-marker {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  display: none;
+  pointer-events: none;
+  z-index: 40;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0 5px rgba(245, 101, 101, 0.55));
+}
+#target-marker.on { display: block; }
+#target-marker .ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(245, 101, 101, 0.95);
+  border-radius: 4px;
+  transform: rotate(45deg);
+  box-shadow: 0 0 12px rgba(245, 101, 101, 0.5), inset 0 0 8px rgba(255, 90, 90, 0.3);
+}
+#target-marker.off .ring { opacity: 0.45; }
+#target-marker .tag {
+  position: absolute;
+  left: 50%;
+  top: -16px;
+  transform: translateX(-50%);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #ffb3b3;
+}
+#target-marker b {
+  position: absolute;
+  left: 50%;
+  bottom: -16px;
+  transform: translateX(-50%);
+  font-size: 9px;
+  color: #ffd7d7;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The console: one line, typed out, with the arena's caret, standing above the helm
+   bar the way the arena's own log stands above its flight bar. */
+#battle-console {
+  position: relative;
+  margin: 0 14px;
+  padding: 9px 16px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  background: var(--panel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  min-height: 38px;
+  z-index: 50;
+  pointer-events: none;
+}
+#battle-console .caret {
+  display: inline-block;
+  width: 0.6ch;
+  color: var(--accent);
+  animation: caret 900ms steps(2, start) infinite;
+}
+@keyframes caret {
+  0%, 50% { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+/* A sector has no fight, so none of the fight's instruments show. */
+.battle.sector #enemy-card,
+.battle.sector #player-card,
+.battle.sector #contacts,
+.battle.sector #target-marker { display: none; }
+
+@media (max-width: 980px) {
+  .battle-top { gap: 12px; padding: 8px 12px; }
+  .battle-top .upnow { display: none; }
+  .battle-top button { padding: 5px 8px; font-size: 10px; }
+  .hudcard { width: 244px; }
+  #enemy-card .aim-tiles button, #player-card .aim-tiles button { font-size: 7px; }
+  #contacts { width: 244px; top: 286px; }
+  .shield-ring { height: 104px; }
+}
+@media (max-height: 720px) {
+  .shield-ring { height: 92px; }
+  #contacts { top: 262px; }
+}
+/* A narrow glass is not the console's home, but the fight must still read: the cards
+   give way, and the contact list takes the room left between them. */
+@media (max-width: 760px) {
+  .hudcard { width: 216px; padding: 7px 8px 6px; }
+  .cardhead b { font-size: 11px; }
+  .shield-ring { height: 84px; }
+  .shield-note { font-size: 8px; }
+  #contacts { width: 216px; top: 254px; }
+  .aim-tiles { gap: 3px; }
+  #battle-console { margin: 0 8px; padding: 7px 12px; font-size: 11px; }
+}
+
+.battle-log {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  width: min(42ch, 44vw);
+  /* The own-hull card owns the top of this column: the log stops below it, and the oldest
+     line fades instead of being cut in half. */
+  max-height: clamp(92px, 26%, 176px);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--dim);
+  text-align: right;
+  /* The log lies over the canvas the captain drags courses on: it must never eat a drag. */
+  pointer-events: none;
+}
+
+.battle-log div:first-child { color: var(--ink); }
+
+.battle-skills {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.skill {
+  flex: 0 0 auto;
+  min-width: 132px;
+  max-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: rgba(16, 26, 44, 0.9);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skill b { font-size: 13px; letter-spacing: 0.04em; }
+.skill span {
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 1.35;
+  max-width: 186px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.skill em { color: var(--research); font-style: normal; font-size: 10px; letter-spacing: 0.1em; }
+.skill.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(79, 209, 197, 0.4) inset; background: rgba(24, 48, 62, 0.95); }
+.skill:disabled { opacity: 0.45; cursor: default; }
+
+.skill-note { align-self: center; margin-left: auto; color: var(--dim); font-size: 11px; max-width: 34ch; text-align: right; }
+
+/* A battle's bar is a row of labelled groups: the guns, the helm, the verbs, and the
+   pickers that say what a shot is aimed at. */
+.battle-skills { align-items: flex-start; flex-wrap: wrap; overflow-y: auto; max-height: 38vh; gap: 12px 14px; }
+.bgroup { display: grid; gap: 5px; flex: 0 0 auto; }
+.bgroup > label { font-size: 9px; letter-spacing: 0.16em; color: var(--dim); }
+.brow { display: flex; gap: 8px; align-items: stretch; }
+/* The unit card: what the hull in hand is worth, what a shot is aimed at, and which face
+   a routed charge would go into. */
+.bcard {
+  flex: 1 1 300px;
+  min-width: 300px;
+  display: grid;
+  gap: 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: rgba(10, 18, 32, 0.9);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.bcard-head { color: var(--ink); }
+.bcard-foot { color: var(--dim); }
+.shiplabel.wreck { color: #6b7688; border-color: #2a3444; text-decoration: line-through; }
+
+.shiplabel {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #b9c8dd;
+  background: rgba(6, 12, 22, 0.72);
+  border: 1px solid #22344e;
+  padding: 1px 5px;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.shiplabel.mine { color: var(--accent); border-color: #23554f; }
+.shiplabel.theirs { color: #f1a1a1; border-color: #5a2b2b; }
+.shiplabel.chosen { background: rgba(79, 209, 197, 0.22); color: #eafffb; }
+
+.aplabel {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: #04121a;
+  background: var(--accent);
+  padding: 1px 6px;
+  border-radius: 2px;
+  font-weight: 700;
+}
+
+/* A sector uses the same instruments bar to say only what a sector can say. */
+.battle.sector .battle-top .bcell:not(.kind) { display: none; }
+.battle.sector .battle-skills { background: transparent; border-top-color: var(--line-soft); }
+
+.battle.sector #battle-pass, .battle.sector #battle-clear { display: none; }
+
+.costlabel {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #eafffb;
+  background: rgba(12, 40, 44, 0.92);
+  border: 1px solid #3f8f86;
+  padding: 1px 6px;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.costlabel.bad { color: #ffe4e4; background: rgba(48, 16, 16, 0.92); border-color: #8f3f3f; }

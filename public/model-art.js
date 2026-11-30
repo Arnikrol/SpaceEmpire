@@ -1,0 +1,51 @@
+/**
+ * Loading and normalising downloaded models.
+ *
+ * A `.glb` from Sketchfab carries its author's units: one ship is 6 centimetres long and
+ * the next is eleven kilometres. Rather than tune a scale per file, every model is
+ * measured on load and scaled so its **longest axis** matches the length the game wants,
+ * then centred on its own origin. Anything the author did with units or offsets is
+ * corrected once, here.
+ */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+const loader = new GLTFLoader();
+// Most of the hull art is Draco-compressed (the Battleships fleet), so the decoder comes from
+// the same CDN pin three itself is loaded from — no build step, one more request.
+const draco = new DRACOLoader();
+draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/');
+loader.setDRACOLoader(draco);
+
+export function loadModel(url) {
+  return new Promise((resolve) => {
+    loader.load(url, (gltf) => resolve(gltf.scene), undefined, () => resolve(null));
+  });
+}
+
+/** A clone scaled and centred to `length` along its longest axis, ready to place. */
+export function fitModel(source, length) {
+  if (!source) return null;
+  const art = source.clone(true);
+  const box = new THREE.Box3().setFromObject(art);
+  const size = box.getSize(new THREE.Vector3());
+  const longest = Math.max(size.x, size.y, size.z) || 1;
+  const scale = (Number(length) || 1) / longest;
+  art.scale.setScalar(scale);
+
+  const centre = box.getCenter(new THREE.Vector3());
+  art.position.sub(centre.multiplyScalar(scale));
+
+  const wrapper = new THREE.Group();
+  wrapper.add(art);
+  return wrapper;
+}
+
+/** How long a model is drawn, from its longest axis, before it is fitted. */
+export function modelExtent(source) {
+  if (!source) return 0;
+  const box = new THREE.Box3().setFromObject(source);
+  const size = box.getSize(new THREE.Vector3());
+  return Math.max(size.x, size.y, size.z);
+}

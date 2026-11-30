@@ -1,0 +1,306 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createApp } from '../lib/app.js';
+import { BATTLE } from '../public/tactical-rules.js';
+
+/**
+ * The turn API, over real HTTP on a port of its own.
+ *
+ * A turn-based game is a promise about **when** things happen: orders are kept until the
+ * turn ends, a seat cannot move another seat's fleets, and a two-captain match waits for
+ * both. Each is a test below, against the same server the browser talks to.
+ */
+
+const start = async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'space-empire-'));
+  const { server, store } = createApp({ dataDir: dir, publicUrlFile: path.join(dir, 'public-url.json') });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  const call = async (pathname, { method = 'GET', body = null, token = null } = {}) => {
+    const response = await fetch(`${base}${pathname}`, {
+      method,
+      headers: { 'content-type': 'application/json', ...(token ? { 'x-seat-token': token } : {}) },
+      body: body === null ? undefined : JSON.stringify(body),
+    });
+    const json = await response.json().catch(() => ({}));
+    return { status: response.status, json, raw: response };
+  };
+  const close = async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return { base, dir, store, call, close };
+};
+
+test('the shell, the health probe and the game list answer without a seat', async () => {
+  const api = await start();
+  try {
+    const index = await fetch(`${api.base}/`);
+    assert.equal(index.status, 200);
+    assert.match(index.headers.get('content-type'), /text\/html/);
+    assert.match(await index.text(), /SPACE<span>EMPIRE<\/span>/);
+
+    const script = await fetch(`${api.base}/empire-rules.js`);
+    assert.equal(script.status, 200);
+    assert.match(script.headers.get('content-type'), /javascript/);
+
+    const health = await api.call('/api/health');
+    assert.equal(health.json.ok, true);
+    assert.equal(health.json.service, 'space-empire');
+
+    const list = await api.call('/api/games');
+    assert.deepEqual(list.json.games, [], 'a fresh server holds no games');
+  } finally {
+    await api.close();
+  }
+});
+
+test('a game is created with a seat, a token and a map nobody else may act on', async () => {
+  const api = await start();
+  try {
+    const created = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 7 } });
+    assert.equal(created.status, 201);
+    const { id, seat, token, state } = created.json;
+    assert.equal(seat, 0);
+    assert.equal(typeof token, 'string');
+    assert.ok(token.length >= 20, 'a token is not guessable');
+    assert.equal(state.systems.length, 26);
+    assert.equal(state.seats.length, 2);
+    assert.ok(state.systems.some((system) => system.id === state.seats[0].homeworld && system.owner === 0));
+
+    // The file is on disk, so a restart resumes rather than forgets.
+    const files = readdirSync(api.dir).filter((name) => name.endsWith('.json'));
+    assert.deepEqual(files, [`${id}.json`]);
+
+    assert.equal((await api.call(`/api/games/${id}?seat=0`)).status, 401, 'no token, no seat');
+    assert.equal((await api.call(`/api/games/${id}?seat=0`, { token: 'x'.repeat(token.length) })).status, 401,
+      'a wrong token is refused');
+    const mine = await api.call(`/api/games/${id}?seat=0`, { token });
+    assert.equal(mine.status, 200);
+    assert.equal(mine.json.state.you, 0);
+    assert.equal(mine.json.state.seats[1].stock, null, 'the rival’s bank is not sent to me');
+  } finally {
+    await api.close();
+  }
+});
+
+test('orders are kept until the turn ends, and only then does the map move', async () => {
+  const api = await start();
+  try {
+    const { json } = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 7 } });
+    const { id, token, state } = json;
+    const home = state.seats[0].homeworld;
+
+    const queued = await api.call(`/api/games/${id}/orders?seat=0`, {
+      method: 'POST', token, body: { orders: { build: [{ system: home, kind: 'ship', key: 'colony' }] } },
+    });
+    assert.equal(queued.status, 200);
+    assert.equal(queued.json.state.pending[0].build.length, 1, 'the sheet is stored');
+    assert.equal(queued.json.state.systems.find((s) => s.id === home).colony.queue.length, 0, 'the yard has not started');
+
+    const ended = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    assert.equal(ended.json.resolved, true, 'one human seat: ending the turn resolves it');
+    assert.equal(ended.json.turn, 2);
+    const yard = ended.json.state.systems.find((s) => s.id === home).colony.queue;
+    assert.equal(yard.length, 1, 'and now the yard is working on it');
+
+    // The next turn begins free: ending it again is a new order sheet, not a bug.
+    const next = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    assert.equal(next.json.resolved, true);
+    assert.equal(next.json.turn, 3);
+  } finally {
+    await api.close();
+  }
+});
+
+test('ending a turn can be undone before the other captain is ready', async () => {
+  const api = await start();
+  try {
+    const { json } = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 3 } });
+    const { id, token } = json;
+    const joined = await api.call(`/api/games/${id}/join`, { method: 'POST', body: { name: 'Friend' } });
+    assert.equal(joined.status, 200);
+    assert.equal(joined.json.seat, 1);
+
+    const first = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    assert.equal(first.json.resolved, false, 'two humans: the turn waits');
+    assert.equal(first.json.turn, 1, 'and the clock has not moved');
+
+    // A captain who has ended their turn cannot keep adding to it.
+    const late = await api.call(`/api/games/${id}/orders?seat=0`, {
+      method: 'POST', token, body: { orders: { build: [] } },
+    });
+    assert.equal(late.status, 409, 'orders are closed once the turn is ended');
+
+    const undone = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: { undo: true } });
+    assert.equal(undone.json.ready['0'], false, 'the end of the turn is undone');
+
+    // Both ready: the turn resolves once, on the second captain's press.
+    await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    const second = await api.call(`/api/games/${id}/end-turn?seat=1`, { method: 'POST', token: joined.json.token, body: {} });
+    assert.equal(second.json.resolved, true);
+    assert.equal(second.json.turn, 2);
+    assert.equal(second.json.ready['0'], false, 'and both seats start the new turn free');
+  } finally {
+    await api.close();
+  }
+});
+
+test('a friend with the room code takes the free seat and nothing else', async () => {
+  const api = await start();
+  try {
+    const { json } = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 2, seed: 5 } });
+    const { id, token } = json;
+    const first = await api.call(`/api/games/${id}/join`, { method: 'POST', body: { name: 'Friend' } });
+    const second = await api.call(`/api/games/${id}/join`, { method: 'POST', body: { name: 'Third' } });
+    assert.equal(first.json.seat, 1);
+    assert.equal(second.json.seat, 2);
+    assert.match(second.json.state.log.find((entry) => entry.turn === 1).text, /Arkad vs Friend vs Third/,
+      'the opening briefing names the captains who actually took the seats');
+    assert.equal((await api.call(`/api/games/${id}/join`, { method: 'POST', body: { name: 'Late' } })).status, 409,
+      'a full table takes no more captains');
+    assert.notEqual(first.json.token, second.json.token, 'each seat has its own token');
+
+    // The host's token cannot act as the guest's seat.
+    const stolen = await api.call(`/api/games/${id}/orders?seat=1`, {
+      method: 'POST', token, body: { orders: { build: [] } },
+    });
+    assert.equal(stolen.status, 401);
+  } finally {
+    await api.close();
+  }
+});
+
+test('a malformed request is refused without taking the server with it', async () => {
+  const api = await start();
+  try {
+    const created = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 7 } });
+    const { id, token } = created.json;
+    const bad = await fetch(`${api.base}/api/games/${id}/orders?seat=0`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-seat-token': token },
+      body: '{not json',
+    });
+    assert.equal(bad.status, 500, 'a broken body is an error, not a crash');
+    assert.equal((await api.call('/api/health')).json.ok, true, 'and the server still answers');
+    assert.equal((await api.call('/api/games/NOPE')).status, 404);
+  } finally {
+    await api.close();
+  }
+});
+
+test('the match ends on the wire when a captain wins', async () => {
+  const api = await start();
+  try {
+    const { json } = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 7 } });
+    const { id, token } = json;
+    // Reach into the save the way a long match would: the rival's homeworld falls.
+    const game = api.store.get(id);
+    const seat = 0;
+    for (const system of game.state.systems) if (system.home === 1) system.owner = seat;
+    game.state.seats[1].alive = false;
+    api.store.put(game);
+
+    const ended = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    assert.equal(ended.json.winner, seat, 'the winner is on the wire');
+    assert.equal(ended.json.state.winner, seat, 'and in the state the console renders');
+    assert.equal((await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} })).status, 409,
+      'a finished match takes no more turns');
+  } finally {
+    await api.close();
+  }
+});
+
+test('the game says how it can be reached, and invents no public address', async () => {
+  const api = await start();
+  try {
+    const net = await api.call('/api/net');
+    assert.equal(net.json.ok, true);
+    assert.equal(net.json.publicUrl, null, 'no tunnel was started for this test');
+    assert.ok(Array.isArray(net.json.lan), 'the LAN list is always an array');
+    assert.equal(net.json.port, Number(new URL(api.base).port), 'and the port is the one actually serving');
+  } finally {
+    await api.close();
+  }
+});
+test('a meeting with a captain becomes a battle they play by hand, not a dice roll', async () => {
+  const api = await start();
+  try {
+    const { json } = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 21 } });
+    const { id, token } = json;
+    // Put the starting war fleet over the rival homeworld, the way six turns of travel would.
+    const game = api.store.get(id);
+    const rivalHome = game.state.systems.find((system) => system.home === 1);
+    const fleet = game.state.fleets.find((entry) => entry.seat === 0 && entry.ships.some((ship) => ship.type === 'corvette'));
+    fleet.system = rivalHome.id;
+    fleet.move = null;
+    api.store.put(game);
+
+    const ended = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    const battle = ended.json.battle;
+    assert.ok(battle, 'the contact opened a battle on the wire');
+    assert.equal(battle.system, rivalHome.id);
+    assert.equal(battle.seats[0], 0);
+    assert.equal(battle.upNow, battle.seats[0], 'alternating turns: the attacker is up first');
+  assert.equal(battle.active, battle.upNow, 'and the console shows the same captain');
+    assert.equal(battle.ap[0], 6, 'one pool, six points');
+    assert.equal(battle.round, 1);
+    assert.equal(rivalHome.owner, 1, 'the world has not changed hands yet');
+
+    // A battle blocks the turn: the fight comes first.
+    const blocked = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    assert.equal(blocked.status, 409);
+
+    const shooter = battle.ships.find((ship) => ship.seat === 0);
+    assert.ok(shooter.guns.length, 'the hull carries a book of guns');
+    assert.ok(shooter.faces.fore, 'and four shield faces');
+    // The colony batteries always sit at the middle of the arena, so a burn to the middle
+    // puts the hull in range whatever depth it was laid out at.
+    const target = battle.ships.find((ship) => ship.seat === 1 && ship.type === 'militia')
+      ?? battle.ships.find((ship) => ship.seat === 1);
+    assert.ok(target, 'there is something to shoot at');
+
+    const burned = await api.call(`/api/games/${id}/battle?seat=0`, {
+      method: 'POST', token: token, body: { order: { kind: 'thrust', ship: shooter.id, dir: { x: -shooter.x, y: -shooter.y, z: -shooter.z }, points: 2 } },
+    });
+    assert.equal(burned.status, 200, burned.json.error);
+    assert.ok(burned.json.battle.ap[0] < 6, 'the burn came out of the one pool');
+    assert.equal(burned.json.battle.ships.find((ship) => ship.id === shooter.id).x, shooter.x, 'nothing has moved yet');
+
+    const sealed = await api.call(`/api/games/${id}/battle?seat=0`, { method: 'POST', token: token, body: { commit: true } });
+    assert.equal(sealed.status, 200, sealed.json.error);
+    // The rival sealed its own plan the moment the round opened, so committing resolves it.
+    const resolved = sealed.json.battle;
+    assert.ok(resolved, 'the round played out');
+    assert.ok(resolved.round >= 2, 'a new round');
+    // Alternating turns: the captain's phase resolved, then the rival's phase played out straight
+    // after it, and the table came back to seat 0.
+    assert.equal(resolved.upNow, resolved.seats[0], 'the turn came back round the table');
+    assert.equal(resolved.frames.length, BATTLE.ticksPerRound, 'and left a timeline to replay');
+    assert.ok(resolved.ships.find((ship) => ship.id === shooter.id).velocity.z !== 0
+      || resolved.ships.find((ship) => ship.id === shooter.id).z !== shooter.z, 'the hull is moving now');
+
+    // A second round: seal it empty and let the round play out. It may finish the fight, in
+    // which case the server still hands back the round that decided it so it can be watched.
+    const passed = await api.call(`/api/games/${id}/battle?seat=0`, { method: 'POST', token: token, body: { commit: true } });
+    assert.equal(passed.status, 200, passed.json.error);
+    const after = api.store.get(id).state;
+    assert.ok(passed.json.battle, 'the round came back either way');
+    assert.ok(passed.json.battle.round >= 2);
+    assert.equal(passed.json.battle.frames.length, BATTLE.ticksPerRound, 'with a timeline');
+    if (after.battle) {
+      assert.equal(after.battle.done, false, 'the fight is still on');
+    } else {
+      assert.equal(passed.json.battle.done, true, 'the round decided the fight');
+      assert.ok(Array.isArray(after.encounters), 'and no contact is left pending');
+      const owner = api.store.get(id).state.systems.find((system) => system.id === rivalHome.id).owner;
+      assert.ok(owner === 1 || owner === 0, 'the world belongs to somebody');
+    }
+  } finally {
+    await api.close();
+  }
+});

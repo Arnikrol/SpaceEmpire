@@ -1,0 +1,19 @@
+{
+  "name": "space-empire",
+  "version": "1.1.0",
+  "private": true,
+  "description": "A turn-based 4X in space: asteroid belts, miners and transports feeding a shipyard, colonies, eras and fleets, played in a 3D galaxy with a mass-relay network. Node stdlib only.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "host": "node tools/host.mjs",
+    "tunnel": "node tools/tunnel.mjs",
+    "models:check": "node tools/models.mjs",
+    "play": "node tools/playthrough.mjs",
+    "test": "node --test tests/"
+  },
+  "dependencies": {}
+}

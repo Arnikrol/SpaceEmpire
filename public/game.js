@@ -1,0 +1,2078 @@
+/**
+ * SpaceEmpire — the console.
+ *
+ * The page owns no rules. It keeps one order sheet per turn, sends it to the server, and
+ * paints what comes back: the star map in three.js, and the five panels a captain reads
+ * — the selected system, the colony queue, the era ladder, the fleets, the rivals.
+ *
+ * The only local state is the session (`game id`, `seat`, `token`) and the order sheet,
+ * and both are re-derived from the server's answer after every request, so a reload, a
+ * dropped connection or a second tab cannot leave the console showing a move the server
+ * never accepted.
+ */
+import {
+  ERAS, PLANET_TYPES, SHIPS,
+  beltOf, buildOptions, canAdvance, capacityOf, eraMilestones, findPath, hasShipyard, militiaOf, miningYield, popCap,
+  coursePoint, seatOf, seatYields, stationMark, stationProblem, stationTurns, systemYield, systemOf,
+} from './empire-rules.js';
+import { createStarMap } from './map3d.js';
+import { createBattleView } from './battle3d.js';
+import {
+  ARC_LABELS, BATTLE, BATTLE_HULLS, bearsOn, CLASS_GUNS, FACE_LABELS, leadPoint, mountOf, PART_KEYS, PART_LABELS, SECTOR_SCALE, SHIELD_FACES, VERBS, WEAPONS,
+  battlePlanOf, bearingFace, bodyRadiusOf, bodyUnder, courseNeedsTurn, coursePoints, dressHull, forwardOf,
+  gunReady, gunReaches, hitChance, hullOf, insideNebula, maxHullOf, sectorTerrain, shipRadiusOf, turnBudgetOf,
+} from './tactical-rules.js';
+import { swarmMarks } from './selection.js';
+import { inviteBase, inviteLink } from './invite-address.js';
+import { CONTROL_GROUPS } from './controls.js';
+import { MAX_TIER, PATHS, nextRefit, tierFor } from './progression.js';
+import { blankOrders, syncOrders } from './orders.js';
+
+const $ = (id) => document.getElementById(id);
+const SESSION_KEY = 'space-empire.session';
+
+const ui = {
+  selected: null,
+  fleet: null,
+  orders: blankOrders(),
+  busy: false,
+  focused: false,
+  /** The armed skill in a fight — `{ kind, weapon }` — the ship it acts with, the hull
+   *  under its guns, and the part or face it is aiming at. */
+  skill: null,
+  ship: null,
+  /** The marked hulls: a swarm shares one order until one is given its own. */
+  marked: [],
+  target: null,
+  /** What the guns are aimed at, and — separately — what the crew will patch. */
+  part: 'hull',
+  repairPart: 'hull',
+  face: 'fore',
+  sector: false,
+  sectorHint: false,
+  /** The WEGO line is said once per page load, not on every repaint. */
+  battleIntro: false,
+};
+
+let session = readSession();
+let game = null; // { id, seat, turn, state }
+let map = null;
+let battleView = null;
+/** The last skill panel written, so a repaint does not replace the control under the pointer. */
+let lastSkillPanel = '';
+/** Which fight the console's selection belongs to; a new fight starts with a clean sheet. */
+let lastBattleId = null;
+
+/* ------------------------------------------------------------------- session -- */
+
+function readSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.id && parsed?.token ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(next) {
+  session = next;
+  if (!next) localStorage.removeItem(SESSION_KEY);
+  else localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+}
+
+/* ------------------------------------------------------------------------ api -- */
+
+async function api(path, { method = 'GET', body = null, seatToken = null } = {}) {
+  const headers = { 'content-type': 'application/json' };
+  if (seatToken && session) headers['x-seat-token'] = seatToken;
+  const response = await fetch(path, {
+    method,
+    headers,
+    body: body === null ? undefined : JSON.stringify(body),
+  });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(answer.error ?? `HTTP ${response.status}`);
+  return answer;
+}
+
+/** A request as this seat: the token is in the headers, the seat in the query. */
+const asSeat = (path, options = {}) => api(`${path}${path.includes('?') ? '&' : '?'}seat=${session.seat}`, {
+  ...options,
+  seatToken: session.token,
+});
+
+async function refresh() {
+  if (!session) return;
+  try {
+    const answer = await asSeat(`/api/games/${session.id}`);
+    game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+    // The server's pending sheet is the truth: a turn that resolved while this page was
+    // polling cleared it, and keeping the old builds would send them again on the next click.
+    ui.orders = syncOrders(answer.state, session.seat);
+    render();
+  } catch (error) {
+    // A dead session is not an error worth a modal: the lobby is the honest place.
+    if (/not yours|No such game/i.test(error.message)) {
+      writeSession(null);
+      showLobby(`That game is gone (${error.message}). Start a new empire.`);
+      return;
+    }
+    note(`Connection trouble: ${error.message}`, 'warn');
+  }
+}
+
+/* ---------------------------------------------------------------------- lobby -- */
+
+/**
+ * The bindings list, rendered from `public/controls.js` — one source for the start screen and
+ * the Controls panel, so a rebinding cannot leave one of them lying.
+ */
+function drawControls(host) {
+  if (!host || host.dataset.drawn) return;
+  host.innerHTML = CONTROL_GROUPS.map((group) => `
+    <div class="ctrl-group">
+      <h3>${group.where}</h3>
+      <p>${group.blurb}</p>
+      <dl class="ctrl-rows">
+        ${group.rows.map((row) => `
+          <div class="ctrl-row">
+            <dt>${row.keys.map((key) => `<kbd>${key}</kbd>`).join('')}</dt>
+            <dd>${row.what}</dd>
+          </div>`).join('')}
+      </dl>
+    </div>`).join('');
+  host.dataset.drawn = '1';
+}
+
+/** The guns a class mounts at a tier: its book plus whatever the path has added. */
+function tierGuns(type, tier) {
+  const stats = BATTLE_HULLS[type] ?? {};
+  const book = (CLASS_GUNS[stats.class] ?? []).slice();
+  for (let index = 0; index < tier; index += 1) {
+    const gun = PATHS[type]?.refits?.[index]?.effect?.gun;
+    if (gun) book.push(gun);
+  }
+  const skillGun = PATHS[type]?.skill?.effect?.gun;
+  if (skillGun) book.push(skillGun);
+  return book;
+}
+
+/**
+ * A hull's own menu: what its class is for, the guns it carries, the shared verbs every captain
+ * has — and its development path, three refits bought with science. A refit is queued like every
+ * other order (nothing happens until the turn ends), so the panel says what the next step costs
+ * and whether the bank can pay for it today.
+ */
+function openUnitMenu(type) {
+  const path = PATHS[type];
+  const ship = SHIPS[type];
+  if (!path || !ship || !game?.state) return;
+  const state = game.state;
+  const tier = tierFor(state, game.seat, type);
+  const stats = BATTLE_HULLS[type] ?? {};
+  const science = state.seats?.[game.seat]?.stock?.science ?? 0;
+  $('unit-title').innerHTML = `${ship.label} <span>· ${path.skill.label}</span>`;
+  $('unit-meta').textContent = ship.desc;
+  const guns = tierGuns(type, tier).map((id) => WEAPONS[id]?.label ?? id).join(' · ');
+  const next = nextRefit(type, tier);
+  $('unit-body').innerHTML = `
+    <div class="unit-grid">
+      <div class="unit-stat"><b>${ship.hull}</b>hull pool</div>
+      <div class="unit-stat"><b>${(stats.shield ?? 0) + (tier ? 0 : 0)}</b>shield, all faces</div>
+      <div class="unit-stat"><b>${stats.armor ?? 0}</b>armour per hit</div>
+      <div class="unit-stat"><b>${stats.speed ?? 0}</b>speed</div>
+      <div class="unit-stat"><b>${tier}/${MAX_TIER}</b>refits fitted</div>
+      <div class="unit-stat"><b>${Math.round(science)}</b>science in the bank</div>
+    </div>
+    <div class="unit-skill"><b>Skill · ${path.skill.label}</b>
+      <p>${path.skill.desc}</p><i>${path.skill.use}</i></div>
+    <div class="unit-skill"><b>Guns it can mount</b><p>${guns || 'none'}</p>
+      <i>The shared verbs — route power, evasion, brace, boost, damage control — are every captain's.</i></div>
+    <div class="path">${path.refits.map((step, index) => {
+    const taken = index < tier;
+    const isNext = index === tier;
+    return `<div class="refit ${taken ? 'taken' : isNext ? 'next' : ''}">
+        <div><span class="tier">STEP ${index + 1}</span><b>${step.label}</b><p>${step.desc}</p></div>
+        <div>${taken ? '<span class="tier">FITTED</span>'
+      : isNext ? `<button class="primary" type="button" data-refit="${type}" ${science >= step.cost ? '' : 'disabled'}>${step.cost} science</button>`
+        : `<span class="tier">${step.cost} science</span>`}</div>
+      </div>`;
+  }).join('')}</div>`;
+  $('unit-menu').classList.remove('hidden');
+  $('unit-body').querySelectorAll('[data-refit]').forEach((button) => {
+    button.addEventListener('click', () => {
+      ui.orders.refit = [...(ui.orders.refit ?? []), { type: button.dataset.refit }];
+      $('unit-menu').classList.add('hidden');
+      setHint(`${SHIPS[button.dataset.refit].label}: refit queued — it is fitted when the turn resolves.`);
+      render();
+    });
+  });
+}
+
+function showControls(open) {
+  const modal = $('controls-modal');
+  if (!modal) return;
+  drawControls($('controls-again'));
+  modal.classList.toggle('hidden', !open);
+  if (open) $('controls-close')?.focus();
+}
+
+function showLobby(message = '') {
+  $('lobby').classList.remove('hidden');
+  drawControls($('controls'));
+  $('lobby-note').textContent = message;
+  const code = new URLSearchParams(window.location.search).get('join');
+  if (code) {
+    $('join-row').classList.remove('hidden');
+    $('join-code').value = code.toUpperCase();
+  }
+}
+
+function hideLobby() {
+  $('lobby').classList.add('hidden');
+}
+
+$('create').addEventListener('click', async () => {
+  const name = $('name').value.trim() || 'Captain';
+  const rivals = Number($('rivals-count').value) || 1;
+  const seed = $('seed').value.trim();
+  try {
+    const created = await api('/api/games', { method: 'POST', body: { name, rivals, seed: seed || null } });
+    writeSession({ id: created.id, seat: created.seat, token: created.token });
+    game = { id: created.id, seat: created.seat, turn: created.turn, state: created.state };
+    ui.selected = created.state.seats[created.seat].homeworld;
+    ui.focused = false;
+    ui.orders = syncOrders(created.state, created.seat);
+    hideLobby();
+    render();
+  } catch (error) {
+    $('lobby-note').textContent = error.message;
+  }
+});
+
+$('join-open').addEventListener('click', () => $('join-row').classList.toggle('hidden'));
+
+$('join').addEventListener('click', async () => {
+  const id = $('join-code').value.trim().toUpperCase();
+  if (!id) return;
+  const name = $('name').value.trim() || 'Guest';
+  try {
+    const joined = await api(`/api/games/${id}/join`, { method: 'POST', body: { name } });
+    writeSession({ id: joined.id, seat: joined.seat, token: joined.token });
+    game = { id: joined.id, seat: joined.seat, turn: joined.turn, state: joined.state };
+    ui.selected = joined.state.seats[joined.seat].homeworld;
+    ui.focused = false;
+    ui.orders = syncOrders(joined.state, joined.seat);
+    hideLobby();
+    window.history.replaceState({}, '', window.location.pathname);
+    render();
+  } catch (error) {
+    $('lobby-note').textContent = error.message;
+  }
+});
+
+$('new-game').addEventListener('click', () => {
+  writeSession(null);
+  game = null;
+  map?.setState({ seed: 0, systems: [], lanes: [], seats: [], fleets: [] });
+  showLobby('Abandoned the old map — the galaxy will not mind.');
+});
+
+$('controls-open').addEventListener('click', () => showControls(true));
+$('controls-close').addEventListener('click', () => showControls(false));
+$('controls-modal').addEventListener('click', (event) => {
+  if (event.target === $('controls-modal')) showControls(false);
+});
+
+/** Full screen (F) and the panels (H): the map is the window, the menus are glass over it. */
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+$('fullscreen').addEventListener('click', toggleFullscreen);
+$('panels-toggle').addEventListener('click', () => document.body.classList.toggle('panels-away'));
+$('unit-close').addEventListener('click', () => $('unit-menu').classList.add('hidden'));
+$('unit-menu').addEventListener('click', (event) => {
+  if (event.target === $('unit-menu')) $('unit-menu').classList.add('hidden');
+});
+
+$('gameover-again').addEventListener('click', () => {
+  $('gameover').classList.add('hidden');
+  writeSession(null);
+  game = null;
+  showLobby();
+});
+
+$('copy-invite').addEventListener('click', async () => {
+  if (!game) return;
+  const { href, source } = inviteBase({ origin: window.location.origin, net: await hostNet() });
+  const text = inviteLink(game.id, href);
+  const honest = source === 'public' || source === 'origin' ? 'works from any network' : 'only works on this network — run npm run host for a link a friend elsewhere can open';
+  try {
+    await navigator.clipboard.writeText(text);
+    note(`Invite copied: ${text} (${honest})`, 'ok');
+  } catch {
+    // Plain http has no clipboard API; the link is still worth printing.
+    note(`Send this: ${text} (${honest})`, 'ok');
+  }
+});
+
+/** What the server knows about reaching it; cached because it only changes at boot. */
+let netPromise = null;
+function hostNet() {
+  netPromise ??= fetch('/api/net')
+    .then((answer) => (answer.ok ? answer.json() : null))
+    .catch(() => null);
+  return netPromise;
+}
+
+/* -------------------------------------------------------------------- actions -- */
+
+// Every order sheet is posted in turn: a build and an End turn can be clicked in the same
+// breath, and the end-turn must wait for the sheet it is ending on to reach the server.
+let orderSend = Promise.resolve();
+function sendOrders() {
+  if (!session || !game) return orderSend;
+  orderSend = orderSend.then(async () => {
+    try {
+      const answer = await asSeat(`/api/games/${session.id}/orders`, { method: 'POST', body: { orders: ui.orders } });
+      game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+      ui.orders = syncOrders(answer.state, session.seat);
+      render();
+    } catch (error) {
+      note(error.message, 'warn');
+    }
+  });
+  return orderSend;
+}
+
+function queueBuild(kind, key) {
+  if (!ui.selected || !game) return;
+  const system = systemOf(game.state, ui.selected);
+  if (!system || system.owner !== game.seat) return;
+  ui.orders.build.push({ system: system.id, kind, key });
+  sendOrders();
+}
+
+function cancelBuild(index) {
+  if (!ui.selected) return;
+  ui.orders.cancel.push({ system: ui.selected, index });
+  sendOrders();
+}
+
+function queueMove() {
+  if (!ui.fleet || !ui.selected || !game) return;
+  const fleet = game.state.fleets.find((entry) => entry.id === ui.fleet);
+  if (!fleet) return;
+  if (fleet.system === ui.selected) {
+    note('That fleet is already there.', 'warn');
+    return;
+  }
+  ui.orders.move.push({ fleet: fleet.id, to: ui.selected });
+  sendOrders();
+}
+
+function queueColonize() {
+  if (!ui.fleet) return;
+  ui.orders.colonize.push({ fleet: ui.fleet, system: game.state.fleets.find((fleet) => fleet.id === ui.fleet)?.system });
+  sendOrders();
+}
+
+function queueAdvance() {
+  const check = canAdvance(game.state, game.seat);
+  if (!check.ok) {
+    note(check.why, 'warn');
+    return;
+  }
+  ui.orders.advance = true;
+  sendOrders();
+}
+
+async function endTurn(undo = false) {
+  if (!session || !game || ui.busy) return;
+  ui.busy = true;
+  try {
+    // A click can queue another sheet while the first is in flight; wait until the chain is
+    // quiet before sealing the turn.
+    while (true) {
+      const pending = orderSend;
+      await pending;
+      if (pending === orderSend) break;
+    }
+    const answer = await asSeat(`/api/games/${session.id}/end-turn`, { method: 'POST', body: undo ? { undo: true } : {} });
+    game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+    ui.orders = syncOrders(answer.state, answer.seat);
+    ui.fleet = null;
+    render();
+    if (answer.resolved) note(`Turn ${game.turn} begins.`, 'ok');
+  } catch (error) {
+    note(error.message, 'warn');
+  } finally {
+    ui.busy = false;
+  }
+}
+
+$('end-turn').addEventListener('click', () => endTurn(false));
+$('undo').addEventListener('click', () => endTurn(true));
+$('advance').addEventListener('click', queueAdvance);
+
+/* -------------------------------------------------------------------- battle -- */
+
+/**
+ * The fight, drawn from the server's battle and written one round at a time.
+ *
+ * WEGO (the owner's brief): **both sides plan the same round at once, then it is played out
+ * together** — a short simulation of six ticks, replayed on screen. Nothing is spent when an
+ * order is written; the pool is only charged once the round resolves, so a captain can undo
+ * his whole round with one click. Every order still goes to the server, which owns the rules.
+ */
+function ensureBattleView() {
+  if (battleView) return battleView;
+  battleView = createBattleView({
+    canvas: $('battle-map'),
+    container: $('battle-stage'),
+    onPick: onBattlePick,
+    onGround: onBattleGround,
+    onMarquee: onBattleMarquee,
+    onCourse: onBattleCourse,
+  });
+  // The target bracket is a DOM overlay, so it is placed from the same frame the hulls move on.
+  battleView.onFrame(updateTargetMarker);
+  battleView.loadArt();
+  return battleView;
+}
+
+/** The hulls marked right now: the swarm. One marked hull is a swarm of one. */
+function markedHulls() {
+  const battle = game?.state?.battle;
+  if (!battle) return [];
+  const ids = ui.marked?.length ? ui.marked : ui.ship ? [ui.ship] : [];
+  return ids.map((id) => battle.ships.find((entry) => entry.id === id)).filter(Boolean);
+}
+
+/** A ship of our own is selected by clicking it; an enemy is a target, not a selection. */
+function onBattlePick(shipId) {
+  if (!game || ui.busy) return;
+  const battle = game.state.battle;
+  // A sector is the same scene at another scale: its hulls are drawn from the map's fleets,
+  // not from a battle, so a click there reads that scene rather than the fight.
+  const scene = battle ?? (ui.sector && ui.selected ? sectorScene(game.state, ui.selected) : null);
+  if (!scene) return;
+  const ship = scene.ships.find((entry) => entry.id === shipId);
+  if (!ship || hullOf(ship) <= 0) return;
+  const mine = ship.seat === game.seat;
+  if (mine) {
+    markHulls([shipId]);
+    // A sector opens on the whole world, not on a hull, so a click on one is the act that
+    // brings it close; a battle's mark already reframes through `select`.
+    if (!battle) {
+      // Marking a hull in a peaceful sector also names its fleet, so the very next click into
+      // space is a course for that fleet — mark, click, fly.
+      const fleet = game.state.fleets.find((entry) => entry.id === String(shipId).split('-')[0]);
+      if (fleet && fleet.seat === game.seat) ui.fleet = fleet.id;
+      battleView?.focus([shipId]);
+      renderBattle();
+      setHint(`${ship.label} marked${fleet ? ` · ${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : ''} — click where it should fly, or steer with the arrows and Enter. Close to return to the galaxy.`);
+      return;
+    }
+    if (!ui.skill) setHint(`${ship.label} marked — a swarm of one. Left-drag a box to mark several.`);
+    renderBattle();
+    return;
+  }
+  if (!battle) {
+    battleView?.focus([shipId]);
+    renderBattle();
+    setHint(`${ship.label} — a rival hull, ${hullOf(ship)} hull. Close to return to the galaxy.`);
+    return;
+  }
+  chooseTarget(shipId);
+}
+
+/** Mark a set of hulls as the swarm. An empty set marks nothing. */
+function markHulls(ids) {
+  const clean = [...new Set((ids ?? []).filter(Boolean))];
+  ui.marked = clean;
+  ui.ship = clean[0] ?? null;
+  ui.skill = clean.length ? ui.skill : null;
+  battleView?.select(clean);
+}
+
+/** The rubber band let go: every hull it covered is the swarm from now on. */
+function onBattleMarquee(ids) {
+  if (!game?.state?.battle || ui.busy) return;
+  if (!ids.length) {
+    markHulls([]);
+    setHint('Nothing marked — left-drag a box over your own hulls, or click one.');
+    renderBattle();
+    return;
+  }
+  markHulls(ids);
+  const lead = game.state.battle.ships.find((entry) => entry.id === ui.ship);
+  setHint(ids.length === 1
+    ? `${lead?.label ?? 'Hull'} marked.`
+    : `Swarm marked — ${ids.length} hulls fly alike until one is given its own orders.`);
+  renderBattle();
+}
+
+/**
+ * A course dragged out of one of the captain's hulls: **middle-press** the hull, hold, drag the
+ * mark on the reference plane (hold **Shift** to raise or lower it), release. If that hull is
+ * part of a marked swarm it becomes the lead — the rest fly its own displacement, *"flying
+ * exactly alike"* — otherwise it courses alone.
+ */
+function onBattleCourse(shipId, point) {
+  if (!game?.state?.battle || ui.busy) return;
+  const battle = game.state.battle;
+  const ship = battle.ships.find((entry) => entry.id === shipId);
+  if (!ship || ship.seat !== game.seat || hullOf(ship) <= 0) return;
+  const swarm = markedHulls();
+  if (!swarm.length || swarm[0].id !== shipId) {
+    markHulls([shipId, ...swarm.filter((hull) => hull.id !== shipId).map((hull) => hull.id)]);
+  }
+  writeSwarm('move', point);
+}
+
+/**
+ * The fleet a captain means in a peaceful sector: the one picked in the panel, or the fleet
+ * whose hull is marked in the 3D scene (its ships are drawn `<fleet>-<slot>`, so the id says
+ * which fleet it belongs to). Marking a hull therefore names the fleet, and the next click
+ * or Enter flies it — no panel hunting required.
+ */
+function markedFleet(state) {
+  const marked = ui.marked?.[ui.marked.length - 1] ?? ui.ship ?? null;
+  const mine = state.fleets.find((entry) => entry.id === String(marked ?? '').split('-')[0] && entry.seat === game.seat);
+  const fleet = state.fleets.find((entry) => entry.id === ui.fleet) ?? mine ?? null;
+  if (fleet) ui.fleet = fleet.id;
+  return fleet;
+}
+
+/**
+ * Fly a fleet's hulls to their mark in front of the captain, then hand back to the caller.
+ *
+ * The server still owns the position — this is the flight the eye needs in order to believe the
+ * order happened. The scene is redrawn each frame with the hulls eased along the straight line to
+ * the mark, and the promise resolves when they arrive, so the turn is spent after the animation
+ * rather than before it.
+ */
+function animateFlight(systemId, fleet, to, ms = 1200) {
+  const view = battleView;
+  const scene = systemId ? sectorScene(game.state, systemId) : null;
+  if (!view || !scene) return Promise.resolve();
+  const mine = new Set(fleet.ships.map((ship, index) => `${fleet.id}-${index}`));
+  const moving = scene.ships.filter((ship) => mine.has(ship.id));
+  if (!moving.length) return Promise.resolve();
+  const from = new Map(moving.map((ship) => [ship.id, { x: ship.x, y: ship.y, z: ship.z }]));
+  return new Promise((resolve) => {
+    const started = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - started) / ms);
+      const ease = t * t * (3 - 2 * t);
+      const ships = scene.ships.map((ship) => {
+        const was = from.get(ship.id);
+        if (!was) return ship;
+        const x = was.x + (to.x - was.x) * ease;
+        const y = was.y + ((to.y ?? 0) - was.y) * ease;
+        const z = was.z + (to.z - was.z) * ease;
+        return { ...ship, x: Math.round(x), y: Math.round(y), z: Math.round(z), yaw: Math.atan2(-(to.x - was.x), -(to.z - was.z)) };
+      });
+      view.setBattle({ ...scene, ships, kind: 'sector' }, game.seat);
+      if (t < 1) requestAnimationFrame(step);
+      else resolve();
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+/** A click on bare space: a course to that mark in three dimensions, or the bearing to swing to. */
+async function onBattleGround(point) {
+  // Peacetime: with no fight on, a click in the sector lays a course for the selected fleet.
+  // This is the out-of-combat half of the flight model — the hulls fly there over the turns the
+  // distance costs, and the console draws them gliding rather than blinking across.
+  if (game?.state && !game.state.battle) {
+    if (ui.busy) return;
+    const fleet = markedFleet(game.state);
+    if (!fleet) {
+      setHint('Mark a hull in the sector (or pick a fleet in the panel), then click where it should fly.');
+      return;
+    }
+    const to = stationMark(point);
+    const problem = stationProblem(game.state, game.seat, { fleet: fleet.id, to });
+    if (problem) {
+      setHint(problem);
+      return;
+    }
+    ui.orders.station = [...(ui.orders.station ?? []), { fleet: fleet.id, to }];
+    const turns = stationTurns(fleet.station, to);
+    render();
+    // The course has to reach the server, or End turn flies nothing.
+    await sendOrders();
+    // The click flies the course in front of the captain: the hulls travel to the mark over a
+    // breath, and only then are the turns spent — nothing blinks across the sector.
+    await animateFlight(ui.selected, fleet, to);
+    for (let flown = 0; flown < Math.max(1, turns); flown += 1) await endTurn(false);
+    setHint(`Course flown — ${fleet.ships.length} hull${fleet.ships.length === 1 ? "" : "s"} on the mark after ${turns} turn${turns === 1 ? "" : "s"}.`);
+    return;
+  }
+  if (!game?.state?.battle || ui.busy) return;
+  const kind = ui.skill?.kind;
+  const swarm = markedHulls();
+  const ship = swarm[0] ?? null;
+  // A click on a body — the world or a stone — is a look at it, not a course into it: a course
+  // that ends on a body is a crash, and the first thing a captain wants is to know what it is.
+  const body = bodyUnder(game.state.battle.terrain, { ...point, type: 'inspection' });
+  if (!kind && body) {
+    const radius = Math.round(bodyRadiusOf(body.body));
+    const from = ship ? Math.round(Math.hypot(point.x - ship.x, point.y - ship.y, point.z - ship.z)) : null;
+    const kindName = body.world ? `${body.body.type ?? 'barren'} world` : 'asteroid';
+    setHint(`${body.world ? 'The world' : 'A rock'} here — ${kindName}, radius ${radius} u${from === null ? '' : `, ${from} u from ${ship.label}`}. Fly round it: hull meets stone, not shields.`);
+    return;
+  }
+  // The arena's lesson: a click is the pointer's work. A marked hull and a click on bare space
+  // is a course — no second button to arm first (a middle drag pans the view instead).
+  if (!kind && ship) {
+    writeSwarm('move', point);
+    return;
+  }
+  if (kind !== 'burn' && kind !== 'turn') {
+    setHint('Click one of your hulls to mark it, then click where it should fly.');
+    return;
+  }
+  if (!ship) {
+    setHint('Click one of your ships first.');
+    return;
+  }
+  if (kind === 'turn') {
+    writeSwarm('turn', point);
+    return;
+  }
+  writeSwarm('move', point);
+}
+
+/**
+ * One mark, every marked hull. The lead hull's own displacement is what each of them flies, so the
+ * swarm turns the same way and burns the same points — *"flying exactly alike"* — and the
+ * formation keeps its shape instead of collapsing onto one point.
+ */
+async function writeSwarm(kind, point) {
+  const swarm = markedHulls();
+  if (!swarm.length) return;
+  const marks = swarmMarks(swarm, point, BATTLE.arenaRadius);
+  const orders = marks.map((mark) => (kind === 'turn'
+    ? { kind: 'turn', ship: mark.id, toward: mark.to }
+    : { kind: 'move', ship: mark.id, to: mark.to }));
+  const lead = swarm[0];
+  const cost = coursePoints(lead, marks[0].to) + (courseNeedsTurn(lead, marks[0].to) ? 1 : 0);
+  const gap = Math.round(Math.hypot(marks[0].to.x - lead.x, marks[0].to.y - lead.y, marks[0].to.z - lead.z));
+  setHint(kind === 'turn'
+    ? `Helm written for ${orders.length} hull${orders.length === 1 ? '' : 's'} — one point buys up to 60° of swing.`
+    : `Course written for ${orders.length} hull${orders.length === 1 ? '' : 's'} — ${cost} power each, ${gap} u for the lead. Commit the round to fly it.`);
+  await queueOrders(orders, kind === 'turn');
+}
+
+/**
+ * The captain's console: one line, typed out from the frame loop the arena types its own
+ * messages from. A repaint that says the same thing does not restart the line, so a
+ * battle that renders every second does not stutter its own text.
+ */
+const consoleLine = { full: '', shown: 0, speed: 70, raf: 0, last: 0 };
+
+function setHint(text) {
+  const line = String(text ?? '');
+  if (line === consoleLine.full) return;
+  consoleLine.full = line;
+  consoleLine.shown = 0;
+  if (!consoleLine.raf) {
+    consoleLine.last = performance.now();
+    consoleLine.raf = requestAnimationFrame(typeConsole);
+  }
+}
+
+function typeConsole(now) {
+  const dt = Math.min(0.1, (now - consoleLine.last) / 1000);
+  consoleLine.last = now;
+  consoleLine.shown = Math.min(consoleLine.full.length, consoleLine.shown + consoleLine.speed * dt);
+  $('battle-message').textContent = consoleLine.full.slice(0, Math.floor(consoleLine.shown));
+  if (consoleLine.shown < consoleLine.full.length) consoleLine.raf = requestAnimationFrame(typeConsole);
+  else consoleLine.raf = 0;
+}
+
+/** Write one order into the round being planned. Nothing happens until the round is sealed. */
+/**
+ * Write one order into the round being planned. Nothing happens until the round is sealed.
+ *
+ * A swarm writes one order per marked hull: the server takes them one at a time, so this loops and
+ * keeps the last refusal to say out loud. A hull that cannot take an order is skipped, and the
+ * rest of the swarm still gets it.
+ */
+async function queueOrder(order, disarm = false) {
+  return queueOrders([order], disarm);
+}
+
+/** The swarm's write: several orders, one pool, one round. */
+async function queueOrders(orders, disarm = false) {
+  if (!session || !game || ui.busy || !orders?.length) return;
+  ui.busy = true;
+  battleView?.busy(true);
+  let written = 0;
+  let refusal = null;
+  try {
+    for (const order of orders) {
+      try {
+        const answer = await asSeat(`/api/games/${session.id}/battle`, { method: 'POST', body: { order } });
+        game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+        written += 1;
+      } catch (error) {
+        refusal = error.message;
+      }
+    }
+    if (disarm && written) {
+      ui.skill = null;
+      battleView?.setSkill(null);
+    }
+    const left = game?.state?.battle?.ap?.[game.seat] ?? 0;
+    const kind = orders[0].kind;
+    const verb = kind === 'fire' ? 'Shot' : kind === 'thrust' ? 'Burn' : 'Order';
+    if (written) {
+      setHint(`${verb} written for ${written} hull${written === 1 ? '' : 's'} — ${left} power left in this round.`);
+    }
+    // A shot is not a plan when nobody else is at the table: the round is sealed the moment the
+    // captain fires, the server plays the rival's half and resolves it, and the hit is on screen
+    // now instead of after a Commit. Hot-seat play keeps the WEGO bargain, because a second
+    // human must write blind too.
+    // Movement is written first and can be corrected; anything else — a shot, a brace, a burn —
+    // is spent the moment it is clicked when no other human is at the table.
+    const moving = new Set(['move', 'course', 'turn', 'thrust']);
+    const instant = orders.some((order) => !moving.has(order?.kind));
+    const otherHuman = game?.state?.seats?.some((seat) => seat.human && seat.alive && seat.id !== game.seat);
+    if (instant && written && !otherHuman && !game?.state?.battle?.ready?.[game.seat]) {
+      try {
+        const answer = await asSeat(`/api/games/${session.id}/battle`, { method: 'POST', body: { commit: true } });
+        game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+        const round = answer.battle ?? answer.state?.battle;
+        const lines = (round?.log ?? []).slice(-2).map((entry) => entry.text).join(' ');
+        if (lines) setHint(`Sealed and resolved — ${lines}`);
+      } catch (error) {
+        note(error.message, 'warn');
+      }
+    }
+    if (refusal && !written) setHint(refusal);
+    else if (refusal) note(refusal, 'warn');
+    render();
+  } finally {
+    ui.busy = false;
+    battleView?.busy(false);
+  }
+}
+
+/** Throw the whole written round away — free, because nothing has happened yet. */
+async function clearRound() {
+  if (!session || !game || ui.busy) return;
+  ui.busy = true;
+  try {
+    const answer = await asSeat(`/api/games/${session.id}/battle`, { method: 'POST', body: { clear: true } });
+    game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+    ui.skill = null;
+    battleView?.setSkill(null);
+    setHint('Round cleared — nothing was spent.');
+    render();
+  } catch (error) {
+    note(error.message, 'warn');
+  } finally {
+    ui.busy = false;
+  }
+}
+
+/** Seal the round. The rival sealed its own the moment the round opened, so this plays it out. */
+async function commitRound() {
+  if (!session || !game || ui.busy) return;
+  ui.busy = true;
+  battleView?.busy(true);
+  try {
+    const answer = await asSeat(`/api/games/${session.id}/battle`, { method: 'POST', body: { commit: true } });
+    game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+    ui.skill = null;
+    battleView?.setSkill(null);
+    const frames = answer.battle?.frames ?? game.state.battle?.frames ?? [];
+    if (frames.length && battleView) {
+      setHint(`Round resolved — ${frames.length} ticks.`);
+      await battleView.playFrames(frames);
+    }
+    if (!game.state.battle) setHint('The fight is over.');
+    render();
+  } catch (error) {
+    setHint(error.message);
+    note(error.message, 'warn');
+  } finally {
+    ui.busy = false;
+    battleView?.busy(false);
+  }
+}
+
+/* ------------------------------------------------------------- battle HUD -- */
+/* The Battleships interface, ported. The four faces are a ring of quadrants that turns
+   so the face bearing the next shot sits under the marker at the top; the four parts are
+   tiles. Nothing here decides anything: it reads the ships the server sent and writes the
+   same `ui` state a click on the map writes. */
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** The four quadrants, in degrees clockwise from +X with the bow pointing up. */
+const SHIELD_ARC = Object.freeze({
+  fore: Object.freeze([-135, -45]),
+  starboard: Object.freeze([-45, 45]),
+  aft: Object.freeze([45, 135]),
+  port: Object.freeze([135, 225]),
+});
+/** The swing that brings a face's quadrant under the marker at the top of the ring. */
+const SHIELD_TURN = Object.freeze({ fore: 0, starboard: -90, aft: 180, port: 90 });
+const RING = Object.freeze({ centre: 90, outer: 64, inner: 44, gap: 4, box: '0 0 180 180' });
+/** Charge → colour. Cyan is a wall, amber a half face, red a hole. The target's ring
+ *  reads the same steps off a red palette, the way the arena's does. */
+const SHIELD_INK = Object.freeze({ full: '#5ad7ff', half: '#ffd166', low: '#ff9f68', gone: '#ff6b6b' });
+const TARGET_SHIELD_INK = Object.freeze({ full: '#ff8a94', half: '#ff5d6c', low: '#c8142c', gone: '#4a0c16' });
+const shieldRings = { player: null, enemy: null };
+const contactRows = new Map();
+
+function svgEl(tag, attributes = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+
+function ringPoint(radius, degrees) {
+  const angle = (degrees * Math.PI) / 180;
+  return [RING.centre + radius * Math.cos(angle), RING.centre + radius * Math.sin(angle)];
+}
+
+function ringArcPath([from, to]) {
+  const [ox1, oy1] = ringPoint(RING.outer, from + RING.gap);
+  const [ox2, oy2] = ringPoint(RING.outer, to - RING.gap);
+  const [ix2, iy2] = ringPoint(RING.inner, to - RING.gap);
+  const [ix1, iy1] = ringPoint(RING.inner, from + RING.gap);
+  const f = (n) => n.toFixed(2);
+  return `M ${f(ox1)} ${f(oy1)} A ${RING.outer} ${RING.outer} 0 0 1 ${f(ox2)} ${f(oy2)} `
+    + `L ${f(ix2)} ${f(iy2)} A ${RING.inner} ${RING.inner} 0 0 0 ${f(ix1)} ${f(iy1)} Z`;
+}
+
+/**
+ * The ring for a card: the hull seen from above inside four quadrant arcs, one per
+ * generator. The captain's arcs are the Route power picker; the target's are a chart.
+ */
+function buildShieldRing(container, who) {
+  const mine = who === 'player';
+  const svg = svgEl('svg', {
+    viewBox: RING.box,
+    class: 'shield-ring',
+    role: 'img',
+    'aria-label': mine ? 'Your four shield faces' : 'The target’s four shield faces',
+  });
+  // Fixed marker: the top of the card is where the hull under the guns is.
+  svg.append(svgEl('polygon', { class: 'bearing', points: '90,3 84.5,13 95.5,13' }));
+  const turn = svgEl('g', { class: 'ring-rot' });
+  const arcs = {};
+  for (const face of SHIELD_FACES) {
+    const arc = svgEl('g', { class: 'arc', 'data-face': face });
+    arc.append(svgEl('path', { d: ringArcPath(SHIELD_ARC[face]) }));
+    const [tx, ty] = ringPoint((RING.outer + RING.inner) / 2,
+      (SHIELD_ARC[face][0] + SHIELD_ARC[face][1]) / 2);
+    const value = svgEl('text', { class: 'value', x: tx.toFixed(1), y: ty.toFixed(1) });
+    value.textContent = '0';
+    arc.append(value);
+    if (mine) {
+      arc.setAttribute('role', 'button');
+      arc.setAttribute('tabindex', '0');
+      arc.addEventListener('click', () => pickFace(face));
+      arc.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        pickFace(face);
+      });
+    }
+    turn.append(arc);
+    arcs[face] = { arc, value };
+  }
+  // A top-down hull glyph, bow up: a picture, not a model.
+  turn.append(svgEl('polygon', {
+    class: 'hull',
+    points: '90,50 96,68 106,80 98,83 95,112 85,112 82,83 74,80 84,68',
+  }));
+  svg.append(turn);
+  container.replaceChildren(svg);
+  const note = document.createElement('div');
+  note.className = 'shield-note';
+  note.setAttribute('role', 'status');
+  note.setAttribute('aria-live', 'polite');
+  container.append(note);
+  const ring = { svg, turn, arcs, note };
+  shieldRings[who] = ring;
+  return ring;
+}
+
+function paintShieldRing(who, ship, bearing) {
+  const container = $(who === 'player' ? 'shields-player' : 'shields-enemy');
+  const ring = shieldRings[who] ?? buildShieldRing(container, who);
+  const ink = who === 'player' ? SHIELD_INK : TARGET_SHIELD_INK;
+  const turn = bearing && SHIELD_TURN[bearing] !== undefined ? SHIELD_TURN[bearing] : 0;
+  ring.turn.setAttribute('transform', `rotate(${turn} ${RING.centre} ${RING.centre})`);
+  ring.svg.style.opacity = ship ? '' : '0.32';
+  for (const face of SHIELD_FACES) {
+    const entry = ship?.faces?.[face] ?? { value: 0, bank: 1 };
+    const value = Math.max(0, Math.round(Number(entry.value) || 0));
+    const bank = Math.max(1, Math.round(Number(entry.bank) || 1));
+    const share = value / bank;
+    const colour = value <= 0 ? ink.gone : share >= 0.6 ? ink.full : share >= 0.3 ? ink.half : ink.low;
+    const { arc, value: text } = ring.arcs[face];
+    const path = arc.querySelector('path');
+    path.style.fill = `${colour}${value <= 0 ? '1f' : '3d'}`;
+    path.style.stroke = value > bank ? ink.half : colour;
+    text.textContent = String(value);
+    // The ring turns; the numbers stay legible by turning back on their own anchor.
+    text.setAttribute('transform', turn
+      ? `rotate(${-turn} ${text.getAttribute('x')} ${text.getAttribute('y')})`
+      : '');
+    arc.classList.toggle('down', value <= 0);
+    arc.classList.toggle('over', value > bank);
+    arc.classList.toggle('bearing', face === bearing);
+    arc.setAttribute('aria-label', `${FACE_LABELS[face]} shield ${value} of ${bank}`
+      + `${face === bearing ? ', bearing' : ''}${who === 'player' ? ' — route power here' : ''}`);
+  }
+  ring.note.textContent = ship && bearing ? `${FACE_LABELS[bearing]} face bears` : '';
+}
+
+/** The four parts of the hull under the guns: a click aims the next shot. */
+function renderAimTiles(target) {
+  const panel = $('aim-tiles');
+  for (const button of panel.querySelectorAll('button[data-part]')) {
+    const part = button.dataset.part;
+    const entry = target?.parts?.[part] ?? null;
+    const pool = part === 'hull' ? (target ? hullOf(target) : 0) : Math.max(0, Math.round(Number(entry?.value) || 0));
+    const max = part === 'hull' ? (target ? maxHullOf(target) : 0) : Math.max(0, Math.round(Number(entry?.max) || 0));
+    button.innerHTML = `${PART_LABELS[part].toLowerCase()}<b>${pool}/${max}</b>`;
+    button.disabled = !target;
+    button.setAttribute('aria-pressed', ui.part === part ? 'true' : 'false');
+    button.classList.toggle('gone', Boolean(target) && pool <= 0);
+    button.classList.toggle('hit', Boolean(target) && pool > 0 && pool / Math.max(1, max) < 0.5);
+  }
+}
+
+/** The captain's own four parts: which one Damage control will patch. */
+function renderCrewTiles(chosen) {
+  const panel = $('crew-tiles');
+  for (const button of panel.querySelectorAll('button[data-part]')) {
+    const part = button.dataset.part;
+    const entry = chosen?.parts?.[part] ?? null;
+    const pool = Math.max(0, Math.round(Number(entry?.value) || 0));
+    const max = Math.max(0, Math.round(Number(entry?.max) || 0));
+    button.innerHTML = `${PART_LABELS[part].toLowerCase()}<b>${pool}/${max}</b>`;
+    button.disabled = !chosen;
+    button.setAttribute('aria-pressed', ui.repairPart === part ? 'true' : 'false');
+    button.classList.toggle('gone', Boolean(chosen) && pool <= 0);
+  }
+}
+
+function renderCards(chosen, target) {
+  const setBar = (prefix, ship) => {
+    const hp = hullOf(ship ?? {});
+    const max = maxHullOf(ship ?? {});
+    const ratio = Math.max(0, Math.min(1, hp / max));
+    $(`hp-${prefix}-text`).textContent = String(hp);
+    $(`hp-${prefix}-max`).textContent = String(max);
+    const fill = $(`hp-${prefix}`);
+    fill.style.width = `${ratio * 100}%`;
+    fill.className = `fill ${ratio <= 0.2 ? 'crit' : ratio <= 0.5 ? 'warn' : ''}`.trim();
+  };
+  setBar('player', chosen);
+  setBar('enemy', target);
+
+  $('player-name').textContent = chosen ? chosen.label : 'No hull';
+  $('player-meta').textContent = chosen ? `armor ${chosen.armor} · rank ${chosen.rank}` : '—';
+  $('enemy-name').textContent = target ? target.label : 'No target';
+  const gap = target && chosen
+    ? Math.round(Math.hypot(target.x - chosen.x, target.y - chosen.y, target.z - chosen.z))
+    : null;
+  $('enemy-meta').textContent = target ? (gap === null ? 'in the fight' : `${gap} u`) : '—';
+
+  renderAimTiles(target);
+  renderCrewTiles(chosen);
+  // The ring turns with the geometry, not with a guess: the face that `bearingFace`
+  // names is the face brought under the marker.
+  paintShieldRing('player', chosen, chosen && target ? bearingFace(chosen, target) : null);
+  paintShieldRing('enemy', target, target && chosen ? bearingFace(target, chosen) : null);
+}
+
+/** Every rival hull in the fight, one row each; a click marks it or fires at it. */
+function renderContacts(battle, seat, chosen, target) {
+  const panel = $('contacts');
+  const foes = battle.ships.filter((ship) => ship.seat !== seat);
+  const keep = new Set();
+  for (const ship of foes) {
+    keep.add(ship.id);
+    let row = contactRows.get(ship.id);
+    if (!row) {
+      row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'contact';
+      row.innerHTML = '<span class="where"></span><span class="dist"></span><span class="hp"><i></i></span>';
+      row.addEventListener('click', () => chooseTarget(ship.id));
+      panel.append(row);
+      contactRows.set(ship.id, row);
+    }
+    const dead = hullOf(ship) <= 0;
+    const gap = chosen ? Math.round(Math.hypot(ship.x - chosen.x, ship.y - chosen.y, ship.z - chosen.z)) : null;
+    row.dataset.target = ship.id === target?.id ? 'yes' : 'no';
+    row.dataset.dead = dead ? 'yes' : 'no';
+    row.disabled = dead;
+    row.querySelector('.where').textContent = `ENEMY · ${ship.label}`;
+    row.querySelector('.dist').textContent = gap === null ? '—' : `${gap} u`;
+    row.querySelector('.hp i').style.width = `${Math.max(0, Math.min(1, hullOf(ship) / maxHullOf(ship))) * 100}%`;
+    row.setAttribute('aria-label', `${ship.label}, ${dead ? 'destroyed' : `${hullOf(ship)} hull`}`);
+  }
+  for (const [id, row] of contactRows) {
+    if (keep.has(id)) continue;
+    row.remove();
+    contactRows.delete(id);
+  }
+}
+
+/** The hull under the guns: the marked one while it lives, else the nearest living foe. */
+function targetOf(battle, seat, chosen) {
+  const foes = battle.ships.filter((ship) => ship.seat !== seat && hullOf(ship) > 0);
+  if (!foes.length) return null;
+  const marked = foes.find((ship) => ship.id === ui.target);
+  if (marked) return marked;
+  if (!chosen) return foes[0];
+  return foes
+    .slice()
+    .sort((a, b) => Math.hypot(a.x - chosen.x, a.y - chosen.y, a.z - chosen.z)
+      - Math.hypot(b.x - chosen.x, b.y - chosen.y, b.z - chosen.z))[0];
+}
+
+/** A contact row and a hull on the map are one act: mark the target, or shoot it when a gun is up. */
+function chooseTarget(shipId) {
+  const battle = game?.state?.battle;
+  if (!battle || ui.busy) return;
+  const ship = battle.ships.find((entry) => entry.id === shipId);
+  if (!ship || hullOf(ship) <= 0) return;
+  ui.target = shipId;
+  // The target is a selected hull as well: frame it with the hull whose card is being read,
+  // so a contact row or a click on the map brings the fight into view.
+  const chosen = battle.ships.find((entry) => entry.id === ui.ship);
+  battleView?.focus([chosen?.id, shipId].filter(Boolean));
+  if (ui.skill?.kind === 'fire') {
+    const swarm = markedHulls();
+    if (swarm.length) {
+      // The swarm's broadside: every marked hull that has the gun and the reach fires it. A hull
+      // out of reach is skipped rather than cancelling the whole volley.
+      const orders = swarm.map((hull) => ({
+        kind: 'fire', ship: hull.id, weapon: ui.skill.weapon, target: shipId, part: ui.part,
+      }));
+      setHint(`Volley: ${orders.length} hull${orders.length === 1 ? '' : 's'} firing at ${ship.label}.`);
+      queueOrders(orders, true);
+      return;
+    }
+  }
+  const gap = chosen ? Math.round(Math.hypot(ship.x - chosen.x, ship.y - chosen.y, ship.z - chosen.z)) : 0;
+  setHint(`Target marked — ${ship.label}, ${gap} u. Aim at a part on its card, then arm a gun.`);
+  renderBattle();
+}
+
+/** The bracket follows the camera and the replay: a DOM overlay, updated per frame. */
+function updateTargetMarker() {
+  const marker = $('target-marker');
+  const battle = game?.state?.battle;
+  const target = battle?.ships.find((ship) => ship.id === ui.target);
+  if (!battle || !battleView || !target || hullOf(target) <= 0) {
+    marker.classList.remove('on');
+    return;
+  }
+  const screen = battleView.screenOf(target.id);
+  const stage = $('battle-stage');
+  if (!screen || screen.behind || !stage.clientWidth) {
+    marker.classList.remove('on');
+    return;
+  }
+  const x = Math.max(22, Math.min(stage.clientWidth - 22, screen.x));
+  const y = Math.max(26, Math.min(stage.clientHeight - 26, screen.y));
+  marker.style.left = `${Math.round(x)}px`;
+  marker.style.top = `${Math.round(y)}px`;
+  marker.classList.toggle('off', Math.round(x) !== Math.round(screen.x) || Math.round(y) !== Math.round(screen.y));
+  marker.classList.add('on');
+  const chosen = battle.ships.find((ship) => ship.id === ui.ship)
+    ?? battle.ships.find((ship) => ship.seat === game.seat);
+  $('target-range').textContent = chosen
+    ? `${Math.round(Math.hypot(target.x - chosen.x, target.y - chosen.y, target.z - chosen.z))} u`
+    : '';
+}
+
+/**
+ * Draw the overlay. With a battle it is the fight; without one it is the sector the
+ * captain clicked — the same map, the same ships, no skills to spend.
+ */
+function renderBattle() {
+  const state = game?.state;
+  const battle = state?.battle ?? null;
+  const sector = !battle && ui.sector && ui.selected ? sectorScene(state, ui.selected) : null;
+  const overlay = $('battle');
+
+  // A new fight opens with a clean sheet: the last fight's hull ids, marked swarm and armed
+  // skill mean nothing here.
+  if (battle && battle.id !== lastBattleId) {
+    lastBattleId = battle.id;
+    ui.ship = null;
+    ui.marked = [];
+    ui.target = null;
+    ui.skill = null;
+  }
+
+  if (!battle && !sector) {
+    overlay.classList.add('hidden');
+    $('target-marker').classList.remove('on');
+    $('hint').classList.remove('hidden');
+    return;
+  }
+  // The hint line belongs to the map, not to the overlay.
+  $('hint').classList.add('hidden');
+  overlay.classList.remove('hidden');
+  overlay.classList.toggle('fullscreen', Boolean(battle));
+  // A sector is a look at a world, so the fight's instruments have nothing to say.
+  overlay.classList.toggle('sector', !battle);
+  $('battle-kind').textContent = battle ? 'BATTLE' : 'SECTOR';
+  const scene = battle ?? sector;
+  const seat = game.seat;
+
+  // The arena's in-bank veil: a hull inside a gas bank is hidden from everyone, and the glass
+  // says so. It is a rule, not decoration — while this is on, nothing on this board can see.
+  const terrain = battle?.terrain ?? sector?.terrain ?? null;
+  const swallowed = (scene.ships ?? [])
+    .some((ship) => ship.seat === seat && hullOf(ship) > 0 && insideNebula(terrain, ship, shipRadiusOf(ship)));
+  $('battle-stage').classList.toggle('in-bank', swallowed);
+  $('bank-cover').classList.toggle('hidden', !swallowed);
+
+  $('battle-system').textContent = `${scene.systemName ?? scene.name ?? '—'}${battle ? '' : ' · sector'}`;
+  $('battle-round').textContent = battle ? String(battle.round) : '—';
+  const ap = battle ? battle.ap?.[seat] ?? 0 : 0;
+  $('battle-ap').textContent = battle ? String(ap) : '—';
+  $('ap-pips').innerHTML = Array.from({ length: battle ? 6 : 0 }, (_, index) => `<i class="${index < ap ? 'on' : ''}"></i>`).join('');
+  const sealed = Boolean(battle?.ready?.[seat]);
+  // Alternating turns: the cell names whose phase it is, not a shared round.
+  $('battle-active').textContent = battle ? (sealed ? 'sealed — the rival flies' : battle.upNow === game.seat ? 'your phase' : "the rival own phase") : 'Nobody';
+  $('battle-pass').disabled = !battle || sealed;
+  $('battle-pass').textContent = sealed ? 'Sealed' : 'End phase';
+  $('battle-clear').disabled = !battle || sealed || !battlePlanOf(battle, seat).orders.length;
+  $('battle-close').classList.toggle('hidden', Boolean(battle));
+
+  const view = ensureBattleView();
+  const world = scene.world ?? (battle ? { type: state.systems.find((s) => s.id === battle.system)?.type ?? 'barren', radius: 280 * SECTOR_SCALE, y: -520 * SECTOR_SCALE } : null);
+  view.setBattle({ ...scene, kind: battle ? 'battle' : 'sector', world, hullScale: battle ? 5.9 : scene.hullScale ?? 1, seats: scene.seats ?? [], active: battle?.active ?? null, ap: battle?.ap ?? {} }, seat);
+  view.setSkill(battle ? ui.skill : null);
+  view.select(ui.marked?.length ? ui.marked : ui.ship);
+
+  // Skills: the whole pool, with a cost and a reason when it cannot be used.
+  const skills = $('battle-skills');
+  if (!battle) {
+    skills.innerHTML = '<div class="skill-note">No enemy here. Pick a fleet and fly it into a rival world to start a fight — then this view becomes the battle.</div>';
+    $('battle-log').innerHTML = '';
+    // The standing instruction is teaching, not feedback: it goes up once when the sector opens
+    // and never again, or every "Course laid" the captain earns would be wiped by the next paint.
+    if (!ui.sectorHint) {
+      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull (or box-mark several), then click where it should fly — or steer with the arrows and Enter. Close returns to the galaxy.');
+      ui.sectorHint = true;
+    }
+    return;
+  }
+  const myShips = battle.ships.filter((ship) => ship.seat === seat && hullOf(ship) > 0);
+  const chosen = myShips.find((ship) => ship.id === ui.ship) ?? myShips[0]
+    ?? battle.ships.find((ship) => ship.seat === seat);
+  const armed = ui.skill?.kind ?? null;
+  const mine = !sealed;
+  const plan = battlePlanOf(battle, seat);
+  const queued = plan.orders;
+  // The two cards and the contact list are the arena's own instruments, and the target
+  // bracket rides the map's frame loop from `updateTargetMarker`.
+  const target = targetOf(battle, seat, chosen);
+  if (target) ui.target = target.id;
+  renderCards(chosen, target);
+  renderContacts(battle, seat, chosen, target);
+
+  // The hull's own gun book, each with its clock: a gun that is reloading says so, and a
+  // hull with no guns left says that instead.
+  const gunsLeft = (chosen?.parts?.weapons?.value ?? 0) > 0;
+  const firedThisRound = new Set(queued.filter((order) => order.kind === 'fire').map((order) => `${order.ship}:${order.weapon}`));
+  const guns = (chosen?.guns ?? []).map((key) => {
+    const gun = WEAPONS[key];
+    if (!gun) return '';
+    const ready = gunReady(chosen, key);
+    const cooling = chosen.cooldowns?.[key] ?? 0;
+    const spent = firedThisRound.has(`${chosen?.id}:${key}`);
+    const reachable = !target || gunReaches(chosen, target, gun);
+    // The mount decides the bearing: a fore gun needs the target ahead, a broadside needs a flank.
+    const arc = mountOf(key);
+    const bearing = !target || bearsOn(chosen, key, leadPoint(chosen, target, gun));
+    const off = !ready || ap < gun.ap || !mine || spent || !reachable || !bearing;
+    const active = armed === 'fire' && ui.skill?.weapon === key ? ' active' : '';
+    const note = !gunsLeft
+      ? 'the guns are destroyed'
+      : !reachable
+        ? `out of range — reach ${gun.reach} u`
+        : !bearing
+          ? `off the arc — ${ARC_LABELS[arc]}; bring the hull round`
+          : spent
+            ? 'in this round’s plan'
+            : ready
+              ? `${ARC_LABELS[arc]} · dmg ${gun.damage} · ${gun.acc} % · reach ${gun.reach} u · lands tick ${gun.lead}`
+              : `reload ${cooling} round${cooling === 1 ? '' : 's'}`;
+    return `<button class="skill${active}" data-gun="${key}" title="${gun.use}" ${off ? 'disabled' : ''}>
+      <b>${gun.label}</b><em>${gun.ap ? `${gun.ap} power` : 'free'}${gun.drain ? ` · drain ${gun.drain}` : ''}${gun.pierce ? ` · pierce ${gun.pierce}` : ''}</em>
+      <span>${note}</span></button>`;
+  }).join('');
+
+  const helm = `
+    <button class="skill${armed === 'burn' ? ' active' : ''}" data-skill="burn" ${mine ? '' : 'disabled'}>
+      <b>Course</b><em>1 power</em><span>Middle-press a hull, hold and drag its mark on the reference plane; hold Shift and drag up or down to set its altitude. The drive burns as far as the power buys, and the nose arcs at its class's turn radius.</span></button>
+    <button class="skill${armed === 'turn' ? ' active' : ''}" data-skill="turn" ${mine ? '' : 'disabled'}>
+      <b>Turn</b><em>1 power</em><span>Come about — the face that bears is the face that gets hit.</span></button>`;
+
+  const verbs = Object.values(VERBS).map((verb) => {
+    const cooling = chosen?.verbs?.[verb.id] ?? 0;
+    const written = queued.some((order) => order.kind === verb.id && order.ship === chosen?.id);
+    const off = !mine || ap < verb.ap || cooling > 0 || written;
+    return `<button class="skill${armed === verb.id ? ' active' : ''}" data-verb="${verb.id}" title="${verb.use}" ${off ? 'disabled' : ''}>
+      <b>${verb.label}</b><em>${verb.ap} power${cooling > 0 ? ` · ${cooling} left` : written ? ' · planned' : ''}</em><span>${verb.desc}</span></button>`;
+  }).join('');
+
+  const report = chosen
+    ? PART_KEYS.map((part) => `${PART_LABELS[part].toLowerCase()} ${Math.round(chosen.parts?.[part]?.value ?? 0)}/${Math.round(chosen.parts?.[part]?.max ?? 0)}`).join(' · ')
+    : '';
+
+  const written = queued.length
+    ? queued.map((order) => {
+      const ship = battle.ships.find((entry) => entry.id === order.ship);
+      if (order.kind === 'fire') return `${ship?.label} fires ${WEAPONS[order.weapon]?.label}`;
+      if (order.kind === 'thrust') return `${ship?.label} burns ×${order.points}`;
+    if (order.kind === 'move') return `${ship?.label} → ${Math.round(Math.hypot((order.to?.x ?? 0) - (ship?.x ?? 0), (order.to?.y ?? 0) - (ship?.y ?? 0), (order.to?.z ?? 0) - (ship?.z ?? 0)))} u`;
+      if (order.kind === 'turn') return `${ship?.label} comes about`;
+      return `${ship?.label} ${order.kind}`;
+    }).join(' · ')
+    : 'nothing written yet';
+
+  const panel = `
+    <div class="bgroup"><label>GUNS — ${chosen ? chosen.label : 'no hull'}</label><div class="brow">${guns || '<span class="skill-note">No hull to command.</span>'}</div></div>
+    <div class="bgroup"><label>HELM</label><div class="brow">${helm}</div></div>
+    <div class="bgroup"><label>VERBS</label><div class="brow">${verbs}</div></div>
+    <div class="bcard">
+      <div class="bcard-head">${chosen
+        ? `${chosen.label} · ${hullOf(chosen)}/${maxHullOf(chosen)} hull · armor ${chosen.armor} · rank ${chosen.rank} · nose ${Math.round((((chosen.yaw ?? 0) * 180) / Math.PI + 360) % 360)}° ${Math.abs(Math.round(((chosen.pitch ?? 0) * 180) / Math.PI))}° ${(chosen.pitch ?? 0) >= 0 ? 'up' : 'down'} · turn ${Math.round((turnBudgetOf(chosen) * 180) / Math.PI)}°/round`
+        : 'no hull to command'}</div>
+      <div class="bcard-foot">${report}</div>
+      <div class="bcard-foot">ROUND ${battle.round} · ${written}</div>
+      ${ui.marked.length > 1
+        ? `<div class="bcard-foot swarm">SWARM · ${ui.marked.length} hulls fly alike — mark one hull to give it its own orders</div>`
+        : ''}
+      <div class="bcard-foot">${sealed ? 'round sealed — waiting for the replay' : armed ? `${armed === 'fire' ? WEAPONS[ui.skill.weapon]?.label : armed} armed` : 'pick a skill'} · Esc puts it away</div>
+    </div>`;
+
+  // Rebuild the panel only when its own markup changed: a repaint must not replace the control
+  // under the pointer (the Battleships lesson, ADR-0089).
+  if (panel !== lastSkillPanel) {
+    lastSkillPanel = panel;
+    skills.innerHTML = panel;
+    for (const button of skills.querySelectorAll('[data-gun]')) {
+    button.addEventListener('click', () => armGun(button.dataset.gun));
+  }
+  for (const button of skills.querySelectorAll('[data-skill]')) {
+    button.addEventListener('click', () => armSkill(button.dataset.skill));
+  }
+  for (const button of skills.querySelectorAll('[data-verb]')) {
+    button.addEventListener('click', () => armVerb(button.dataset.verb));
+  }
+  }
+
+  $('battle-log').innerHTML = (battle.log ?? []).slice(-7).reverse().map((line) => `<div>${line.round}. ${line.text}</div>`).join('');
+  if (!ui.ship) {
+    const first = myShips[0];
+    if (first) {
+      ui.ship = first.id;
+      ui.marked = [first.id];
+      view.select(first.id);
+    }
+  }
+  if (!ui.battleIntro) {
+    setHint('WEGO: write the round, then commit. Both sides move at once — the replay shows what happened.');
+    ui.battleIntro = true;
+  }
+}
+
+/** Arm a gun: the click that follows writes a shot at a target, and the timer says when it lands. */
+function armGun(weapon) {
+  const battle = game?.state?.battle;
+  if (!battle || battle.ready?.[game.seat]) return;
+  if (!ui.ship) {
+    setHint('Click one of your ships first.');
+    return;
+  }
+  const same = ui.skill?.kind === 'fire' && ui.skill.weapon === weapon;
+  ui.skill = same ? null : { kind: 'fire', weapon };
+  battleView?.setSkill(ui.skill);
+  const gun = WEAPONS[weapon];
+  setHint(same
+    ? 'Gun stowed.'
+    : `${gun.label} armed — click an enemy. It lands on tick ${gun.lead}; aiming at its ${PART_LABELS[ui.part].toLowerCase()}.`);
+  renderBattle();
+}
+
+/** The helm: burn or turn, then a click on the map. */
+function armSkill(kind) {
+  const battle = game?.state?.battle;
+  if (!battle || battle.ready?.[game.seat]) return;
+  if ((kind === 'burn' || kind === 'turn') && !ui.ship) {
+    setHint('Click one of your ships first.');
+    return;
+  }
+  const same = ui.skill?.kind === kind;
+  ui.skill = same ? null : { kind };
+  battleView?.setSkill(ui.skill);
+  setHint(same
+    ? 'Stowed.'
+    : kind === 'turn'
+      ? 'Turn armed — click the bearing you want the nose to swing to (1 power).'
+      : 'Course armed — middle-press a hull, hold and drag its mark on the reference plane; hold Shift and drag up/down to set its altitude. Drag farther for more thrust; the hull arcs toward it at its class turn radius.');
+  renderBattle();
+}
+
+/** The verbs are written into the round, not fired off: the round resolves as a whole. */
+function armVerb(id) {
+  const battle = game?.state?.battle;
+  if (!battle || battle.ready?.[game.seat]) return;
+  if (!ui.ship) {
+    setHint('Click one of your ships first.');
+    return;
+  }
+  if (id === 'route') {
+    const same = ui.skill?.kind === 'route';
+    ui.skill = same ? null : { kind: 'route' };
+    battleView?.setSkill(ui.skill);
+    setHint(same ? 'Stowed.' : 'Route power armed — click the face to pour charge into.');
+    renderBattle();
+    return;
+  }
+  // A verb is a swarm order too: every marked hull braces, evades, boosts or repairs the same part.
+  const swarm = markedHulls();
+  const orders = swarm.map((hull) => (id === 'repair'
+    ? { kind: id, ship: hull.id, part: ui.repairPart }
+    : { kind: id, ship: hull.id }));
+  if (orders.length > 1) setHint(`${id === 'repair' ? 'Damage control' : id[0].toUpperCase() + id.slice(1)} for ${orders.length} hulls.`);
+  queueOrders(orders, true);
+}
+
+/** A face click either routes power into it or remembers it as the face to watch. */
+function pickFace(face) {
+  ui.face = face;
+  const battle = game?.state?.battle;
+  if (ui.skill?.kind === 'route' && !battle?.ready?.[game.seat] && ui.ship) {
+    const swarm = markedHulls();
+    queueOrders(swarm.map((hull) => ({ kind: 'route', ship: hull.id, face })), true);
+    return;
+  }
+  renderBattle();
+}
+/** How big a world is drawn in its own sector; the ships orbit outside it. */
+
+/** The ships in a system, laid out in a ring around the world; rivals show hulls, not manifests. */
+function sectorScene(state, systemId) {
+  const system = state.systems.find((entry) => entry.id === systemId);
+  if (!system) return null;
+  // The sector is the world the galaxy put here, with its own belt and gas banks — the same
+  // battlefield a fight in this system would be fought over.
+  const terrain = sectorTerrain(system);
+  const worldRadius = terrain.planet.radius;
+  const here = state.fleets.filter((fleet) => fleet.system === systemId);
+  const ships = [];
+  let slot = 0;
+  for (const fleet of here) {
+    const mine = fleet.seat === game.seat;
+    const list = mine ? fleet.ships : Array.from({ length: fleet.hulls ?? 0 }, () => ({ type: 'corvette', hp: 20 }));
+    for (const ship of list) {
+      const seat = fleet.seat;
+      const angle = (slot / Math.max(1, here.length * 2)) * Math.PI * 2 + seat;
+      const radius = worldRadius * 1.35 + (slot % 3) * 70 * SECTOR_SCALE;
+      const ringX = Math.round(Math.cos(angle) * radius);
+      const ringY = Math.round((slot % 2) * 40 * SECTOR_SCALE - 20 * SECTOR_SCALE);
+      const ringZ = Math.round(Math.sin(angle) * radius);
+      // Out of combat a fleet sits where it was sent, and glides there over the turns its
+      // course costs — the same flight model as a fight, with nothing to shoot at the end.
+      const course = fleet.stationMove;
+      const berth = fleet.station ?? (course ? { x: course.to.x, y: course.to.y ?? 0, z: course.to.z } : null);
+      const flown = course ? 1 - (course.left ?? 0) / Math.max(1, course.total ?? 1) : 1;
+      const x = berth ? Math.round(ringX + (berth.x - ringX) * flown) : ringX;
+      const y = berth ? Math.round(ringY + ((berth.y ?? 0) - ringY) * flown) : ringY;
+      const z = berth ? Math.round(ringZ + (berth.z - ringZ) * flown) : ringZ;
+      ships.push(dressHull(ship.type, {
+        id: `${fleet.id}-${slot}`,
+        seat,
+        x, y, z,
+        // Turned in toward the world it is watching.
+        yaw: Math.atan2(-x, -z),
+        hull: ship.hp ?? null,
+      }));
+      slot += 1;
+    }
+  }
+  // A colony's batteries stand in orbit too: the sector shows what it would cost to come here.
+  if (system.colony) {
+    ships.push(dressHull('militia', {
+      id: `${system.id}-batteries`,
+      seat: system.owner ?? -1,
+      x: Math.round(-worldRadius * 1.25),
+      y: 120 * SECTOR_SCALE,
+      z: 0,
+      hull: militiaOf(system),
+    }));
+  }
+  return {
+    system: systemId,
+    systemName: system.name,
+    name: system.name,
+    kind: 'sector',
+    // A sector is a close look at a world, so the world is the biggest thing on screen and
+    // the hulls are drawn small against it. A battle keeps the hulls at full size.
+    world: { type: terrain.planet.type, radius: worldRadius, y: 0 },
+    terrain,
+    hullScale: 1.34,
+    ships,
+    seats: [],
+    log: [],
+  };
+}
+
+$('battle-pass').addEventListener('click', commitRound);
+$('battle-clear').addEventListener('click', clearRound);
+$('battle-close').addEventListener('click', () => {
+  ui.sector = false;
+  ui.sectorHint = false;
+  ui.skill = null;
+  render();
+});
+
+/* The two part pickers: the target's card aims the guns, the captain's card names the part
+   Damage control will patch. One listener on each container, so a repaint cannot lose it. */
+for (const id of ['aim-tiles', 'crew-tiles']) {
+  $(id).addEventListener('click', (event) => {
+    const button = event.target.closest?.('button[data-part]');
+    if (!button || button.disabled) return;
+  if (id === 'crew-tiles') ui.repairPart = button.dataset.part;
+  else ui.part = button.dataset.part;
+    if (game?.state?.battle && id === 'aim-tiles') {
+      setHint(ui.skill?.kind === 'fire'
+        ? `Aim moved to the target's ${PART_LABELS[ui.part].toLowerCase()} — click the hull to fire.`
+        : `Aim set to the ${PART_LABELS[ui.part].toLowerCase()} — arm a gun, then click the hull.`);
+    } else if (game?.state?.battle) {
+    setHint(`Damage control will patch the ${PART_LABELS[ui.repairPart].toLowerCase()} — write the verb when ready.`);
+    }
+    renderBattle();
+  });
+}
+
+window.addEventListener('keydown', (event) => {
+  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
+  // T walks the contacts, as it does in the arena: one key for "the next hull under the guns".
+  if (!typing && (event.key === 't' || event.key === 'T') && game?.state?.battle) {
+    const foes = game.state.battle.ships
+      .filter((ship) => ship.seat !== game.seat && hullOf(ship) > 0);
+    if (foes.length) {
+      const at = foes.findIndex((ship) => ship.id === ui.target);
+      chooseTarget(foes[(at + 1) % foes.length].id);
+    }
+    return;
+  }
+  // Escape leaves a sector, and in a fight it puts an armed skill away — a battle is not
+  // something to walk out of. The Controls panel closes first, since it is the topmost layer.
+  // The flight director: in a sector with no enemy, the arrows steer the fleet's course in three
+  // dimensions — left/right swing it, up/down climb and dive — and [ ] decide how far it burns.
+  // Enter flies it through the same station order the mouse uses, Escape puts the director away.
+  const steering = !typing && game?.state && !game.state.battle && ui.sector;
+  if (steering) {
+    const aimed = () => {
+      // The marked hull names its fleet, so the arrows steer whatever the captain just clicked.
+      const fleet = markedFleet(game.state);
+      const anchor = fleet?.station ?? fleet?.stationMove?.to ?? { x: 0, y: 0, z: 0 };
+      return { fleet, point: stationMark(coursePoint(anchor, ui.courseYaw ?? 0, ui.coursePitch ?? 0, ui.courseDistance ?? 14000)) };
+    };
+    const say = (extra = '') => {
+      const { fleet, point } = aimed();
+      const yaw = Math.round((((ui.courseYaw ?? 0) * 180) / Math.PI + 360) % 360);
+      const pitch = Math.round(((ui.coursePitch ?? 0) * 180) / Math.PI);
+      setHint(`${fleet ? `${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : 'No fleet picked'} · course ${yaw}° ${pitch >= 0 ? '+' : ''}${pitch}° ${(ui.courseDistance ?? 14000) / 1000}k u → ${Math.round(point.x)}, ${Math.round(point.y)}, ${Math.round(point.z)} — Enter flies it, [ ] distance, arrows steer.${extra}`);
+    };
+    const step = { ArrowLeft: ['yaw', -Math.PI / 18], ArrowRight: ['yaw', Math.PI / 18], ArrowUp: ['pitch', Math.PI / 24], ArrowDown: ['pitch', -Math.PI / 24] }[event.key];
+    if (step) {
+      if (step[0] === 'yaw') ui.courseYaw = ((ui.courseYaw ?? 0) + step[1] + Math.PI * 2) % (Math.PI * 2);
+      else ui.coursePitch = Math.max(-Math.PI * 0.42, Math.min(Math.PI * 0.42, (ui.coursePitch ?? 0) + step[1]));
+      say();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === '[' || event.key === ']' || event.key === '-' || event.key === '=') {
+      const up = event.key === ']' || event.key === '=';
+      const next = (ui.courseDistance ?? 14000) + (up ? 2000 : -2000);
+      ui.courseDistance = Math.max(6000, Math.min(38000, next));
+      say();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Enter') {
+      const { fleet, point } = aimed();
+      const problem = !fleet ? 'Pick a fleet in the panel first.' : stationProblem(game.state, game.seat, { fleet: fleet.id, to: point });
+      if (problem) { setHint(problem); return; }
+      ui.orders.station = [...(ui.orders.station ?? []), { fleet: fleet.id, to: point }];
+      const turns = stationTurns(fleet.station, point);
+      setHint(`Course laid — ${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'} fly there in ${turns} turn${turns === 1 ? '' : 's'} (end the turn to fly it).`);
+      render();
+      sendOrders();
+      event.preventDefault();
+      return;
+    }
+  }
+  // F is full screen and H puts the side panels away: the map is the window.
+  if (!typing && (event.key === 'f' || event.key === 'F')) { toggleFullscreen(); return; }
+  if (!typing && (event.key === 'h' || event.key === 'H')) { document.body.classList.toggle('panels-away'); return; }
+  if (event.key !== 'Escape') return;
+  if (!$('unit-menu').classList.contains('hidden')) { $('unit-menu').classList.add('hidden'); return; }
+  if (!$('controls-modal').classList.contains('hidden')) {
+    showControls(false);
+    return;
+  }
+  if (game?.state?.battle) {
+    if (ui.skill) {
+      ui.skill = null;
+      battleView?.setSkill(null);
+      setHint('Skill put away.');
+      renderBattle();
+    }
+    return;
+  }
+  if (!ui.sector) {
+    if (ui.fleet) {
+      ui.fleet = null;
+      setHint('Fleet selection cleared.');
+      render();
+    }
+    return;
+  }
+  ui.sector = false;
+  ui.sectorHint = false;
+  ui.skill = null;
+  render();
+});
+
+/* --------------------------------------------------------------------- render -- */
+
+function note(text, tone = '') {
+  const target = $('advance-note');
+  target.textContent = text;
+  target.className = `note ${tone}`;
+}
+
+function render() {
+  if (!game) return;
+  const { state } = game;
+  const seat = seatOf(state, game.seat);
+  const ready = Boolean(state.ready?.[game.seat]);
+
+  $('turn').textContent = String(game.turn);
+  $('era').textContent = ERAS[seat.era].name;
+  $('era-ladder').innerHTML = ERAS.map((era, index) => `<i class="${index < seat.era ? 'done' : index === seat.era ? 'now' : ''}"></i>`).join('');
+  const yields = seatYields(state, game.seat);
+  for (const resource of ['energy', 'alloys', 'science']) {
+    $(`res-${resource}`).textContent = String(seat.stock?.[resource] ?? 0);
+    const net = yields.net[resource];
+    const chip = $(`net-${resource}`);
+    chip.textContent = `${net >= 0 ? '+' : ''}${net}`;
+    chip.className = net < 0 ? 'minus' : 'plus';
+  }
+  const miners = state.fleets
+    .filter((fleet) => fleet.seat === game.seat)
+    .reduce((sum, fleet) => sum + fleet.ships.filter((ship) => SHIPS[ship.type]?.hold).length, 0);
+  $('res-metals').textContent = String(seat.stock?.metals ?? 0);
+  const metalsChip = $('net-metals');
+  metalsChip.textContent = `${miners} miner${miners === 1 ? '' : 's'}`;
+  metalsChip.className = miners ? 'plus' : '';
+  $('room-code').textContent = game.id;
+  $('end-turn').disabled = ready || state.winner !== null;
+  $('undo').disabled = !ready || state.winner !== null;
+  $('ready-note').textContent = state.winner !== null
+    ? 'The galaxy has a master.'
+    : ready ? 'Turn ended — waiting for the other captains.' : 'Your move.';
+
+  renderSystem();
+  renderEras(seat);
+  renderShipClasses(seat);
+  renderFleets();
+  renderRivals();
+  renderOrders();
+  renderLog();
+  renderBattle();
+
+  if (state.winner !== null) showGameOver(state);
+  if (map) {
+    // A fleet and a star selected: draw the route the move button would fly, relay legs
+    // and all, so the captain sees the journey before committing to it.
+    const chosen = ui.fleet ? state.fleets.find((fleet) => fleet.id === ui.fleet) : null;
+    const route = chosen && ui.selected && !chosen.move && chosen.system !== ui.selected
+      ? findPath(state, chosen.system, ui.selected)?.path ?? null
+      : null;
+    map.setState(state, ui.selected, route);
+  }
+  // The galaxy's labels are painted above everything by their own depth-sorted z-index,
+  // so they are switched off whenever a sector or a battle covers the map.
+  map?.setLabels(!state.battle && !ui.sector);
+  focusHome();
+
+  // A second human seat means waiting: poll until the turn resolves.
+  if (state.winner === null && ready && otherHumansWaiting(state)) {
+    window.clearTimeout(pollTimer);
+    pollTimer = window.setTimeout(pollWhileWaiting, 2500);
+  }
+}
+
+/** Point the camera at the captain's own homeworld once, on the first look at a map. */
+function focusHome() {
+  if (ui.focused || !ui.selected || !map) return;
+  map.focus(ui.selected);
+  ui.focused = true;
+}
+
+let pollTimer = 0;
+async function pollWhileWaiting() {
+  if (!game || !session) return;
+  await refresh();
+}
+
+const otherHumansWaiting = (state) => state.seats.some((seat) => seat.human && seat.id !== game.seat && seat.alive && !state.ready?.[seat.id]);
+
+function renderSystem() {
+  const system = ui.selected ? systemOf(game.state, ui.selected) : null;
+  const name = $('system-name');
+  const meta = $('system-meta');
+  const yieldsBox = $('system-yields');
+  const actions = $('system-actions');
+  const queue = $('queue');
+  const options = $('build-options');
+
+  if (!system) {
+    name.textContent = 'Nothing selected';
+    meta.textContent = 'Click a star on the map.';
+    yieldsBox.innerHTML = '';
+    actions.innerHTML = '';
+    queue.innerHTML = '';
+    options.innerHTML = '';
+    return;
+  }
+
+  const owner = system.owner !== null ? seatOf(game.state, system.owner) : null;
+  const mine = system.owner === game.seat;
+  name.textContent = system.name;
+  const bits = [
+    `${PLANET_TYPES[system.type].label} · size ${system.size}`,
+    owner ? `<b style="color:${owner.colour}">${owner.name}</b>` : '<b>unclaimed</b>',
+  ];
+  if (system.colony) bits.push(`pop ${system.colony.pop}/${popCap(system)}`);
+  if (system.home !== null) bits.push('homeworld');
+  if (beltOf(system)) bits.push(`asteroid belt ${beltOf(system)}`);
+  if (system.relay) bits.push('relay gate');
+  if (system.owner === null || mine) {
+    if (hasShipyard(system)) bits.push(system.home !== null ? 'main base · yard' : 'yard');
+    else if (system.colony) bits.push('no yard');
+  }
+  if (system.owner !== null && !mine) bits.push(`militia ${militiaOf(system)}`);
+  meta.innerHTML = bits.join(' · ');
+
+  const y = systemYield(system);
+  const ore = beltOf(system) ? `<span class="ore">ORE <b>${miningYield(system)}</b></span>` : '';
+  yieldsBox.innerHTML = (system.colony
+    ? `<span>E <b>${y.energy}</b></span><span>A <b>${y.alloys}</b></span><span>S <b>${y.science}</b></span>`
+    : '<span style="border:0;background:none;color:#7f92ad">no colony</span>') + ore;
+
+  actions.innerHTML = '';
+  const fleetHere = game.state.fleets.find((fleet) => fleet.system === system.id && fleet.seat === game.seat && !fleet.move);
+  if (!system.colony && fleetHere?.ships.some((ship) => SHIPS[ship.type].colonizer) && PLANET_TYPES[system.type].habit) {
+    const button = document.createElement('button');
+    button.className = 'primary';
+    button.textContent = 'Settle here (spends a colony ship)';
+    button.addEventListener('click', () => { ui.fleet = fleetHere.id; queueColonize(); });
+    actions.append(button);
+  }
+  if (fleetHere) {
+    const button = document.createElement('button');
+    button.textContent = `Order fleet at ${system.name} away`;
+    button.addEventListener('click', () => { ui.fleet = fleetHere.id; renderFleets(); });
+    actions.append(button);
+  }
+
+  // The sector is open by default (a click on the map opens it); this is the way back to
+  // the galaxy map when the sector is on screen, and the way in when it has been closed.
+  if (!game.state.battle) {
+    const button = document.createElement('button');
+    button.className = 'ghost';
+    button.textContent = ui.sector ? 'Back to the galaxy map' : `Enter ${system.name} sector`;
+    button.addEventListener('click', () => {
+      ui.sector = !ui.sector;
+      ui.ship = null;
+      ui.marked = [];
+      render();
+    });
+    actions.append(button);
+  }
+  if (system.owner !== null && !mine) {
+    const span = document.createElement('span');
+    span.className = 'note warn';
+    span.textContent = 'Hostile: bring more attack than its militia plus any fleet in orbit.';
+    actions.append(span);
+  }
+
+  queue.innerHTML = '';
+  if (system.colony && mine) {
+    if (!system.colony.queue.length) queue.innerHTML = '<li style="border-color:#1d2c46"><b>empty</b><span></span><span></span></li>';
+    for (const [index, item] of system.colony.queue.entries()) {
+      const li = document.createElement('li');
+      const pct = Math.min(100, Math.round(((item.progress ?? 0) / item.cost) * 100));
+      li.className = item.blocked ? 'blocked' : '';
+      li.innerHTML = `<span>${item.label}<br><b>${Math.min(item.cost, Math.round(item.progress ?? 0))}/${item.cost} alloys`
+        + `${item.ore ? ` · ${item.ore} ore` : ''}${item.blocked ? ' · WAITING FOR METALS' : ''}</b></span>`
+        + `<span class="bar"><i style="width:${pct}%"></i></span>`;
+      const cancel = document.createElement('button');
+      cancel.className = 'tiny ghost';
+      cancel.textContent = '✕';
+      cancel.title = 'Cancel this item';
+      cancel.addEventListener('click', () => cancelBuild(index));
+      li.append(cancel);
+      queue.append(li);
+    }
+  } else if (system.colony) {
+    queue.innerHTML = '<li style="border-color:#1d2c46"><b>enemy colony</b><span></span><span></span></li>';
+  } else {
+    queue.innerHTML = '<li style="border-color:#1d2c46"><b>no colony</b><span></span><span></span></li>';
+  }
+
+  options.innerHTML = '';
+  if (mine && system.colony) {
+    for (const option of buildOptions(game.state, game.seat, system.id)) {
+      const button = document.createElement('button');
+      button.innerHTML = `<span>${option.label}<small>${option.desc}${option.ore ? ` · ${option.ore} ore` : ''}</small></span><b>${option.cost}</b>`;
+      button.addEventListener('click', () => queueBuild(option.kind, option.key));
+      options.append(button);
+    }
+    if (!hasShipyard(system)) {
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = 'No shipyard here: hulls are laid down at a yard — the main base, or a Shipyard built in the Industry era.';
+      options.append(note);
+    }
+  }
+}
+
+function renderEras(seat) {
+  const panel = $('era-panel');
+  const milestones = eraMilestones(game.state, game.seat);
+  panel.innerHTML = ERAS.map((era, index) => {
+    const state = index < seat.era ? 'done' : index === seat.era ? 'now' : index === seat.era + 1 ? 'next' : '';
+    const cost = index === 0
+      ? 'the first age'
+      : index <= seat.era
+        ? 'reached'
+        : `${era.cost} science · ${era.colonies} colon${era.colonies === 1 ? 'y' : 'ies'}`;
+    // The next age also lists what it wants built, ticked against the fleet and the worlds.
+    const needs = index === seat.era + 1 && milestones.length
+      ? `<small class="needs">${milestones.map((m) => `<em class="${m.ok ? 'ok' : ''}">${m.ok ? '✓' : '✗'} ${m.label} ${m.have}/${m.want}</em>`).join('')}</small>`
+      : '';
+    return `<div class="${state}"><b>${index + 1}</b><span>${era.name}<small>${era.blurb}</small>`
+      + `<small class="cost">${cost}</small>${needs}</span></div>`;
+  }).join('');
+  const check = canAdvance(game.state, game.seat);
+  const button = $('advance');
+  button.disabled = !check.ok || Boolean(game.state.ready?.[game.seat]) || game.state.winner !== null;
+  button.textContent = check.ok ? `Advance to ${check.next.name}` : seat.era >= ERAS.length - 1 ? 'Final era' : 'Advance era';
+  button.title = check.ok ? `Spend ${check.next.cost} science and enter ${check.next.name}.` : (check.why ?? '');
+}
+
+function renderShipClasses(seat) {
+  const box = $('ship-classes');
+  const owned = new Map();
+  for (const fleet of game.state.fleets) {
+    if (fleet.seat !== game.seat) continue;
+    for (const ship of fleet.ships) owned.set(ship.type, (owned.get(ship.type) ?? 0) + 1);
+  }
+  box.innerHTML = '';
+  for (const [key, ship] of Object.entries(SHIPS)) {
+    const unlocked = (ship.era ?? 0) <= seat.era;
+    const row = document.createElement('div');
+    row.className = `cls${unlocked ? '' : ' locked'}`;
+    const hold = ship.hold ?? ship.capacity ?? 0;
+    const extra = hold ? ` · hold ${hold}` : ship.science ? ` · +${ship.science} science` : '';
+    const count = owned.get(key) ?? 0;
+    row.innerHTML = `<span>${ship.label}<small>${ERAS[ship.era ?? 0].name} · ${ship.cost} alloys · ${ship.ore ?? 0} ore`
+      + `${extra}${count ? ` · own ${count}` : ''}</small></span>`
+      + `<b>${unlocked ? (ship.attack ? `⚔ ${ship.attack}` : '·') : 'locked'}</b>`;
+    row.title = unlocked ? ship.desc : `Unlocked in the ${ERAS[ship.era ?? 0].name} era.`;
+    box.append(row);
+  }
+}
+
+function renderFleets() {
+  const box = $('fleets');
+  const actions = $('fleet-actions');
+  const here = game.state.fleets.filter((fleet) => fleet.seat === game.seat);
+  if (!here.length) {
+    box.innerHTML = '<div class="note">No hulls left. A yard can still build.</div>';
+    actions.innerHTML = '';
+    return;
+  }
+  box.innerHTML = '';
+  for (const fleet of here) {
+    const system = systemOf(game.state, fleet.system);
+    const ships = fleet.ships.map((ship) => {
+      const type = SHIPS[ship.type];
+      const hold = capacityOf(ship);
+      const tier = tierFor(game.state, game.seat, ship.type);
+      const tag = tier ? ` <i class="tier-tag">Mk ${tier + 1}</i>` : '';
+      const label = type.label + tag + (hold ? ` ${Math.round(ship.cargo ?? 0)}/${hold} ore` : '');
+      // A hull is a door to its own menu: what it is for, and what it could still become.
+      return `<button class="unit-pick" type="button" data-unit="${ship.type}">${label}</button>`;
+    }).join(' ');
+    const hulls = Math.round(fleet.ships.reduce((sum, ship) => sum + ship.hp, 0));
+    const div = document.createElement('div');
+    div.className = `fleet${ui.fleet === fleet.id ? ' selected' : ''}`;
+    const eta = fleet.move ? flightEta(fleet) : '';
+    const relay = fleet.move?.steps?.some((step) => step.relay) ? ' by relay' : '';
+    div.innerHTML = `<div><b>${system?.name ?? '?'}</b> · ${fleet.ships.length} ${fleet.ships.length === 1 ? 'hull' : 'hulls'} · ${hulls} hp</div>`
+      + `<div class="ships">${ships || '—'}</div>`
+      + (fleet.move ? `<div class="go">» ${systemOf(game.state, fleet.move.to)?.name ?? fleet.move.to} — ${eta}${relay}</div>` : '');
+    div.addEventListener('click', () => {
+      ui.fleet = fleet.id;
+      // Choosing a fleet in the panel must not throw the captain out of the sector he is standing
+      // in: the sector belongs to the star he opened, not to the fleet he picks.
+      if (!ui.sector) {
+        ui.selected = fleet.system;
+        map?.focus(fleet.system);
+      }
+      render();
+    });
+    box.append(div);
+  }
+
+  // The unit menus: one per hull class, opened by the button the fleet list draws.
+  box.querySelectorAll('[data-unit]').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openUnitMenu(button.dataset.unit);
+    });
+  });
+  actions.innerHTML = '';
+  const fleet = here.find((entry) => entry.id === ui.fleet);
+  if (fleet) {
+    const path = ui.selected ? findPath(game.state, fleet.system, ui.selected) : null;
+    const move = document.createElement('button');
+    move.className = 'primary';
+    move.textContent = path && ui.selected !== fleet.system
+      ? `Fly to ${systemOf(game.state, ui.selected)?.name} (${path.cost} turn${path.cost === 1 ? '' : 's'}${path.relay ? ' · relay' : ''})`
+      : 'Pick a target star first';
+    move.disabled = !path || ui.selected === fleet.system || Boolean(fleet.move);
+    move.addEventListener('click', queueMove);
+    actions.append(move);
+    const holds = fleet.ships.some((ship) => SHIPS[ship.type]?.hold);
+    const bays = fleet.ships.some((ship) => SHIPS[ship.type]?.capacity);
+    const labs = fleet.ships.some((ship) => SHIPS[ship.type]?.science);
+    if (holds || bays || labs) {
+      const tip = document.createElement('span');
+      tip.className = 'note';
+      tip.textContent = holds
+        ? 'Working hull: a miner fills its hold in an asteroid belt, and a transport lands the ore at a yard.'
+        : bays
+          ? 'Transport: loads from your miners in this system, lands the ore at any yard.'
+          : 'Research hull: parked at a world, it reads science off that world every turn.';
+      actions.append(tip);
+    }
+  }
+}
+
+function flightEta(fleet) {
+  const { move } = fleet;
+  if (!move) return '';
+  // Turns left on this lane, plus every lane after it.
+  const rest = (move.costEach ?? []).slice(move.leg + 1).reduce((sum, cost) => sum + cost, 0);
+  return `${Math.max(1, move.left) + rest} turns`;
+}
+
+function renderRivals() {
+  const box = $('rivals');
+  box.innerHTML = '';
+  for (const seat of game.state.seats) {
+    if (seat.id === game.seat) continue;
+    const systems = game.state.systems.filter((system) => system.owner === seat.id).length;
+    const fleets = game.state.fleets.filter((fleet) => fleet.seat === seat.id);
+    const hulls = fleets.reduce((sum, fleet) => sum + (fleet.ships.length || fleet.hulls || 0), 0);
+    const div = document.createElement('div');
+    div.innerHTML = `<i style="background:${seat.colour}"></i><span>${seat.name} · ${ERAS[seat.era].name}</span>`
+      + `<b>${systems} sys · ${hulls} ${hulls === 1 ? 'hull' : 'hulls'}</b>`;
+    box.append(div);
+  }
+}
+
+function renderOrders() {
+  const box = $('orders');
+  const pending = game.state.pending?.[game.seat] ?? ui.orders;
+  const rows = [];
+  for (const build of pending.build ?? []) rows.push(`${systemOf(game.state, build.system)?.name}: build <b>${build.label}</b>${build.ore ? ` · ${build.ore} ore` : ''}`);
+  for (const cancel of pending.cancel ?? []) rows.push(`${systemOf(game.state, cancel.system)?.name}: cancel #${cancel.index + 1}`);
+  for (const move of pending.move ?? []) {
+    const fleet = game.state.fleets.find((entry) => entry.id === move.fleet);
+    rows.push(`fleet at <b>${systemOf(game.state, fleet?.system)?.name ?? '?'}</b> → <b>${systemOf(game.state, move.to)?.name}</b>`
+      + `${move.relay ? ' · relay' : ''}`);
+  }
+  for (const colony of pending.colonize ?? []) rows.push(`settle <b>${systemOf(game.state, colony.system)?.name ?? '?'}</b>`);
+  // A course flown inside a sector: the server's sheet and the click just made, so the panel
+  // answers the click instead of insisting nothing is queued.
+  const flown = pending.station ?? [];
+  const fresh = (ui.orders.station ?? []).filter((order) => !flown.some((same) => same.fleet === order.fleet
+    && Math.round(same.to?.x ?? 0) === Math.round(order.to?.x ?? 0)
+    && Math.round(same.to?.y ?? 0) === Math.round(order.to?.y ?? 0)
+    && Math.round(same.to?.z ?? 0) === Math.round(order.to?.z ?? 0)));
+  for (const order of [...flown, ...fresh]) {
+    const fleet = game.state.fleets.find((entry) => entry.id === order.fleet);
+    const at = systemOf(game.state, fleet?.system)?.name ?? '?';
+    rows.push(`fleet at <b>${at}</b>: fly to <b>${Math.round(order.to?.x ?? 0)}, ${Math.round(order.to?.y ?? 0)}, ${Math.round(order.to?.z ?? 0)}</b>`);
+  }
+  if (pending.advance) rows.push('<b>advance the era</b>');
+  box.innerHTML = rows.length ? rows.map((row) => `<div>• ${row}</div>`).join('') : '<div class="note">Nothing queued — the turn will pass quietly.</div>';
+}
+
+function renderLog() {
+  const entries = game.state.log.slice(-5);
+  $('log').innerHTML = entries.map((entry) => `<div>${entry.turn}. ${entry.text}</div>`).join('');
+}
+
+function showGameOver(state) {
+  const winner = seatOf(state, state.winner);
+  const won = state.winner === game.seat;
+  // The clock has already turned over to the next round; the victory happened on the last one.
+  const finalTurn = state.wonOn ?? Math.max(1, game.turn - 1);
+  $('gameover-title').textContent = won ? 'Victory' : 'Defeat';
+  $('gameover-text').textContent = won
+    ? `You are the last civilization standing on turn ${finalTurn} — ${winner?.name} rules ${state.systems.filter((system) => system.owner === game.seat).length} stars.`
+    : `${winner?.name} is the last civilization standing on turn ${finalTurn}. The next map is one click away.`;
+  $('gameover').classList.remove('hidden');
+}
+
+/* ---------------------------------------------------------------------- start -- */
+
+function boot() {
+  map = createStarMap({
+    canvas: $('map'),
+    container: $('viewport'),
+    onPick: (systemId) => {
+      // With a fleet in hand, a click on a star is that fleet's destination — the route is
+      // drawn across the galaxy and the move button prices it. Without one, the click opens
+      // the sector, which is the close look at the world and the hulls in orbit.
+      const chosen = ui.fleet && game ? game.state.fleets.find((fleet) => fleet.id === ui.fleet) : null;
+      const aiming = Boolean(chosen && !chosen.move && chosen.system !== systemId);
+      ui.selected = systemId;
+      if (aiming) {
+        ui.sector = false;
+        setHint(`Destination ${systemOf(game.state, systemId)?.name ?? systemId} — Fly prices the route.`);
+      } else {
+        ui.sector = true;
+      }
+      ui.ship = null;
+      ui.marked = [];
+      ui.skill = null;
+      ui.sectorHint = false;
+      render();
+    },
+  });
+  if (session) {
+    hideLobby();
+    refresh().then(() => {
+      if (game && ui.selected === null) ui.selected = game.state.seats[game.seat].homeworld;
+      render();
+    });
+  } else {
+    showLobby();
+  }
+}
+
+boot();
+
+/**
+ * A probe for the owner's console and for the end-to-end tests: select a star by id,
+ * read the state the console is showing, and place an order without hunting for a pixel
+ * on a 3-D map. It writes nothing the buttons cannot write.
+ */
+window.__empire = {
+  pick(systemId) {
+    ui.selected = systemId;
+    render();
+  },
+  selectFleet(fleetId) {
+    const fleet = game?.state?.fleets.find((entry) => entry.id === fleetId);
+    ui.fleet = fleetId;
+    if (fleet) {
+      ui.selected = fleet.system;
+      map?.focus(fleet.system);
+    }
+    render();
+  },
+  /** Where a world sits on the glass, in pixels — for a pointer probe. */
+  screenOf(systemId) {
+    return map?.screenOf(systemId) ?? null;
+  },
+  /** Write one battle order through the same path a click takes. */
+  battle(action) {
+    return queueOrder(action?.order ?? action);
+  },
+  /** Seal the round being written. */
+  passBattle() {
+    return commitRound();
+  },
+  /** The gun book and the verbs of the hull in hand, for a console probe. */
+  skills() {
+    const battle = game?.state?.battle;
+    const ship = battle?.ships.find((entry) => entry.id === ui.ship) ?? battle?.ships.find((entry) => entry.seat === game.seat);
+    return { guns: ship?.guns ?? [], verbs: Object.keys(VERBS), parts: PART_KEYS, faces: SHIELD_FACES };
+  },
+  /** Pick a ship or a target as a click would, and read what the console shows. */
+  pickShip(shipId) {
+    onBattlePick(shipId);
+  },
+  aim(part) {
+    ui.part = part;
+    renderBattle();
+  },
+  /** A click on bare space, and one order written straight into the round. */
+  ground(point) {
+    onBattleGround(point);
+  },
+  queue(order) {
+    return queueOrder(order);
+  },
+  settle() {
+    return commitRound();
+  },
+  clear() {
+    return clearRound();
+  },
+  /** Mark a target exactly as a contact row or a hull click does. */
+  target(shipId) {
+    chooseTarget(shipId);
+  },
+  hint() {
+    return consoleLine.full;
+  },
+  /** Where a hull sits on the glass, in the container's pixels — for a pointer probe. */
+  screen(shipId) {
+    return battleView?.screenOf(shipId) ?? null;
+  },
+  state: () => game?.state ?? null,
+  game: () => game,
+  orders: () => ui.orders,
+};
+

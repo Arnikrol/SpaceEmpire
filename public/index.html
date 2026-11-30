@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SPACE EMPIRE</title>
+  <link rel="stylesheet" href="./styles.css">
+  <!-- three.js from the same CDN pin the Battleships arena uses, so the two games are
+       built on one version of the engine and neither needs a download at build time. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">SPACE<span>EMPIRE</span></div>
+    <div class="topcell"><label>TURN</label><b id="turn">1</b></div>
+    <div class="topcell era"><label>ERA</label><b id="era">Settlement</b><div id="era-ladder" class="ladder"></div></div>
+    <div class="topcell res"><label>ENERGY</label><b id="res-energy">0</b><i id="net-energy">+0</i></div>
+    <div class="topcell res"><label>ALLOYS</label><b id="res-alloys">0</b><i id="net-alloys">+0</i></div>
+    <div class="topcell res"><label>METALS</label><b id="res-metals">0</b><i id="net-metals">ore</i></div>
+    <div class="topcell res"><label>SCIENCE</label><b id="res-science">0</b><i id="net-science">+0</i></div>
+    <div class="spacer"></div>
+    <div class="topcell code"><label>ROOM</label><b id="room-code">—</b><button id="copy-invite" type="button">Copy invite</button></div>
+    <button id="controls-open" class="ghost" type="button" title="Every mouse and key binding">Controls</button>
+    <button id="fullscreen" class="ghost" type="button" title="Full screen (F)">Full screen</button>
+    <button id="panels-toggle" class="ghost" type="button" title="Show or hide the side panels (H)">Panels</button>
+    <button id="new-game" class="ghost" type="button">New game</button>
+  </header>
+
+  <main>
+    <aside id="left" class="panel">
+      <h2>System</h2>
+      <div id="system-name" class="title">Nothing selected</div>
+      <div id="system-meta" class="meta"></div>
+      <div id="system-yields" class="yields"></div>
+      <div id="system-actions" class="actions"></div>
+      <h2>Colony queue</h2>
+      <ol id="queue" class="queue"></ol>
+      <div id="build-options" class="options"></div>
+    </aside>
+
+    <div id="viewport">
+      <canvas id="map"></canvas>
+      <div id="hint">Drag to orbit · wheel to zoom · click a planet for its sector · pick a fleet, then a star, to fly it</div>
+      <div id="banner" class="hidden"></div>
+
+      <!-- Over the map for a sector, over the whole window for a battle: the same
+           scene either way, and the panels stay usable behind a sector. -->
+      <div id="battle" class="battle hidden">
+        <div id="battle-stage">
+          <canvas id="battle-map"></canvas>
+          <div class="battle-top">
+            <div class="bcell kind"><label id="battle-kind">BATTLE</label><b id="battle-system">—</b></div>
+            <div class="bcell"><label>ROUND</label><b id="battle-round">1</b></div>
+            <div class="bcell ap"><label>POWER</label><b id="battle-ap">6</b><div id="ap-pips" class="pips"></div></div>
+            <div class="bcell upnow"><label>UP NOW</label><b id="battle-active">—</b></div>
+            <div class="spacer"></div>
+            <button id="battle-clear" class="ghost" type="button">Clear round</button>
+            <button id="battle-pass" class="ghost" type="button">Commit round</button>
+            <button id="battle-close" class="ghost" type="button">Back to galaxy</button>
+          </div>
+          <!-- The Battleships interface, ported: the target's card carries the four part
+               tiles and the ring of four shield faces, the captain's card carries his own
+               hull and the ring that routes power. Both rings turn so the face that bears
+               is at the top marker. -->
+          <section id="enemy-card" class="hudcard" aria-label="Target hull">
+            <div class="cardhead"><b id="enemy-name">No target</b><span id="enemy-meta">—</span></div>
+            <div id="aim-tiles" class="aim-tiles" role="group" aria-label="Aim at a part">
+              <button type="button" data-part="weapons">weapons</button>
+              <button type="button" data-part="engines">engines</button>
+              <button type="button" data-part="steering">steering</button>
+              <button type="button" data-part="hull">hull</button>
+            </div>
+            <div class="track"><div id="hp-enemy" class="fill"></div></div>
+            <div class="nums"><span id="hp-enemy-text">0</span><span class="slash">/</span><span id="hp-enemy-max">0</span></div>
+            <div class="shields" id="shields-enemy"></div>
+          </section>
+
+          <!-- Every rival hull in the fight: one row each, the marked one lit. A row is a
+               button, so a target is one click as well as one ship on the map. -->
+          <section id="contacts" aria-label="Enemy contacts" role="list"></section>
+
+          <section id="player-card" class="hudcard" aria-label="Your hull">
+            <div class="cardhead"><b id="player-name">No hull</b><span id="player-meta">—</span></div>
+            <div id="crew-tiles" class="aim-tiles crew-tiles" role="group" aria-label="Damage control">
+              <button type="button" data-part="weapons">weapons</button>
+              <button type="button" data-part="engines">engines</button>
+              <button type="button" data-part="steering">steering</button>
+              <button type="button" data-part="hull">hull</button>
+            </div>
+            <div class="track"><div id="hp-player" class="fill"></div></div>
+            <div class="nums"><span id="hp-player-text">0</span><span class="slash">/</span><span id="hp-player-max">0</span></div>
+            <div class="shields" id="shields-player"></div>
+          </section>
+
+          <!-- The target bracket, the arena's own mark: a diamond over the hull under the
+               guns when it is in frame, and the range under it. -->
+          <div id="target-marker" aria-hidden="true">
+            <span class="ring"></span>
+            <span class="tag">TARGET</span>
+            <b id="target-range"></b>
+          </div>
+
+          <!-- The arena's in-bank veil: a hull inside a gas bank is hidden, and the glass takes
+               the cloud's violet — the entry is an event, not a state. -->
+          <div id="bank-wash" class="bank-wash" aria-hidden="true"></div>
+          <div id="bank-cover" class="bank-cover hidden">in the nebula · hidden</div>
+          <div id="battle-log" class="battle-log"></div>
+        </div>
+        <!-- The captain's console: one line, typed out, with the arena's caret. It stands
+             directly above the helm bar, as the arena's log stands above the flight bar. -->
+        <div id="battle-console">
+          <span id="battle-message">Click one of your hulls, then a gun or a verb.</span><span class="caret">▌</span>
+        </div>
+        <div id="battle-skills" class="battle-skills"></div>
+      </div>
+    </div>
+
+    <aside id="right" class="panel">
+      <h2>Eras</h2>
+      <div id="era-panel" class="erapanel"></div>
+      <button id="advance" class="primary" type="button">Advance era</button>
+      <p id="advance-note" class="note"></p>
+
+      <h2>Ship classes</h2>
+      <div id="ship-classes" class="classes"></div>
+
+      <h2>Fleets here</h2>
+      <div id="fleets" class="fleets"></div>
+      <div id="fleet-actions" class="actions"></div>
+
+      <h2>Rivals</h2>
+      <div id="rivals" class="rivals"></div>
+
+      <h2>Orders this turn</h2>
+      <div id="orders" class="orders"></div>
+    </aside>
+  </main>
+
+  <footer id="bottom">
+    <div id="log" class="log"></div>
+    <div class="endcap">
+      <span id="ready-note" class="note">Your move.</span>
+      <button id="undo" class="ghost" type="button" disabled>Undo end turn</button>
+      <button id="end-turn" class="primary big" type="button">End turn</button>
+    </div>
+  </footer>
+
+  <div id="lobby" class="modal">
+    <div class="card wide">
+      <h1>SPACE<span>EMPIRE</span></h1>
+      <p class="tagline">A turn-based empire among the stars: mine the belts, haul the metals,
+        build the yards, and carry one homeworld through four eras.</p>
+      <label class="field">Captain
+        <input id="name" maxlength="24" placeholder="Your name" autocomplete="nickname">
+      </label>
+      <label class="field">Rivals
+        <select id="rivals-count">
+          <option value="1">One rival (duel)</option>
+          <option value="2">Two rivals</option>
+          <option value="3">Three rivals (four captains)</option>
+        </select>
+      </label>
+      <label class="field">Galaxy seed <i>(blank: random)</i>
+        <input id="seed" inputmode="numeric" placeholder="e.g. 7">
+      </label>
+      <div class="row">
+        <button id="create" class="primary" type="button">New empire</button>
+        <button id="join-open" class="ghost" type="button">Join with a code</button>
+      </div>
+      <div id="join-row" class="row hidden">
+        <input id="join-code" maxlength="8" placeholder="ROOM CODE">
+        <button id="join" class="primary" type="button">Join</button>
+      </div>
+      <p id="lobby-note" class="note"></p>
+      <!-- Every binding, in the three places it works. Filled from public/controls.js so the
+           start screen and the Controls panel cannot disagree with the code. -->
+      <section id="controls" class="controls" aria-label="Controls"></section>
+    </div>
+  </div>
+
+  <div id="unit-menu" class="modal hidden">
+    <div class="card wide">
+      <h1 id="unit-title">Hull</h1>
+      <p id="unit-meta" class="tagline"></p>
+      <div id="unit-body" class="unit-body"></div>
+      <div class="row">
+        <button id="unit-close" class="ghost" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="controls-modal" class="modal hidden">
+    <div class="card wide">
+      <h1>Controls</h1>
+      <p class="tagline">The same list the start screen shows — every button and key, in the place it works.</p>
+      <section id="controls-again" class="controls" aria-label="Controls"></section>
+      <button id="controls-close" class="ghost" type="button">Back to the game</button>
+    </div>
+  </div>
+
+  <div id="gameover" class="modal hidden">
+    <div class="card">
+      <h1 id="gameover-title">Victory</h1>
+      <p id="gameover-text" class="tagline"></p>
+      <button id="gameover-again" class="primary" type="button">New game</button>
+    </div>
+  </div>
+
+  <script type="module" src="./game.js"></script>
+</body>
+</html>
