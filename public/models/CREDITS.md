@@ -105,8 +105,12 @@ npx --yes @gltf-transform/cli optimize tmp.glb public/models/terrains/<type>.glb
 Sixty-megabyte downloads come out at 0.2–2.2 MB (all twelve together are 12 MB): Draco for the
 geometry, WebP at 1 024 px for the textures, `--simplify-ratio` 0.2 (0.18 for the 700k-face ones).
 The loader already reads Draco and WebP, so nothing else needs to change — drop the file in, open
-the planet map, and the ground is the downloaded terrain, fitted to the map's 6 000 units with its
-lowest point on `y = 0`, with the capital and any placed hulls re-seated on it as it arrives.
+the planet map, and the ground is the downloaded terrain, fitted to the map's **300 000 units** (fifty
+times the first pass) with its lowest point on `y = 0`, squashed twelve-to-one vertically so the world
+grew wider without growing into cliffs, and with the capital and any placed hulls re-seated on it as it
+arrives. One texel now covers about three hundred units of ground, so a wide map leans on the tiled
+grain `applyGroundDetail` multiplies in (`model-art.js`) — a higher-resolution source texture is the
+real fix if a ground looks soft up close.
 
 **If a texture set turns out to be huge**, the lighter route is to bake the terrain to a heightmap:
 three's own `PlaneGeometry` with the PNG in the height slot (Terraform, World Machine or

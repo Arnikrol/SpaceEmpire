@@ -25,8 +25,7 @@ export function loadModel(url) {
 }
 
 /** A clone scaled and centred to `length` along its longest axis, ready to place. */
-export function fitModel(source, length) {
-  if (!source) return null;
+export function fitModel(source, length) {  if (!source) return null;
   const art = source.clone(true);
   const box = new THREE.Box3().setFromObject(art);
   const size = box.getSize(new THREE.Vector3());
@@ -55,12 +54,13 @@ export function modelExtent(source) {
  * for a mountain range is the diagonal) and dropped so its lowest point sits on `y = 0`.
  *
  * The options are the workbench's vocabulary (`terrain-overrides.js`): `pitchDeg` and `yaw` turn the
- * art, `scale` multiplies the fitted size, `lift` raises it, and `axis: 'longest'` fits by the longest
- * axis instead of the footprint. `pitch` is applied first, so a model authored lying down is measured
- * as it will be drawn.
+ * art, `scale` multiplies the fitted size, `squash` multiplies the *height* alone (a map that grew
+ * fifty times wide should not grow fifty-times-tall mountains), `lift` raises it, and
+ * `axis: 'longest'` fits by the longest axis instead of the footprint. `pitch` is applied first, so a
+ * model authored lying down is measured as it will be drawn.
  */
 export function fitTerrain(source, size, {
-  pitchDeg = 0, yaw = 0, scale = 1, lift = 0, axis = 'footprint',
+  pitchDeg = 0, yaw = 0, scale = 1, squash = 1, lift = 0, axis = 'footprint',
 } = {}) {
   if (!source) return null;
   const art = source.clone(true);
@@ -73,11 +73,102 @@ export function fitTerrain(source, size, {
   const extent = axis === 'longest' ? Math.max(width, box.max.y - box.min.y, depth) : Math.max(width, depth);
   const fitted = (Number(size) || 1) / (extent || 1);
   const finalScale = fitted * (Number(scale) || 1);
-  art.scale.setScalar(finalScale);
+  const rise = finalScale * (Number(squash) || 1);
+  art.scale.set(finalScale, rise, finalScale);
   const middle = box.getCenter(new THREE.Vector3());
   // The art scales about its own origin, so the fitted box's centre and floor scale with it.
-  art.position.set(-middle.x * finalScale, -box.min.y * finalScale + (Number(lift) || 0), -middle.z * finalScale);
+  art.position.set(-middle.x * finalScale, -box.min.y * rise + (Number(lift) || 0), -middle.z * finalScale);
   const wrapper = new THREE.Group();
   wrapper.add(art);
   return wrapper;
+}
+
+/**
+ * A tiled grain for a ground that has grown much bigger than its texture.
+ *
+ * A downloaded terrain carries one colour map for the whole model. Stretch that model over three
+ * hundred thousand units (the map is fifty times its first pass) and every texel covers fifty times
+ * the ground, so at a captain's distance the surface is a smear. This adds a small noise tile,
+ * repeated every `tile` units, multiplied into the diffuse — cheap, and enough to read as ground
+ * again at any zoom. The tile is generated here, so there is nothing to download.
+ */
+let detailTexture = null;
+function groundDetail() {
+  if (detailTexture) return detailTexture;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(size, size);
+  const hash = (x, y) => {
+    let h = Math.imul(x * 374761393 + y * 668265263, 1274126177);
+    h = (h ^ (h >>> 13)) * 1274126177;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const lattice = (x, y) => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const tx = smooth(x - xi);
+    const ty = smooth(y - yi);
+    const a = hash(xi & 255, yi & 255);
+    const b = hash((xi + 1) & 255, yi & 255);
+    const c = hash(xi & 255, (yi + 1) & 255);
+    const d = hash((xi + 1) & 255, (yi + 1) & 255);
+    return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+  };
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      // Four octaves on a wrapping lattice, so the tile is seamless.
+      let value = 0;
+      let amp = 0.55;
+      let freq = 4;
+      for (let octave = 0; octave < 4; octave += 1) {
+        value += lattice((x / size) * freq, (y / size) * freq) * amp;
+        amp *= 0.5;
+        freq *= 2;
+      }
+      const grey = Math.round(255 * Math.min(1, value / 1.02));
+      const index = (y * size + x) * 4;
+      image.data[index] = grey;
+      image.data[index + 1] = grey;
+      image.data[index + 2] = grey;
+      image.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  detailTexture = new THREE.CanvasTexture(canvas);
+  detailTexture.wrapS = THREE.RepeatWrapping;
+  detailTexture.wrapT = THREE.RepeatWrapping;
+  detailTexture.colorSpace = THREE.NoColorSpace;
+  detailTexture.anisotropy = 4;
+  return detailTexture;
+}
+
+/**
+ * Multiply a mesh range's own colour by the tiled grain. `tiles` is how often the tile repeats across
+ * the model's UV space; a ground fitted to `size` units wants roughly one tile every 1 500 units.
+ */
+export function applyGroundDetail(art, { tiles = 200, strength = 0.22 } = {}) {
+  if (!art) return art;
+  const map = groundDetail();
+  art.traverse((node) => {
+    if (!node.isMesh) return;
+    const materials = Array.isArray(node.material) ? node.material : [node.material];
+    for (const material of materials) {
+      if (!material?.map || material.userData.groundDetail) continue;
+      material.userData.groundDetail = true;
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.detailMap = { value: map };
+        shader.uniforms.detailTiles = { value: tiles };
+        shader.uniforms.detailStrength = { value: strength };
+        shader.fragmentShader = shader.fragmentShader
+          .replace('void main() {', 'uniform sampler2D detailMap;\nuniform float detailTiles;\nuniform float detailStrength;\nvoid main() {')
+          .replace('#include <map_fragment>', '#include <map_fragment>\n  float grain = texture2D(detailMap, vMapUv * detailTiles).r;\n  diffuseColor.rgb *= 1.0 - detailStrength + grain * detailStrength * 2.0;');
+      };
+      material.needsUpdate = true;
+    }
+  });
+  return art;
 }

@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PLANET_TYPES, SEAT_COLOURS } from './empire-rules.js';
-import { fitTerrain, loadModel } from './model-art.js';
+import { applyGroundDetail, fitTerrain, loadModel } from './model-art.js';
 import { fitOptions, loadTerrainOverrides, overrideFor } from './terrain-overrides.js';
 
 /** Where a downloaded ground would be: the manifest's `terrains` slots name the files per type. */
@@ -32,11 +32,24 @@ const BUILDING_SLOTS = Object.freeze({
   mainbase: 'models/buildings/mainbase.glb',
 });
 
-/** The ground's own size, in units: 200 tiles of 30 u — a strategy map, not a diorama. */
-export const TERRAIN = Object.freeze({ size: 6_000, cells: 200, seaLevel: 0.42, relief: 780 });
+/**
+ * The ground's own size, in units. It started at 6 000 (200 tiles of 30 u) and the owner found the
+ * world far too small for the base and the hulls it holds (2026-12-01: *"all of the maps are wayy too
+ * small lets scale them to 50 times their current size"*), so the map is **300 000 across** — fifty
+ * times the first pass — while the capital, a placed hull and every marker keep their own size. The
+ * world is the thing that grew; what stands on it did not.
+ */
+export const TERRAIN = Object.freeze({ size: 300_000, cells: 400, seaLevel: 0.42, relief: 12_000 });
 
 const SCALE = TERRAIN.size;
 const CELLS = TERRAIN.cells;
+
+/**
+ * How far the opening shot reaches, in map units: a screenful around the capital rather than the
+ * whole world. A fifty-times map seen whole would make the base a speck, so the eye starts where the
+ * captain's work is and the map is out there when the wheel is turned.
+ */
+const OPEN_REACH = 10_000;
 
 /** A small deterministic noise: value noise on a hashed lattice, three octaves. */
 function makeNoise(seed) {
@@ -133,8 +146,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   renderer.setClearColor(0x060a12, 1);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x0a1424, 0.00006);
-  const camera = new THREE.PerspectiveCamera(48, 1, 2, 40_000);
+  scene.fog = new THREE.FogExp2(0x0a1424, 0.0000012);
+  const camera = new THREE.PerspectiveCamera(48, 1, 20, 3_000_000);
 
   /**
    * The sector's camera, worn here too (golden source): right drag orbits, middle drag slides the
@@ -145,8 +158,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   controls.dampingFactor = 0.09;
   controls.zoomToCursor = true;
   controls.zoomSpeed = 1.8;
-  controls.minDistance = 260;
-  controls.maxDistance = 14_000;
+  controls.minDistance = 300;
+  controls.maxDistance = 400_000;
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
@@ -156,8 +169,13 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.3);
   sun.position.set(SCALE * 0.55, SCALE * 0.9, SCALE * 0.35);
   scene.add(sun);
+  // A cool fill from the other side: on a map this size the eye is often looking at the shaded face
+  // of a hill, and with one sun that face reads as mud.
   const fill = new THREE.HemisphereLight(0x9fc3ff, 0x1b2a1f, 0.6);
   scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xbfd4ff, 0.9);
+  rim.position.set(-SCALE * 0.6, SCALE * 0.45, -SCALE * 0.5);
+  scene.add(rim);
 
   const ground = new THREE.Group();
   const unitsGroup = new THREE.Group();
@@ -266,6 +284,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     }
     art = fitTerrain(source, SCALE, fitOptions(overrideFor(table, 'terrains', slot)));
     artSlot = slot;
+    // The map is fifty times the model's own footprint, so every texel covers fifty times the ground:
+    // a tiled grain every 2 000 units keeps the surface from reading as a smear up close.
+    applyGroundDetail(art, { tiles: Math.round(SCALE / 1_000), strength: 0.28 });
     ground.add(art);
     if (terrain) terrain.visible = false;
     if (water) water.visible = false;
@@ -298,10 +319,10 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     });
   }
 
-  /** The opening framing: high three-quarters, the whole map in the frame and the base in the middle. */
+  /** The opening framing: high three-quarters on the capital, a screenful of the world around it. */
   function openingShot() {
     const { x, y, z } = baseGroup.position;
-    camera.position.set(x + SCALE * 0.4, y + SCALE * 0.78, z + SCALE * 0.72);
+    camera.position.set(x + OPEN_REACH * 0.42, y + OPEN_REACH * 0.78, z + OPEN_REACH * 0.74);
     controls.target.set(x, y, z);
     controls.update();
   }
@@ -372,7 +393,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     // A structure is fitted by its footprint — a base is a floor plan, not a long axis — and set on
     // its own ground line, so whatever the author's units were, it stands on the terrain. The ring
     // of the downloaded station is authored in the XY plane: laid into XZ it reads as a round base.
-    const wrapper = fitTerrain(source, BASE_SIZE, fitOptions(overrideFor(table, 'buildings', BUILDING_SLOTS.mainbase), { pitch: -90 }));
+    const wrapper = fitTerrain(source, BASE_SIZE, fitOptions(overrideFor(table, 'buildings', BUILDING_SLOTS.mainbase), { pitch: -90, squash: 1 }));
     baseGroup.add(wrapper);
     baseGroup.userData.procedural = false;
   }
@@ -639,3 +660,4 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
 }
 
 export { PLANET_TYPES };
+

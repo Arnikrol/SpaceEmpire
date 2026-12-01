@@ -14,6 +14,14 @@
 /** The numbers a row may carry, in the order the editor shows them. */
 export const OVERRIDE_FIELDS = Object.freeze(['scale', 'yaw', 'pitch', 'lift', 'axis']);
 
+/**
+ * The ground is squashed vertically when the map grows (fifty times wide, 2026-12-01). A downloaded
+ * terrain is fitted to the *footprint*, so scaling the map up would otherwise raise its mountains
+ * fifty-fold into cliffs a hundred kilometres tall. Twelve-to-one keeps a continent's proportions —
+ * nine kilometres of relief across three hundred — instead of a billiard table or a wall.
+ */
+export const MAP_RELIEF = 1 / 12;
+
 const AXES = new Set(['footprint', 'longest']);
 
 /**
@@ -71,12 +79,13 @@ export function overrideFor(table, group, key) {
 }
 
 /** A row as `fitTerrain` options, so the view and the workbench agree on what a number means. */
-export function fitOptions(row, { pitch = 0 } = {}) {
+export function fitOptions(row, { pitch = 0, squash = MAP_RELIEF } = {}) {
   return {
     pitchDeg: pitch + (Number(row?.pitch) || 0),
     yaw: ((Number(row?.yaw) || 0) * Math.PI) / 180,
     scale: Number(row?.scale) || 1,
     lift: Number(row?.lift) || 0,
     axis: row?.axis === 'longest' ? 'longest' : 'footprint',
+    squash,
   };
 }

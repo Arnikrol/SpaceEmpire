@@ -158,9 +158,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { fitTerrain, loadModel } from './model-art.js';
+import { applyGroundDetail, fitTerrain, loadModel } from './model-art.js';
+import { TERRAIN } from './planet3d.js';
 import {
-  fitOptions, loadTerrainOverrides, normalizeOverride, overrideFor,
+  MAP_RELIEF, fitOptions, loadTerrainOverrides, normalizeOverride, overrideFor,
 } from './terrain-overrides.js';
 
 /**
@@ -177,7 +178,7 @@ import {
  * numbers instead of by code.
  */
 
-const SCALE = 6000;
+const SCALE = TERRAIN.size;
 const DEG = Math.PI / 180;
 const CAPITAL = 'buildings/mainbase.glb';
 const VIEWS = Object.freeze({
@@ -194,14 +195,14 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(0x060a12, 1);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(48, 1, 2, 60_000);
+const camera = new THREE.PerspectiveCamera(48, 1, SCALE / 4000, SCALE * 25);
 const orbit = new OrbitControls(camera, canvas);
 orbit.enableDamping = true;
 orbit.dampingFactor = 0.09;
 orbit.zoomToCursor = true;
 orbit.zoomSpeed = 1.8;
-orbit.minDistance = 260;
-orbit.maxDistance = 20_000;
+orbit.minDistance = 300;
+orbit.maxDistance = SCALE * 3;
 orbit.maxPolarAngle = Math.PI * 0.49;
 
 scene.add(new THREE.AmbientLight(0x93a7c4, 1.8));
@@ -330,8 +331,9 @@ function drawGround(source, key) {
   }
   const [group, entryKey] = key === CAPITAL ? ['buildings', CAPITAL] : ['terrains', key];
   const row = rowFor(group, entryKey);
-  const art = fitTerrain(source, SCALE, fitOptions(row, { pitch: key === CAPITAL ? -90 : 0 }));
+  const art = fitTerrain(source, SCALE, fitOptions(row, { pitch: key === CAPITAL ? -90 : 0, squash: key === CAPITAL ? 1 : MAP_RELIEF }));
   if (!art) return;
+  if (key !== CAPITAL) applyGroundDetail(art, { tiles: Math.round(SCALE / 1_000), strength: 0.28 });
   art.name = key;
   groundGroup.add(art);
   state.loaded = { group, key: entryKey, art };
@@ -626,3 +628,4 @@ window.__terrainEditor = { state, selectEntry, checkAll, frameCamera, camera, or
 </script>
 </body>
 </html>
+

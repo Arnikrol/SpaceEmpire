@@ -117,11 +117,13 @@ The left button only ever picks.
 
 ### The planet, up close
 
-A world has its own map, at the scale of a strategy game rather than a diorama: six thousand
-units of ground on a two-hundred-cell grid, drawn from a **downloaded terrain per planet
-type** (`models/terrains/*.glb`, twelve files with variants — a world picks by its own id) with
-a seeded height field as the floor when there is no file. `Open the planet map` sits on the
-**Main base** card of the inspector.
+A world has its own map, at the scale of a strategy game rather than a diorama: three hundred
+thousand units of ground on a four-hundred-cell grid — fifty times the first pass's six thousand, so
+the capital is a place inside a country rather than the whole of it — drawn from a **downloaded
+terrain per planet type** (`models/terrains/*.glb`, twelve files with variants — a world picks by its
+own id) with a seeded height field as the floor when there is no file. The ground is squashed
+twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs. `Open the
+planet map` sits on the **Main base** card of the inspector.
 
 The capital's spot is chosen **once**: the palette's BUILD row arms it, a click on the ground
 sets it down, and after that the chip is disabled and neither a click nor a call can move it
