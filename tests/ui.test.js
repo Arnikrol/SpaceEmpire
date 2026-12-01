@@ -44,11 +44,14 @@ test('one inspector carries the hulls, and the old side menus are gone', () => {
 
 test('the planet is its own 3D map, with an editor palette', () => {
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
-  // The map is a strategy map, and it is fifty times the first pass: the world grew, what stands on
-  // it did not (the owner, 2026-12-01).
+  const overrides = readFileSync(new URL('../public/terrain-overrides.js', import.meta.url), 'utf8');
+  // The map is a strategy map, and it is fifty times the first pass: the whole world scaled, terrain
+  // and everything standing on it (the owner, 2026-12-01).
   assert.match(planet, /TERRAIN = Object\.freeze\(\{ size: 300_000, cells: 400/, 'a strategy-map-sized ground');
-  assert.match(planet, /const OPEN_REACH = 10_000/, 'the opening shot is a screenful on the capital, not the whole world');
-  assert.match(planet, /const BASE_SIZE = 520/, 'and a base keeps its own size on a fifty-times map');
+  assert.match(planet, /const MAP_GROWTH = 50/, 'fifty times the first pass, as the owner asked');
+  assert.match(planet, /const BASE_SIZE = 520 \* MAP_GROWTH/, 'and the base grows with the world, so the topography is scaled, not flattened');
+  assert.match(planet, /const OPEN_REACH = SCALE \* 0\.98/, 'the opening shot keeps the first pass framing, in the bigger units');
+  assert.match(overrides, /export const MAP_RELIEF = 1;/, 'the ground is not squashed: the topography is retained');
   assert.match(planet, /function heightField/, 'a seeded height field');
   assert.match(planet, /createPlanetView/, 'the view the console opens');
   assert.match(planet, /function place\(type, point\)/, 'the editor places a hull on the ground');

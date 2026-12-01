@@ -15,12 +15,12 @@
 export const OVERRIDE_FIELDS = Object.freeze(['scale', 'yaw', 'pitch', 'lift', 'axis']);
 
 /**
- * The ground is squashed vertically when the map grows (fifty times wide, 2026-12-01). A downloaded
- * terrain is fitted to the *footprint*, so scaling the map up would otherwise raise its mountains
- * fifty-fold into cliffs a hundred kilometres tall. Twelve-to-one keeps a continent's proportions —
- * nine kilometres of relief across three hundred — instead of a billiard table or a wall.
+ * The ground is **not** squashed: the owner's word on the fifty-times map was *"i want you to retain
+ * the topography of the map just scale it"* (2026-12-01), so the world is the same shape in bigger
+ * units — relief, base, hulls and camera distances all grew by the same fifty. This stays as the
+ * one place a future squashing factor would be set, and as the default `fitOptions` gives.
  */
-export const MAP_RELIEF = 1 / 12;
+export const MAP_RELIEF = 1;
 
 const AXES = new Set(['footprint', 'longest']);
 
