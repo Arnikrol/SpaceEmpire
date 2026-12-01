@@ -1166,3 +1166,46 @@ and the palette's rect clears both the planet panel and the hint. `npm test` →
 than one founded by a full live match; planets, resources and the era ladder still print as words and numbers,
 not pictures; and the palette's tiles are still the *editor's* markers — the same pictures would serve a real
 build menu the day placing them costs the colony's alloys.
+
+## 87 downloaded models in the game and in both editors (2026-12-01)
+
+The owner dropped a Sketchfab library at *"C:\Users\arkad\Downloads\modele space empire"* — 93 files, 3.88 GB
+— and asked for *"all models … into the editor and into the game"*.
+
+**What went where.** Every .glb was copied into `models/<group>/` under a slug name; five `(1)` duplicates and a
+stray `Tiled…msi` installer were left out, and `various_planets.glb` was skipped because the repo already holds
+it as `planets/various.glb`:
+
+| group | files | what it is |
+| --- | --- | --- |
+| `ships/` | 38 | the new fleet: fighters, freighters, destroyers, cruisers, carriers, capital hulls, the Star Trek set |
+| `stations/` | 10 | freeports, ISF/ISS, `space-station-3/4/x`, modules, the 2001 wheel, the asteroid mining facility |
+| `ground/` | 13 | the army: Abrams, army trucks, B-2/F-117/A-10/H-6/B-1B, soldiers, `human` |
+| `terrains/` | 12 | island, hero mountain, Mars HiRISE, red plains, rocky desert, brimstone valley, hot springs, glacier, snowy mountains |
+| `planets/` | 7 | gas giants, ringed giant, asteroid-belt world, Mira, `3iatlas` |
+| `buildings/` | 2 | the thermal power plant and the chemical refinery |
+| `props/` | 5 | AK-47, a tank round, three asteroids |
+
+**Registered, not just copied.** `models/manifest.json` now names the fleet class by class (scout → light
+fighter, cruiser → Leonidas, battleship → Aquamarine, dreadnought → Harbinger, titan → Mnemnosyne, …), the works
+(`power` → cooling tower, `water` → refinery, `mine`/`steel` → mining facility, `station` → freeport, `shieldgen`
+→ ISF post, `shipyard` → station modules), the **ground army** (`m1a2-abrams`, army truck, B-2, Polish soldier)
+and every imported ground as a new terrain variant — terran 4, ocean 1, barren 6, volcanic 3, ice 7.
+
+**The editors see them without a code change**: `/api/dev/assets` walks `ASSET_GROUPS`, which gained `ground`,
+`stations` and `props`, so the game's own asset page lists 109 files and Editor3D's shelf lists 110 rows across
+six groups. The game's `planet3d.js` carries the same slot tables (`BUILDING_SLOTS`, new `GROUND_SLOTS`) and a
+new `dressUnit()` that drops the model onto a placed unit at `UNIT_SIZE = 46 × BUILD_SCALE`, so a tank on the
+ground is the tank the owner downloaded, not a coloured capsule.
+
+**Verified live**: the asset page draws the imported grounds (terran 1 measures 6 000 000 × 1 752 150 × 5 552 446,
+94 390 triangles) and the imported scout (72 677 triangles); Editor3D lists all 110 assets and names all six
+groups; the game serves `ground/m1a2-abrams.glb` (41 MB) and two tanks were placed on Cygeon with no console
+error. `npm test` → **192/192**.
+
+**Not verified / caveats**: these are big files — 100–150 MB models (`3iatlas`, `space-station-4`,
+`uss-enterprise-d`, `polish-soldier`, `asteroid-42`, `sci-fi-space-station`) are a slow first load in a browser,
+and the imported hulls keep their class's existing `nose` correction, which was measured on the Battleships art,
+so a Star Trek hull may need a 90°/180° fix in the asset editor. The binaries are **git-ignored** (`models/ships/*.glb`,
+`stations/`, `ground/`, `props/`, the imported planets and twelve terrains): 3.5 GB has no business in git, so the
+manifest and code are committed and the art lives on this machine.

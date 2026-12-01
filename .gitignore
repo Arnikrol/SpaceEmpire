@@ -2,3 +2,29 @@ data/games/
 data/public-url.json
 node_modules/
 *.log
+
+# The owner's Sketchfab library (2026-12-01), copied into models/<group>/: 87 files, ~3.5 GB, too big for
+# git. The manifest and the code that names them are tracked; the binaries live on this machine only.
+public/models/ships/*.glb
+public/models/stations/
+public/models/ground/
+public/models/props/
+public/models/planets/gas-giant*.glb
+public/models/planets/ringed-gas-giant-planet.glb
+public/models/planets/planet-with-asteroid-belt.glb
+public/models/planets/mira.glb
+public/models/planets/3iatlas.glb
+public/models/terrains/low-poly-island.glb
+public/models/terrains/hero-mountain.glb
+public/models/terrains/3d-terrain-hill.glb
+public/models/terrains/chromatic-hot-springs-terrain.glb
+public/models/terrains/032864-1595-overview-mars-hirise.glb
+public/models/terrains/red-sculpted-plains-terrain.glb
+public/models/terrains/rocky-desert-v2-terrain.glb
+public/models/terrains/brimstone-valley-terrain.glb
+public/models/terrains/rocky-glacier-snowy-landscape-terrain.glb
+public/models/terrains/snowy-mountain-v2-terrain.glb
+public/models/terrains/snowy-mountain-terrain.glb
+public/models/terrains/mount-kirkjufell-iceland.glb
+public/models/buildings/thermal-power-plant-cooling-tower.glb
+public/models/buildings/poseidon-colony-chemical-refinery.glb

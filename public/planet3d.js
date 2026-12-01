@@ -13,23 +13,50 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { PLANET_TYPES, SEAT_COLOURS } from './empire-rules.js';
-import { applyGroundDetail, fitTerrain, loadModel } from './model-art.js';
+import { BUILDINGS, GROUND, PLANET_TYPES, SEAT_COLOURS } from './empire-rules.js';
+import { applyGroundDetail, fitModel, fitTerrain, loadModel } from './model-art.js';
 import { fitOptions, loadTerrainOverrides, overrideFor } from './terrain-overrides.js';
+import { studioModel } from './resource-render.js';
 
 /** Where a downloaded ground would be: the manifest's `terrains` slots name the files per type. */
 const TERRAIN_SLOTS = Object.freeze({
-  terran: ['models/terrains/terran-2.glb'],
-  ocean: [],
-  barren: ['models/terrains/barren.glb', 'models/terrains/barren-2.glb', 'models/terrains/barren-3.glb'],
-  volcanic: ['models/terrains/volcanic.glb', 'models/terrains/volcanic-2.glb'],
-  ice: ['models/terrains/ice.glb', 'models/terrains/ice-2.glb', 'models/terrains/ice-3.glb'],
+  terran: ['models/terrains/low-poly-island.glb', 'models/terrains/hero-mountain.glb', 'models/terrains/3d-terrain-hill.glb', 'models/terrains/terran-2.glb'],
+  ocean: ['models/terrains/chromatic-hot-springs-terrain.glb'],
+  barren: [
+    'models/terrains/032864-1595-overview-mars-hirise.glb',
+    'models/terrains/red-sculpted-plains-terrain.glb',
+    'models/terrains/rocky-desert-v2-terrain.glb',
+    'models/terrains/barren.glb', 'models/terrains/barren-2.glb', 'models/terrains/barren-3.glb',
+  ],
+  volcanic: ['models/terrains/brimstone-valley-terrain.glb', 'models/terrains/volcanic.glb', 'models/terrains/volcanic-2.glb'],
+  ice: [
+    'models/terrains/rocky-glacier-snowy-landscape-terrain.glb',
+    'models/terrains/snowy-mountain-v2-terrain.glb',
+    'models/terrains/snowy-mountain-terrain.glb',
+    'models/terrains/mount-kirkjufell-iceland.glb',
+    'models/terrains/ice.glb', 'models/terrains/ice-2.glb', 'models/terrains/ice-3.glb',
+  ],
   gas: [],
 });
 
 /** The structures the editor can place on the ground. More keys here appear in its palette. */
 const BUILDING_SLOTS = Object.freeze({
   mainbase: 'models/buildings/mainbase.glb',
+  power: 'models/buildings/thermal-power-plant-cooling-tower.glb',
+  water: 'models/buildings/poseidon-colony-chemical-refinery.glb',
+  mine: 'models/stations/space-station-asteroid-mining-facility.glb',
+  steel: 'models/stations/space-station-asteroid-mining-facility.glb',
+  station: 'models/stations/freeport-space-station.glb',
+  shieldgen: 'models/stations/i-s-f-space-station.glb',
+  shipyard: 'models/stations/space-station-modules.glb',
+});
+
+/** The ground army's art: a unit stands on the world as its own model, not a coloured capsule. */
+const GROUND_SLOTS = Object.freeze({
+  infantry: 'models/ground/polish-soldier.glb',
+  car: 'models/ground/ural-4320-soviet-army-truck.glb',
+  tank: 'models/ground/m1a2-abrams.glb',
+  plane: 'models/ground/northrop-grumman-b-2-spirit-stealth-bomber.glb',
 });
 
 /**
@@ -74,6 +101,24 @@ export const BUILD_SCALE = 50;
 /** How big a capital's footprint is on the ground, and how big any other building's is. */
 export const BASE_SIZE = 520 * BUILD_SCALE;
 export const BUILDING_SIZE = 230 * BUILD_SCALE;
+
+/**
+ * How big the things that walk stand: a tank is a tenth of a building, a man a third of a tank. The
+ * palette places them and a colony's own army stands on its ground in the same sizes; a hull parked
+ * on the ground (the PLACE row's classes) is drawn at `HULL_GROUND`.
+ */
+export const UNIT_SIZE = Object.freeze({ infantry: 900, car: 1_600, tank: 2_000, plane: 2_000 });
+export const HULL_GROUND = 5_000;
+
+/**
+ * The blockade seen from the ground: a hull overhead is drawn at `ORBIT_HULL` length, on a ring
+ * `ORBIT_HEIGHT` above the capital. A capital is 26 000 across, so the ring is three capitals up —
+ * close enough to read, far enough that the ground still looks like a world.
+ */
+const ORBIT_HULL = 9_000;
+const ORBIT_HEIGHT = 90_000;
+/** A ground unit is a vehicle on the map, not a monument: a tank reads at a fifth of a building. */
+export const UNIT_SIZE = 46 * BUILD_SCALE;
 
 /**
  * How far the opening shot reaches, in map units — the same framing the first pass had on its 6 000
@@ -522,6 +567,23 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     return group;
   }
 
+  /**
+   * The army's own art, when the manifest has a model for the unit: a tank stands on the ground as the
+   * tank the owner downloaded, and only a unit with no file keeps the coloured capsule. The model is
+   * dropped in once it has loaded (the same `loadModel` cache the buildings use) and sized to the same
+   * footprint a marker has, so a crowd of them still reads at map scale.
+   */
+  function dressUnit(group, type) {
+    const slot = GROUND_SLOTS[type];
+    if (!slot) return;
+    loadModel(slot).then((source) => {
+      if (!source || group.userData.disposed) return;
+      const model = fitTerrain(source, UNIT_SIZE, { axis: 'footprint' });
+      group.add(model);
+      group.userData.procedural = false;
+    }).catch(() => {});
+  }
+
   /** The ground's height at a point on the map: a ray dropped from high above it. */
   function heightAt(x, z) {
     raycaster.set(new THREE.Vector3(x, SCALE, z), new THREE.Vector3(0, -1, 0));
@@ -546,6 +608,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     if (!point) return null;
     const mesh = unitMesh(type, owner);
     mesh.position.set(point.x, Math.max(point.y, 4 * BUILD_SCALE), point.z);
+    dressUnit(mesh, type);
     unitsGroup.add(mesh);
     const unit = { type, seat: owner, x: Math.round(point.x), y: Math.round(point.y), z: Math.round(point.z) };
     mesh.userData.unit = unit;

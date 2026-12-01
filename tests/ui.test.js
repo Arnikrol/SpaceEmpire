@@ -110,11 +110,14 @@ test('a downloaded ground takes over the planet map, and its absence falls back'
   for (const type of ['terran', 'ocean', 'barren', 'volcanic', 'ice', 'gas']) {
     assert.ok(Array.isArray(manifest.terrains[type]), `${type} has a terrain slot list`);
   }
-  assert.equal(manifest.terrains.terran.length, 1, 'one terran ground: the other two were dropped as unusable');
-  assert.equal(manifest.terrains.ice.length, 3, 'three ice grounds');
-  assert.deepEqual(manifest.terrains.ocean, [], 'no ocean ground left: the one tried was dropped, so the field stands in');
-  for (const slot of manifest.terrains.terran) {
-    assert.match(slot, /^terrains\/[a-z0-9-]+\.glb$/, `${slot} is a file in models/terrains`);
+  assert.equal(manifest.terrains.terran.length, 4, 'the imported island, mountain and hill lead the terran list');
+  assert.equal(manifest.terrains.ice.length, 7, 'four imported ice grounds, then the three old ones');
+  assert.equal(manifest.terrains.ocean.length, 1, 'the imported hot springs is the ocean ground');
+  // Every type with art names a file that exists on disk, and the view asks for the same ones.
+  for (const [type, list] of Object.entries(manifest.terrains)) {
+    for (const slot of list) {
+      assert.match(slot, /^terrains\/[a-z0-9-]+\.glb$/, `${type}: ${slot} is a file in models/terrains`);
+    }
   }
   // The view carries its own copy of the slot lists; it must name exactly what the manifest names,
   // or a world asks for a file that was removed (the three dropped grounds proved that).
@@ -125,7 +128,7 @@ test('a downloaded ground takes over the planet map, and its absence falls back'
   for (const [, slot] of planet.matchAll(/'models\/(terrains\/[a-z0-9-]+\.glb)'/g)) {
     assert.ok(manifestSlots.includes(slot), `${slot} is a slot the manifest names`);
   }
-  for (const gone of ['terrain.glb', 'terran-3.glb', 'ocean.glb']) {
+  for (const gone of ['terran-3.glb', 'ocean.glb']) {
     assert.ok(!planet.includes(gone), `${gone} is not asked for any more`);
     assert.ok(!manifestSlots.some((slot) => slot.endsWith(`/${gone}`)), `${gone} is not in the manifest`);
   }

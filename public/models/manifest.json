@@ -2,34 +2,67 @@
   "_readme": "The hull art is the Battleships fleet (Battleships/starship-tactics/public/models, copied to models/bships with a bs- prefix); the planet set is the owner's own various_planets.glb. A missing or broken file falls back to procedural art, so the game still runs without this folder.",
   "_wanted": "The seven classes the Battleships fleet never had are wired below as ships/<class>.glb: the file is simply missing until it is dropped in, and until then the class is drawn procedurally. models/CREDITS.md names one downloadable CC-BY model per slot, with its link.",
   "ships": {
-    "scout": "bships/bs-sabre.glb",
-    "corvette": "bships/bs-hydra.glb",
-    "colony": "bships/bs-lexington.glb",
-    "cruiser": "bships/bs-cruiser.glb",
-    "dreadnought": "bships/bs-dreadnought.glb",
-    "militia": "bships/bs-unsa.glb",
-    "miner": "ships/miner.glb",
-    "transport": "ships/transport.glb",
-    "research": "ships/research.glb",
-    "frigate": "ships/frigate.glb",
-    "carrier": "ships/carrier.glb",
-    "battleship": "ships/battleship.glb",
-    "titan": "ships/titan.glb"
+    "scout": "ships/light-fighter-spaceship-free.glb",
+    "corvette": "ships/space-fighter-f2-hydra.glb",
+    "colony": "ships/ancient-colony-ship.glb",
+    "miner": "ships/industrial-ship-concept-by-alexander-preuss.glb",
+    "transport": "ships/space-cargo-ship-transporter.glb",
+    "research": "ships/valley-forge-greenhouse-space-freighter.glb",
+    "frigate": "ships/hammerhead-space-fighter.glb",
+    "carrier": "ships/sdf-carrier-spaceship.glb",
+    "cruiser": "ships/leonidas-class-cruiser.glb",
+    "battleship": "ships/space-battleship-aquamarine.glb",
+    "dreadnought": "ships/d-s-s-harbinger-battle-cruiser.glb",
+    "titan": "ships/capital-ship-mnemnosyne-low-poly.glb",
+    "militia": "bships/bs-unsa.glb"
   },
   "_length": "Ships are drawn at their class's length (hullLengthOf in tactical-rules.js: fighter 42, warship 126, destroyer 252 arena units), so this file names art only — there is no per-file scale to drift.",
   "_planets": "various_planets.glb holds ten separate worlds, one mesh per material. Each planet type names the meshes it is built from, in order: the surface first, then any cloud shell.",
   "_terrains": "The ground the planet map (public/planet3d.js) stands on: one or more GLB per planet type under terrains/, tried in order — a world picks its variant by its own id, and a missing file falls through to the next, then to the view's seeded height field, so the map is complete with or without art. Keep each under ~150k triangles and 2k textures: the whole ground is one mesh in a browser. models/CREDITS.md names the author and link of every file here.",
   "terrains": {
-    "terran": ["terrains/terran-2.glb"],
-    "ocean": [],
-    "barren": ["terrains/barren.glb", "terrains/barren-2.glb", "terrains/barren-3.glb"],
-    "volcanic": ["terrains/volcanic.glb", "terrains/volcanic-2.glb"],
-    "ice": ["terrains/ice.glb", "terrains/ice-2.glb", "terrains/ice-3.glb"],
+    "terran": [
+      "terrains/low-poly-island.glb",
+      "terrains/hero-mountain.glb",
+      "terrains/3d-terrain-hill.glb",
+      "terrains/terran-2.glb"
+    ],
+    "ocean": [
+      "terrains/chromatic-hot-springs-terrain.glb"
+    ],
+    "barren": [
+      "terrains/032864-1595-overview-mars-hirise.glb",
+      "terrains/red-sculpted-plains-terrain.glb",
+      "terrains/rocky-desert-v2-terrain.glb",
+      "terrains/barren.glb",
+      "terrains/barren-2.glb",
+      "terrains/barren-3.glb"
+    ],
+    "volcanic": [
+      "terrains/brimstone-valley-terrain.glb",
+      "terrains/volcanic.glb",
+      "terrains/volcanic-2.glb"
+    ],
+    "ice": [
+      "terrains/rocky-glacier-snowy-landscape-terrain.glb",
+      "terrains/snowy-mountain-v2-terrain.glb",
+      "terrains/snowy-mountain-terrain.glb",
+      "terrains/mount-kirkjufell-iceland.glb",
+      "terrains/ice.glb",
+      "terrains/ice-2.glb",
+      "terrains/ice-3.glb"
+    ],
     "gas": []
   },
   "_buildings": "Structures the planet editor can place on the ground, one GLB per key. `mainbase` is the seat's capital; more keys are added here and appear in the editor's build palette with no code change. A missing file draws the procedural stand-in the view already has.",
   "buildings": {
-    "mainbase": "buildings/mainbase.glb"
+    "mainbase": "buildings/mainbase.glb",
+    "power": "buildings/thermal-power-plant-cooling-tower.glb",
+    "water": "buildings/poseidon-colony-chemical-refinery.glb",
+    "mine": "stations/space-station-asteroid-mining-facility.glb",
+    "steel": "stations/space-station-asteroid-mining-facility.glb",
+    "station": "stations/freeport-space-station.glb",
+    "shieldgen": "stations/i-s-f-space-station.glb",
+    "shipyard": "stations/space-station-modules.glb"
   },
   "planetFile": "planets/various.glb",
   "planets": {
@@ -70,5 +103,33 @@
     "carrier": 0,
     "battleship": 90,
     "titan": 90
-  }
+  },
+  "_imported": "The owner dropped a Sketchfab library into \"modele space empire\" (2026-12-01): every .glb is copied under models/<group>/ with a slug name (duplicates and a stray .msi left out) and registered here. The big ones are 100-150 MB — a browser downloads them on first use, so a slot names the smallest model that reads right.",
+  "_groups": "ships fly; ground is the army on a planet; buildings are the works on the ground; stations hang over a world; terrains are the ground a planet map stands on; props are loose models for the editor.",
+  "ground": {
+    "infantry": "ground/polish-soldier.glb",
+    "car": "ground/ural-4320-soviet-army-truck.glb",
+    "tank": "ground/m1a2-abrams.glb",
+    "plane": "ground/northrop-grumman-b-2-spirit-stealth-bomber.glb"
+  },
+  "stations": [
+    "stations/freeport-space-station.glb",
+    "stations/i-s-f-space-station.glb",
+    "stations/space-station-x.glb",
+    "stations/space-station-v-2001-a-space-odyssey.glb",
+    "stations/iss-international-space-station.glb"
+  ],
+  "planetModels": [
+    "planets/gas-giant.glb",
+    "planets/gas-giant-blue.glb",
+    "planets/ringed-gas-giant-planet.glb",
+    "planets/planet-with-asteroid-belt.glb",
+    "planets/mira.glb"
+  ],
+  "props": [
+    "props/ak-47-kalashnikov.glb",
+    "props/m829a1-obj.glb",
+    "props/asteroid.glb",
+    "props/asteroid-low-poly.glb"
+  ]
 }
