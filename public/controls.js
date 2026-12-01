@@ -12,12 +12,14 @@
 export const CONTROL_GROUPS = Object.freeze([
   Object.freeze({
     where: 'Galaxy',
-    blurb: 'The map of stars: pick a world, pick a fleet, then pick where it flies.',
+    blurb: 'The map of stars: pick a world, pick a fleet, then pick where it flies. The camera works exactly as it does over a world — right drag to orbit, middle drag to slide, the wheel to zoom toward the pointer.',
     rows: Object.freeze([
       Object.freeze({ keys: ['Left click'], what: 'pick a world and read it; click one of your fleets, then a star, to fly it there' }),
-      Object.freeze({ keys: ['Left drag'], what: 'orbit the galaxy' }),
-      Object.freeze({ keys: ['Right drag'], what: 'slide the galaxy across the screen' }),
-      Object.freeze({ keys: ['Wheel'], what: 'zoom in and out' }),
+      Object.freeze({ keys: ['Middle hold', 'drag'], what: 'slide the galaxy across the screen' }),
+      Object.freeze({ keys: ['Middle click'], what: 'put the view back on the fitted shot of the whole galaxy' }),
+      Object.freeze({ keys: ['Right drag'], what: 'orbit the camera; the angle you leave it at is kept' }),
+      Object.freeze({ keys: ['Wheel'], what: 'zoom toward the pointer — the world under it comes to the eye' }),
+      Object.freeze({ keys: ['Double click', 'space'], what: 'put the view back on the fitted shot of the whole galaxy (a double click on a world opens its sector)' }),
       Object.freeze({ keys: ['Esc'], what: 'let go of the chosen fleet' }),
     ]),
   }),

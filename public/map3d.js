@@ -43,19 +43,40 @@ export function createStarMap({ canvas, container, onPick }) {
   scene.fog = new THREE.FogExp2(0x050810, 0.00029);
 
   const camera = new THREE.PerspectiveCamera(46, 1, 1, 7200);
-  camera.position.set(984, 744, 1176);
 
+  /**
+   * The shot the map opens on, and the one a middle click goes back to: the same three-quarter
+   * off-shoulder bearing the sector takes, at a distance that scales with the galaxy.
+   */
+  const SHOT_DIRECTION = new THREE.Vector3(0.577, 0.437, 0.69).normalize();
+  const SHOT_DISTANCE = Math.round(GALAXY.radius * 1.58);
+  camera.position.copy(SHOT_DIRECTION).multiplyScalar(SHOT_DISTANCE);
+
+  /**
+   * The galaxy map wears the **sector's** camera, which is the golden source (the owner,
+   * 2026-12-01: "ujednolicmy kontrole kamery taką samą w mapie planety jak i galaktyki, wybierzmy
+   * tą z planety jako wzór golden source"): the **right button orbits** and a released orbit keeps
+   * its angle, the **wheel is the only zoom** and it dollies toward the pointer, the **middle
+   * button carries the work the left used to do** — drag to slide the view, click for the fitted
+   * shot — and the **left button is the picking hand**, so a press on a world reads it and never
+   * turns the camera. The damping, the dolly pace and the polar stop are the sector's
+   * too, so a hand that has learned one view already knows the other.
+   */
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.07;
+  controls.dampingFactor = 0.09;
   controls.minDistance = 40;
   controls.maxDistance = 3120;
-  controls.rotateSpeed = 0.55;
-  controls.zoomSpeed = 0.8;
-  // The wheel dollies toward the pointer: a wheel over a world is a look at *that* world, which
-  // is how a map of twenty-six of them is read.
   controls.zoomToCursor = true;
+  // A wheel notch dollies 1.8 x, as it does in a sector: the map spans a galaxy and a world is
+  // thirty units across, so the range is just as wide and the pace has to match.
+  controls.zoomSpeed = 1.8;
+  // The sector refuses to roll under its board; the galaxy keeps the same stop so the two views
+  // never disagree about where "up" is.
+  controls.maxPolarAngle = Math.PI * 0.94;
   controls.target.set(0, 0, 0);
+  controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
+  controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
 
   scene.add(new THREE.AmbientLight(0x8899bb, 0.9));
   const sun = new THREE.DirectionalLight(0xdfe9ff, 2.1);
@@ -522,17 +543,137 @@ export function createStarMap({ canvas, container, onPick }) {
   observer.observe(container);
   resize();
 
+  /** How far the pointer must travel before a press is a drag rather than a click. */
+  const PAN_THRESHOLD = 6;
+  /** Set while the middle button is dragging the view, the sector's own gesture. */
+  let panDrag = null;
+  /** The last left press, so a second one on the same spot reads as a double click. */
+  let lastPress = null;
+  /** Set when a press is the second half of a double click, so its release does not pick. */
+  let doubleClick = false;
+
+  /** How much sky one screen pixel covers at the target's depth — the sector's arithmetic. */
+  function worldPerPixel() {
+    const distance = camera.position.distanceTo(controls.target);
+    const height = canvas.clientHeight || 1;
+    return (2 * distance * Math.tan((camera.fov * Math.PI) / 360)) / height;
+  }
+
+  /**
+   * Drag the camera across the screen: the eye and its target slide together in the glass's own
+   * plane, so the view follows the pointer without turning. The galaxy map pans exactly as a
+   * sector pans, down to the pixels-per-unit arithmetic.
+   */
+  function panCamera(dx, dy) {
+    const perPixel = worldPerPixel();
+    if (!perPixel) return;
+    const shift = new THREE.Vector3(-dx * perPixel, dy * perPixel, 0).applyQuaternion(camera.quaternion);
+    camera.position.add(shift);
+    controls.target.add(shift);
+  }
+
+  /** The fitted shot: the whole galaxy, from the bearing the map opens on. */
+  function resetShot() {
+    controls.target.set(0, 0, 0);
+    camera.position.copy(SHOT_DIRECTION).multiplyScalar(SHOT_DISTANCE);
+    controls.update();
+  }
+
+  /** Where a world sits on the glass, in canvas pixels. */
+  function systemUnder(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    // The worlds are rebuilt whenever the galaxy's weather changes, and a rebuilt hit shell has
+    // no world matrix until the next frame: a stale one puts every target at the origin and the
+    // ray misses a world that is plainly on the glass.
+    scene.updateMatrixWorld(true);
+    const hit = raycaster.intersectObjects(hitTargets, false)[0];
+    return hit?.object?.userData?.systemId ?? null;
+  }
+
   canvas.addEventListener('pointerdown', (event) => {
+    // Chrome starts its own autoscroll on a middle press, and the drag that follows must be ours.
+    if (event.button === 1) event.preventDefault();
+    // A second press on the same spot is a double click, caught before a pan or a pick can own it,
+    // exactly as the sector catches it. On bare space it asks for the fitted shot; on a world the
+    // first click has already opened that world's sector, so the second half must do nothing.
+    const now = performance.now();
+    if (event.button === 0 && lastPress
+      && now - lastPress.time < 600
+      && Math.hypot(event.clientX - lastPress.x, event.clientY - lastPress.y) < 10) {
+      lastPress = null;
+      doubleClick = true;
+      panDrag = null;
+      return;
+    }
+    lastPress = event.button === 0 ? { time: now, x: event.clientX, y: event.clientY } : null;
     pointer.x = (event.offsetX / canvas.clientWidth) * 2 - 1;
     pointer.y = -(event.offsetY / canvas.clientHeight) * 2 + 1;
+    // A middle press is the camera's; a finger keeps its own one-finger orbit.
+    panDrag = event.button === 1 && event.pointerType !== 'touch'
+      ? {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        moved: false,
+      }
+      : null;
   });
+
+  canvas.addEventListener('pointermove', (event) => {
+    if (!panDrag || event.pointerId !== panDrag.pointerId) return;
+    // A release the canvas never saw (a blur, a lost capture) ends the drag here.
+    if (!(event.buttons & 4)) {
+      panDrag = null;
+      return;
+    }
+    if (!panDrag.moved
+      && Math.hypot(event.clientX - panDrag.startX, event.clientY - panDrag.startY) > PAN_THRESHOLD) {
+      panDrag.moved = true;
+    }
+    if (!panDrag.moved) {
+      panDrag.lastX = event.clientX;
+      panDrag.lastY = event.clientY;
+      return;
+    }
+    panCamera(event.clientX - panDrag.lastX, event.clientY - panDrag.lastY);
+    panDrag.lastX = event.clientX;
+    panDrag.lastY = event.clientY;
+  });
+
   canvas.addEventListener('pointerup', (event) => {
+    // The second half of a double click is swallowed: it neither picks nor pans. The eye is moved
+    // by the `dblclick` listener below, which the browser fires after both clicks.
+    if (doubleClick) {
+      doubleClick = false;
+      return;
+    }
+    const drag = panDrag?.pointerId === event.pointerId ? panDrag : null;
+    if (drag) panDrag = null;
+    // A drag moved the camera, so it is not also a pick on the map.
+    if (drag?.moved) return;
+    // The right button is the camera's and never a click; the middle one brings the fitted shot
+    // back, as it does in a sector, and the left one is the picking hand.
+    if (event.button !== 0 && event.button !== 1) return;
     const dx = Math.abs(event.offsetX - (pointer.x + 1) * canvas.clientWidth / 2);
     const dy = Math.abs(event.offsetY - (1 - pointer.y) * canvas.clientHeight / 2);
     if (dx > 6 || dy > 6) return; // a drag, not a click
-    raycaster.setFromCamera(pointer, camera);
-    const hit = raycaster.intersectObjects(hitTargets, false)[0];
-    if (hit?.object?.userData?.systemId) onPick?.(hit.object.userData.systemId);
+    if (event.button === 1) {
+      resetShot();
+      return;
+    }
+    const systemId = systemUnder(event.clientX, event.clientY);
+    if (systemId) onPick?.(systemId);
+  });
+
+  canvas.addEventListener('dblclick', (event) => {
+    // Bare space is the fitted shot, exactly as in a sector. A world was already picked by the
+    // first click (the map opens its sector), so the second half of that double click leaves.
+    if (!systemUnder(event.clientX, event.clientY)) resetShot();
   });
 
   let running = true;
@@ -585,6 +726,20 @@ export function createStarMap({ canvas, container, onPick }) {
       // the captain loses the lanes that make the map a map.
       offset.multiplyScalar(Math.min(1, 1600 / length));
       camera.position.copy(target).add(offset);
+    },
+    /** The fitted shot of the whole galaxy — what a middle click asks for. */
+    resetShot,
+    /**
+     * Where the eye is, for a probe: eye, target and the distance between them. The two views
+     * report it the same way, so one reading can be compared with the other.
+     */
+    view() {
+      return {
+        eye: camera.position.toArray().map((value) => Math.round(value)),
+        target: controls.target.toArray().map((value) => Math.round(value)),
+        distance: Math.round(camera.position.distanceTo(controls.target)),
+        perPixel: Math.round(worldPerPixel() * 100) / 100,
+      };
     },
     /** Where a world sits on the glass, in the container's pixels — for a pointer probe. */
     screenOf(systemId) {

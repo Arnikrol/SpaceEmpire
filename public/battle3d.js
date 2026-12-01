@@ -30,6 +30,7 @@ import { boxOf, hullsInBox } from './selection.js';
 import { createCombatVfx } from './vfx-combat.js';
 import { PLUME_ART } from './plume-art.js';
 import { plumeFor } from './plume-thrust.js';
+import { createPlumeMaterial, plumeStyleFrom, tickPlumeMaterial } from './plume-styles.js';
 import { CLASS_PROFILE, FLIGHT_GEARS, FLIGHT_SCALE, planFlight, stepFlight } from './flight-model.js';
 import { SECTOR_REACH } from './scale.js';
 
@@ -621,12 +622,12 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   }
 
   /**
-   * The arena's Starfury flame, ported: crossed quads with the plume gradient painted in,
-   * drawn blended and double-sided with no depth write — so the flame opens at the bell,
-   * tapers aft, and the hull still shows through its base. `plumeFor` is the arena's own
-   * throttle curve, so the flame says how hard the drive is working instead of always
-   * burning at full.
+   * The flame, as the arena draws it now: the same crossed fins and hot centre card, on the same
+   * anchor and the same `plumeFor` throttle curve — but painted by `plume-styles.js`, so the gas
+   * *moves*. The owner asked for the Battleships flame on 2026-12-01; `?plume=art` puts the
+   * painted Starfury texture back, and `?plume=rs25` or `?plume=raptor` change the engine.
    */
+  const plumeStyleChoice = typeof location === 'undefined' ? plumeStyleFrom('') : plumeStyleFrom(location.search);
   const plumeLoader = new THREE.TextureLoader();
   const plumeMaps = {
     base: plumeLoader.load('./art/plume-base.webp'),
@@ -650,7 +651,7 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   /** One engine flame at the hull's stern, built in the hull's own frame. */
   function makePlume(length) {
     const flame = new THREE.Group();
-    const shade = (base, emissive) => new THREE.MeshStandardMaterial({
+    const painted = (base, emissive) => new THREE.MeshStandardMaterial({
       map: plumeMaps[base],
       emissiveMap: plumeMaps[emissive],
       emissive: 0xffffff,
@@ -660,13 +661,17 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    const shade = plumeStyleChoice.procedural
+      ? (part) => createPlumeMaterial(THREE, plumeStyleChoice, part)
+      : null;
     flame.add(
-      new THREE.Mesh(plumeGeometryOf(PLUME_ART.plume), shade('base', 'emissive')),
-      new THREE.Mesh(plumeGeometryOf(PLUME_ART.centre), shade('centreBase', 'centreEmissive')),
+      new THREE.Mesh(plumeGeometryOf(PLUME_ART.plume), shade ? shade('outer') : painted('base', 'emissive')),
+      new THREE.Mesh(plumeGeometryOf(PLUME_ART.centre), shade ? shade('inner') : painted('centreBase', 'centreEmissive')),
     );
     // The models are authored nose-along +x, and the flame's own axis is +z: turn it aft.
     flame.position.set(-length * 0.48, 0, 0);
     flame.rotation.y = -Math.PI / 2;
+    flame.userData.procedural = plumeStyleChoice.procedural;
     return flame;
   }
 
@@ -677,9 +682,17 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     const throttle = plumeFor(Math.max(0, Math.min(1, node.throttle ?? 0)));
     const width = node.length * 0.02 * throttle.girth;
     flame.scale.set(width, width, node.length * 0.14 * throttle.drive);
+    const time = performance.now() / 1000;
     for (const mesh of flame.children) {
-      mesh.material.opacity = 0.35 + 0.65 * throttle.light;
-      mesh.material.emissiveIntensity = 0.7 + 2.6 * throttle.light;
+      // The shader's flame is lit by its own uniforms; the painted one by its material. Both
+      // answer the same `plumeFor` curve, so a throttled-down drive reads the same either way.
+      if (flame.userData.procedural) {
+        mesh.material.uniforms.uOpacity.value = 0.45 + 0.55 * throttle.light;
+        tickPlumeMaterial(mesh.material, time, throttle.thrust);
+      } else {
+        mesh.material.opacity = 0.35 + 0.65 * throttle.light;
+        mesh.material.emissiveIntensity = 0.7 + 2.6 * throttle.light;
+      }
     }
   }
 
@@ -838,6 +851,14 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
    * thrust — and the plume burns as hard as the throttle it is given.
    */
   const flights = new Map();
+  /**
+   * Where every hull was last *drawn*. A hull never teleports: when a new scene arrives with a
+   * different pose — a resolved round, a fleet the server has moved, a repaint after a course —
+   * the difference is flown on the autopilot from the pose the captain was looking at, never
+   * snapped to. Only a hull with no recorded pose (the first draw of a scene) simply appears,
+   * because there is nothing to fly from.
+   */
+  const drawnAt = new Map();
   let flightWaiters = [];
   /**
    * The aim in progress in a peaceful sector: where the press landed on the plane, and how far the
@@ -892,6 +913,39 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     node.base.pitch = flight.pitch;
     node.base.roll = flight.roll;
     node.throttle = flight.throttle;
+    return true;
+  }
+
+  /**
+   * **No hull teleports.** When a redraw brings a pose that is not the one on the glass — the
+   * server moved the hull, a round resolved, a fleet was carried forward — the hull is put back
+   * where the eye last saw it and given a flight to the new pose, flown on the same
+   * `flight-model` autopilot as a captain's own course: nose onto the bearing, then thrust, with
+   * the plume answering the throttle.
+   *
+   * A jump smaller than half a hull is not a teleport, it is the pose settling; below that the
+   * hull is left alone rather than twitching.
+   */
+  function reconcileFlight(shipId, node) {
+    if (flights.has(shipId) || pinned.has(shipId)) return false;
+    const seen = drawnAt.get(shipId);
+    if (!seen) return false;
+    const jump = Math.hypot(node.base.x - seen.x, node.base.y - seen.y, node.base.z - seen.z);
+    const swing = Math.abs(yawDelta(seen.yaw, node.base.yaw));
+    if (jump < Math.max(60 * SECTOR_SCALE, node.length * 0.5) && swing < 0.12) return false;
+    const ship = battle?.ships?.find((entry) => entry.id === shipId);
+    const profile = CLASS_PROFILE[classOf(ship?.type)] ?? CLASS_PROFILE.fighter;
+    const hullRadius = Math.max(34 * SECTOR_SCALE, node.length * 0.34);
+    const flight = planFlight(
+      { x: seen.x, y: seen.y, z: seen.z },
+      { x: node.base.x, y: node.base.y, z: node.base.z },
+      { yaw: seen.yaw, pitch: seen.pitch ?? 0 },
+      { profile, bodies: sectorBodies(), hullRadius, hullLength: node.length },
+    );
+    flight.id = shipId;
+    flights.set(shipId, flight);
+    // Draw it from where it was seen: the flight carries it the rest of the way.
+    Object.assign(node.base, seen);
     return true;
   }
 
@@ -1623,6 +1677,10 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     // A shield shell is keyed by the hull's group; a redraw builds new groups, so the shells
     // that went with the old ones are dropped first.
     for (const node of nodes.values()) combat.forgetShell(node.handle);
+    // A hull that has left the scene takes its drawn pose with it; a new one starts from nothing
+    // (which is the one case a hull may appear where it is, because there is no pose to fly from).
+    const living = new Set((battle.ships ?? []).map((ship) => ship.id));
+    for (const id of drawnAt.keys()) if (!living.has(id)) drawnAt.delete(id);
     clear(shipGroup);
     clear(markerGroup);
     drawWorld();
@@ -1743,6 +1801,8 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
       applyFlight(ship.id, node);
       const hold = pinned.get(ship.id);
       if (hold) Object.assign(node.base, hold);
+      // Anything a redraw moved without a course to explain it is flown, not snapped.
+      reconcileFlight(ship.id, node);
       poseNode(node);
       updatePlume(node);
       // Build this hull's shield shell now, on the order that caused the redraw, rather than
@@ -2719,6 +2779,11 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
       }
       poseNode(node, channel);
       updatePlume(node);
+      // Remember where this hull is on the glass, so the next redraw can fly it there instead of
+      // snapping it (see `reconcileFlight`).
+      drawnAt.set(id, {
+        x: node.base.x, y: node.base.y, z: node.base.z, yaw: node.base.yaw, pitch: node.base.pitch,
+      });
     }
     settleFlights();
     reportFlight();
@@ -2843,19 +2908,35 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
       }
       return new Promise((resolve) => {
         flightWaiters.push(resolve);
-        // A course that cannot finish must not lock the console: after a generous bound the
-        // remaining hulls are put on their marks by the next paint instead of flying forever.
+        // A course that cannot finish must not lock the console. The bound does **not** put the
+        // hulls on their marks — that would be the one teleport this model forbids — it ends the
+        // flight where physics has actually carried the hull, and the next paint reconciles from
+        // there like any other pose the server hands down.
         window.setTimeout(() => {
           if (!flights.size) return;
-          for (const flight of flights.values()) {
-            flight.x = flight.to.x;
-            flight.y = flight.to.y;
-            flight.z = flight.to.z;
-            flight.phase = 'done';
-          }
+          for (const flight of flights.values()) flight.phase = 'done';
           flights.clear();
           settleFlights();
         }, 45000);
+      });
+    },
+    /**
+     * The engine flames as drawn: which style lit them, the throttle they answer, the shader's own
+     * clock and the alpha it renders with. A powered flight must show a clock that advances and a
+     * flame that burns brighter than a parked hull's pilot light.
+     */
+    plumes() {
+      return [...nodes].map(([id, node]) => {
+        const flame = node.plume;
+        const inner = flame?.children?.[0]?.material;
+        return {
+          id,
+          procedural: Boolean(flame?.userData?.procedural),
+          throttle: Number((node.throttle ?? 0).toFixed(3)),
+          opacity: Number((inner?.uniforms?.uOpacity?.value ?? inner?.opacity ?? 0).toFixed(3)),
+          time: Number((inner?.uniforms?.uTime?.value ?? 0).toFixed(2)),
+          drive: Number((flame?.scale?.z ?? 0).toFixed(1)),
+        };
       });
     },
     /** The courses still being flown, for the console probe: pose, speed and thrust per hull. */

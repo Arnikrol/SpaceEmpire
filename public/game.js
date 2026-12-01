@@ -13,7 +13,7 @@
 import {
   ERAS, PLANET_TYPES, SHIPS,
   beltOf, buildOptions, canAdvance, capacityOf, eraMilestones, findPath, hasShipyard, militiaOf, miningYield, popCap,
-  coursePoint, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
+  coursePoint, formationYaw, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
   worldRadiusOf,
 } from './empire-rules.js';
 import { createStarMap } from './map3d.js';
@@ -1543,9 +1543,24 @@ function sectorScene(state, systemId) {
   const here = state.fleets.filter((fleet) => fleet.system === systemId);
   const ships = [];
   let slot = 0;
-  for (const fleet of here) {
+  for (const [fleetIndex, fleet] of here.entries()) {
     const mine = fleet.seat === game.seat;
     const list = mine ? fleet.ships : Array.from({ length: fleet.hulls ?? 0 }, () => ({ type: 'corvette', hp: 20 }));
+    // Out of combat a fleet sits where it was sent, and glides there over the turns its
+    // course costs — the same flight model as a fight, with nothing to shoot at the end.
+    const course = fleet.stationMove;
+    const berth = fleet.station ?? (course ? { x: course.to.x, y: course.to.y ?? 0, z: course.to.z } : null);
+    const flown = course ? 1 - (course.left ?? 0) / Math.max(1, course.total ?? 1) : 1;
+    // A formation faces **one way**: every hull of a fleet wears the fleet's own heading — along
+    // its course while it is still flying, otherwise in toward the world it is watching — and the
+    // heading is taken from the *fleet's* mark, never from a hull's own berth, or the squadron
+    // reads as a scattering instead of an order of battle (the owner, 2026-12-01: "all of the
+    // ships in formation should face the same direction, you can see how they are positioned in
+    // battleships").
+    const fleetAngle = (fleetIndex / Math.max(1, here.length)) * Math.PI * 2 + fleet.seat;
+    const watchRadius = worldRadius * 1.35;
+    const ringAnchor = { x: Math.cos(fleetAngle) * watchRadius, z: Math.sin(fleetAngle) * watchRadius };
+    const fleetYaw = formationYaw({ station: fleet.station, course, ring: ringAnchor });
     for (const [index, ship] of list.entries()) {
       const seat = fleet.seat;
       const angle = (slot / Math.max(1, here.length * 2)) * Math.PI * 2 + seat;
@@ -1555,11 +1570,6 @@ function sectorScene(state, systemId) {
       // third of the world's radius apart, so a sector reads as three-dimensional at a glance.
       const ringY = Math.round(((slot % 5) - 2) * 0.28 * worldRadius + ((seat % 3) - 1) * 0.08 * worldRadius);
       const ringZ = Math.round(Math.sin(angle) * radius);
-      // Out of combat a fleet sits where it was sent, and glides there over the turns its
-      // course costs — the same flight model as a fight, with nothing to shoot at the end.
-      const course = fleet.stationMove;
-      const berth = fleet.station ?? (course ? { x: course.to.x, y: course.to.y ?? 0, z: course.to.z } : null);
-      const flown = course ? 1 - (course.left ?? 0) / Math.max(1, course.total ?? 1) : 1;
       // A squadron is not a point: every hull keeps a berth of its own around the fleet's mark, or
       // a fleet that has been sent somewhere draws its hulls on top of each other and the second
       // one reads as missing. The ring has to scale with the hulls in it — a destroyer is six
@@ -1581,8 +1591,8 @@ function sectorScene(state, systemId) {
         id: `${fleet.id}-${index}`,
         seat,
         x, y, z,
-        // Turned in toward the world it is watching.
-        yaw: Math.atan2(-x, -z),
+        // The whole formation wears the fleet's bearing: one heading, every hull.
+        yaw: fleetYaw,
         hull: ship.hp ?? null,
       }));
       slot += 1;
@@ -2306,6 +2316,10 @@ window.__empire = {
   poses() {
     return battleView?.poses() ?? [];
   },
+  /** The engine flames as drawn — style, throttle, the shader's own clock and its alpha. */
+  plumes() {
+    return battleView?.plumes() ?? [];
+  },
   /** The course indicator: shown or not, its colour, how many dots, and the mark. */
   course() {
     return battleView?.course() ?? null;
@@ -2313,6 +2327,15 @@ window.__empire = {
   /** Where the eye is: the shot's eye, target, distance and world-per-pixel — a probe. */
   view() {
     return battleView?.view() ?? null;
+  },
+  /** The same reading for the galaxy map, so the two cameras can be compared. */
+  mapView() {
+    return map?.view?.() ?? null;
+  },
+  /** The galaxy map's fitted shot, for a probe: the same gesture a middle click on space makes. */
+  mapReset() {
+    map?.resetShot?.();
+    return map?.view?.() ?? null;
   },
   /** A class's art measured as drawn: box, long axis and nose correction — a probe. */
   modelBox(type) {
