@@ -52,3 +52,17 @@ test('the planet is its own 3D map, with an editor palette', () => {
     assert.ok(html.includes(`id="${id}"`), `the planet view has ${id}`);
   }
 });
+
+test('a downloaded ground takes over the planet map, and its absence falls back', () => {
+  const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
+  const manifest = JSON.parse(readFileSync(new URL('../public/models/manifest.json', import.meta.url), 'utf8'));
+  // One slot per planet type the rules know: a file dropped there is the whole installation.
+  for (const type of ['terran', 'ocean', 'barren', 'volcanic', 'ice', 'gas']) {
+    assert.equal(manifest.terrains[type], `terrains/${type}.glb`, `${type} has a terrain slot`);
+    assert.match(planet, new RegExp(`${type}: 'models/terrains/${type}\\.glb'`), `the view asks for the ${type} file`);
+  }
+  // A missing file must not break the map: the height field is drawn first and the art replaces it.
+  assert.match(planet, /function requestTerrainArt/, 'the view asks for the art');
+  assert.match(planet, /if \(!source \|\| token !== artToken \|\| !open\) return;/, 'a slow load cannot paint over a world the captain left');
+  assert.match(planet, /function applyTerrainArt/, 'and the art replaces the field when it arrives');
+});

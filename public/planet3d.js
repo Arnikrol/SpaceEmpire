@@ -14,6 +14,17 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PLANET_TYPES, SEAT_COLOURS } from './empire-rules.js';
+import { fitTerrain, loadModel } from './model-art.js';
+
+/** Where a downloaded ground would be: the manifest's `terrains` slots name one file per type. */
+const TERRAIN_SLOTS = Object.freeze({
+  terran: 'models/terrains/terran.glb',
+  ocean: 'models/terrains/ocean.glb',
+  barren: 'models/terrains/barren.glb',
+  volcanic: 'models/terrains/volcanic.glb',
+  ice: 'models/terrains/ice.glb',
+  gas: 'models/terrains/gas.glb',
+});
 
 /** The ground's own size, in units: 200 tiles of 30 u — a strategy map, not a diorama. */
 export const TERRAIN = Object.freeze({ size: 6_000, cells: 200, seaLevel: 0.42, relief: 780 });
@@ -141,6 +152,13 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
   const units = [];
   let terrain = null;
   let water = null;
+  let grid = null;
+  /** The downloaded ground, when a `models/terrains/*.glb` has been dropped in. */
+  let art = null;
+  /** Which open() asked for the art on screen, so a slow load cannot paint over a newer world. */
+  let artToken = 0;
+  /** One load per planet type per session: a world revisited is instant. */
+  const artCache = new Map();
   let open = false;
   let armed = null;
   let owner = 0;
@@ -197,9 +215,43 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
     pickTargets.push(water);
 
     // The coast has to read from above: a grid of thin lines every 300 u.
-    const grid = new THREE.GridHelper(SCALE, 20, 0x2b4460, 0x1a2c40);
+    grid = new THREE.GridHelper(SCALE, 20, 0x2b4460, 0x1a2c40);
     grid.position.y = 2.5;
     ground.add(grid);
+  }
+
+  /**
+   * A downloaded ground takes over from the procedural one: `models/terrains/<type>.glb`, fitted to
+   * the same six thousand units and dropped so its lowest point sits on y = 0. The height field and
+   * its sea step aside — the art brings its own — and the ground ray now tests the art, so placing a
+   * hull still lands it on the terrain under the pointer.
+   */
+  function applyTerrainArt(source) {
+    if (art) {
+      ground.remove(art);
+      art = null;
+    }
+    art = fitTerrain(source, SCALE);
+    ground.add(art);
+    if (terrain) terrain.visible = false;
+    if (water) water.visible = false;
+    if (grid) grid.visible = false;
+    pickTargets.length = 0;
+    art.traverse((child) => { if (child.isMesh) pickTargets.push(child); });
+  }
+
+  /** Ask for this planet type's downloaded ground, and fall back to the height field if absent. */
+  function requestTerrainArt(type) {
+    const slot = TERRAIN_SLOTS[type];
+    artToken += 1;
+    if (!slot) return;
+    const token = artToken;
+    if (!artCache.has(type)) artCache.set(type, loadModel(slot));
+    artCache.get(type).then((source) => {
+      // A slow download must not paint over a world the captain has already left.
+      if (!source || token !== artToken || !open) return;
+      applyTerrainArt(source);
+    });
   }
 
   /** The main base: a walled yard with a tower, in the seat's colour, on the flattest shelf. */
@@ -244,7 +296,7 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
   function heightAt(x, z) {
     raycaster.set(new THREE.Vector3(x, SCALE, z), new THREE.Vector3(0, -1, 0));
     scene.updateMatrixWorld(true);
-    const hit = raycaster.intersectObject(terrain, false)[0];
+    const hit = raycaster.intersectObjects(pickTargets, false)[0];
     return hit ? hit.point.y : 0;
   }
 
@@ -312,6 +364,12 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
       const seed = String(system?.id ?? 'world').split('').reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 7) + (Number(system?.size) || 1) * 13;
       buildGround(seed);
       buildBase(seat);
+      // A dropped-in terrain for this planet type replaces the height field once it has loaded.
+      if (art) {
+        ground.remove(art);
+        art = null;
+      }
+      requestTerrainArt(system?.type ?? 'terran');
       // The base stands *on* the ground, not inside it: the shelf's own height, not a constant.
       baseGroup.position.set(0, heightAt(0, 0) + 4, 0);
       resize();

@@ -49,3 +49,21 @@ export function modelExtent(source) {
   const size = box.getSize(new THREE.Vector3());
   return Math.max(size.x, size.y, size.z);
 }
+
+/**
+ * A terrain fitted to a square of ground: scaled by its **footprint** (not its longest axis, which
+ * for a mountain range is the diagonal) and dropped so its lowest point sits on `y = 0`.
+ */
+export function fitTerrain(source, size) {
+  if (!source) return null;
+  const art = source.clone(true);
+  const box = new THREE.Box3().setFromObject(art);
+  const footprint = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) || 1;
+  const scale = (Number(size) || 1) / footprint;
+  art.scale.setScalar(scale);
+  const middle = box.getCenter(new THREE.Vector3());
+  art.position.set(-middle.x * scale, -box.min.y * scale, -middle.z * scale);
+  const wrapper = new THREE.Group();
+  wrapper.add(art);
+  return wrapper;
+}
