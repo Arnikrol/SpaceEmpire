@@ -115,6 +115,18 @@ galaxy across the screen, the **wheel is the only zoom** and it dollies toward t
 and a **middle click** (or a double click on bare space) puts the whole galaxy back in frame.
 The left button only ever picks.
 
+### The planet, up close
+
+A world has its own map, at the scale of a strategy game rather than a diorama: six thousand
+units of ground on a two-hundred-cell grid, drawn from a **downloaded terrain per planet
+type** (`models/terrains/*.glb`, twelve files with variants — a world picks by its own id) with
+a seeded height field as the floor when there is no file. `Open the planet map` sits on the
+**Main base** card of the inspector. The editor's palette sets the capital down on the ground
+with a click (one capital: placing it again **moves** it), and places hull classes as markers;
+every structure and hull takes its height from whichever ground is drawn, including a terrain
+that arrives after the map opened. Units on a planet do not act yet — this is the editor's
+first pass. Camera: right-drag orbits, middle-drag pans, the wheel zooms, exactly as in a sector.
+
 ### Sectors and battles
 
 Clicking a planet opens its **sector** in three dimensions — the world itself, and every
@@ -426,6 +438,15 @@ A missing file, a broken manifest or a `.glb` that will not parse falls back to 
 art — the manifest is an invitation, not a requirement. `npm test` checks that every name
 in the manifest really exists on disk and that the planet meshes are really inside that
 file, because a name without a file is a 404 on every load.
+
+**Grounds** — `terrains/` holds the planet map's own ground, one or more files per planet
+type; a world picks its variant from its id and the list falls through on a 404, so two
+terran worlds do not share one hill. The twelve files are 12 MB together, cut from 18–62 MB
+downloads by `gltf-transform` — and **converted to metallic-roughness first**, because three
+r160 dropped `KHR_materials_pbrSpecularGlossiness` and an unconverted file loads with its
+textures silently dropped. `buildings/mainbase.glb` is the capital's art, fitted by its
+footprint and laid flat. The recipe and the credit line for each file are in
+`models/CREDITS.md`.
 
 The six hull files are the Battleships arena's own fleet, copied into `models/bships/`
 with a `bs-` prefix: `bs-sabre` → scout, `bs-hydra` → corvette, `bs-lexington` → colony
