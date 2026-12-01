@@ -74,6 +74,14 @@
   fieldset label { display: grid; gap: 2px; font-size: 11px; color: var(--dim); }
   fieldset input[type="number"], fieldset select { width: 100%; }
   fieldset .check { display: flex; align-items: center; gap: 6px; grid-column: span 2; color: var(--ink); }
+  fieldset .wide { grid-column: span 2; display: flex; flex-wrap: wrap; gap: 6px; }
+  fieldset .wide button { flex: 1 1 auto; }
+  .pieces { gap: 4px; }
+  .pieces .piece {
+    font: inherit; font-size: 10px; padding: 3px 7px; border-radius: 999px;
+    background: rgba(20, 32, 54, 0.9); border: 1px solid var(--line); color: var(--ink); cursor: pointer;
+  }
+  .pieces .piece[aria-current="true"] { border-color: var(--hot); color: var(--hot); }
   #status { min-height: 2.6em; }
   #status.good { color: var(--good); }
   #status.bad { color: var(--bad); }
@@ -133,6 +141,20 @@
     </label>
     <label>tile x <input id="f-tile-x" type="number" step="1" min="1" max="8" /></label>
     <label>tile z <input id="f-tile-z" type="number" step="1" min="1" max="8" /></label>
+  </fieldset>
+  <fieldset id="map-fields">
+    <legend>map</legend>
+    <div class="wide">
+      <button id="map-copy" class="primary" type="button">Copy at cursor</button>
+      <button id="map-rotate" type="button">Rotate 90°</button>
+      <button id="map-mirror-x" type="button">Mirror ↔</button>
+      <button id="map-mirror-z" type="button">Mirror ↕</button>
+      <button id="map-remove" type="button">Remove</button>
+      <button id="map-clear" type="button">Clear map</button>
+    </div>
+    <div id="map-pieces" class="wide pieces"></div>
+    <p id="map-hint" class="hint" style="margin:4px 0 0">One landmass. <b>Copy at cursor</b>, then click the
+      ground to set the next one down — copies join, turn and mirror like tiles of a paper map.</p>
   </fieldset>
   <div class="row">
     <button id="reset-one" type="button">Reset this ground</button>
@@ -286,6 +308,9 @@ const state = {
   focusY: 200,
   cameraMoved: false,
   view: 'hero',
+  piece: 0,
+  mapTool: null,
+  fit: null,
 };
 /** Which grounds have been looked at, so "check all" leaves a record across reloads. */
 const seen = (() => {
@@ -340,6 +365,17 @@ function drawGround(source, key) {
   art.name = key;
   groundGroup.add(art);
   state.loaded = { group, key: entryKey, art };
+  // What a click on the ground means in pieces of this ground: the first copy's own span and centre,
+  // in the map's units, so a placed piece lands where the pointer is. The wrapper is not in the scene
+  // yet, so its own matrices have to be brought up to date before anything is measured.
+  art.updateMatrixWorld(true);
+  const firstBox = new THREE.Box3().setFromObject(art.children[0].children[0]);
+  state.fit = {
+    pieceWidth: Math.max(1, firstBox.max.x - firstBox.min.x),
+    pieceDepth: Math.max(1, firstBox.max.z - firstBox.min.z),
+    centreX: (firstBox.min.x + firstBox.max.x) / 2,
+    centreZ: (firstBox.min.z + firstBox.max.z) / 2,
+  };
   seatMarkers();
   const box = new THREE.Box3().setFromObject(art);
   const size = box.getSize(new THREE.Vector3());
@@ -355,6 +391,7 @@ function drawGround(source, key) {
   markSeen(key, true, triangles);
   paintList();
   paintChecked();
+  paintPieces();
 }
 
 async function loadOnce(key) {
@@ -451,6 +488,68 @@ async function boot() {
 
 /** Cache of loaded sources, keyed by slot — `Check all` and the fields both reuse it. */
 
+/** The row being edited, as the draft has it (null when the ground is untouched). */
+function currentRow() {
+  const { group, key } = state.loaded;
+  if (!group || !key) return null;
+  return state.draft[group]?.[key] ?? null;
+}
+
+/**
+ * The pieces of the map as the editor sees them: the hand-placed layout when there is one, else the
+ * automatic grid the row asks for (`tile x` / `tile z`), so "copy at cursor" starts from what is
+ * already on the ground.
+ */
+function piecesOf() {
+  const row = currentRow() ?? {};
+  if (Array.isArray(row.pieces) && row.pieces.length > 1) return row.pieces.map((piece) => ({ ...piece }));
+  const tileX = Math.max(1, Math.round(Number(row.tileX) || 1));
+  const tileZ = Math.max(1, Math.round(Number(row.tileZ) || 1));
+  const list = [];
+  for (let ix = 0; ix < tileX; ix += 1) {
+    for (let iz = 0; iz < tileZ; iz += 1) list.push({ u: ix, v: iz });
+  }
+  return list;
+}
+
+/** Write a hand-placed layout into the draft, replacing whatever tiling the row had. */
+function setPieces(pieces) {
+  const { group, key } = state.loaded;
+  if (!group || !key) return;
+  const row = { ...(state.draft[group]?.[key] ?? {}) };
+  delete row.tileX;
+  delete row.tileZ;
+  if (pieces.length > 1) row.pieces = pieces;
+  else delete row.pieces;
+  state.draft[group][key] = row;
+  state.piece = Math.max(0, Math.min(state.piece, pieces.length - 1));
+  paintDirty();
+  paintPieces();
+  const source = state.sources.get(key);
+  if (source) drawGround(source, key);
+}
+
+/** The piece chips: which one rotate / mirror / remove act on. */
+function paintPieces() {
+  const box = $('map-pieces');
+  if (!box) return;
+  const pieces = piecesOf();
+  state.piece = Math.max(0, Math.min(state.piece ?? 0, pieces.length - 1));
+  box.innerHTML = '';
+  for (const [index, piece] of pieces.entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'piece';
+    button.textContent = `${index + 1}${piece.mirrorX ? ' ↔' : ''}${piece.mirrorZ ? ' ↕' : ''}${piece.yaw ? ` ${piece.yaw}°` : ''}`;
+    button.setAttribute('aria-current', String(index === state.piece));
+    button.addEventListener('click', () => { state.piece = index; paintPieces(); });
+    box.append(button);
+  }
+  $('map-hint').textContent = pieces.length > 1
+    ? `${pieces.length} pieces — click one to pick it, then rotate, mirror or remove it.`
+    : 'One landmass. Copy at cursor, then click the ground to set the next one down — copies join, turn and mirror like tiles of a paper map.';
+}
+
 function paintList() {
   const list = $('list');
   list.innerHTML = '';
@@ -541,6 +640,34 @@ function frameCamera(view) {
 orbit.addEventListener('start', () => { state.cameraMoved = true; });
 
 const clock = new THREE.Clock();
+const pointer = new THREE.Vector2();
+const raycaster = new THREE.Raycaster();
+
+/**
+ * The map editor's hand: with **Copy at cursor** armed, a click on the ground sets another copy of the
+ * landmass down where the pointer is — a paper map assembled from tiles.
+ */
+canvas.addEventListener('pointerup', (event) => {
+  if (event.button !== 0 || state.mapTool !== 'copy' || !state.fit || !state.loaded.art) return;
+  const rect = canvas.getBoundingClientRect();
+  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  state.loaded.art.updateMatrixWorld(true);
+  const hit = raycaster.intersectObject(state.loaded.art, true)[0];
+  if (!hit) {
+    setStatus('that click missed the ground — aim at the landmass', 'bad');
+    return;
+  }
+  const pieces = piecesOf();
+  const u = Math.round(((hit.point.x - state.fit.centreX) / state.fit.pieceWidth) * 100) / 100;
+  const v = Math.round(((hit.point.z - state.fit.centreZ) / state.fit.pieceDepth) * 100) / 100;
+  pieces.push({ u, v });
+  state.piece = pieces.length - 1;
+  setPieces(pieces);
+  setStatus(`piece ${pieces.length} set down at ${u} × ${v} of the landmass`, 'good');
+});
+
 function frame() {
   clock.getDelta();
   orbit.update();
@@ -556,6 +683,52 @@ $('f-axis').addEventListener('change', () => commitFields());
 $('markers').addEventListener('change', () => { markerGroup.visible = $('markers').checked; });
 $('grid-on').addEventListener('change', () => { grid.visible = $('grid-on').checked; });
 $('check-all').addEventListener('click', () => checkAll().catch((error) => setStatus(`check failed: ${error.message}`, 'bad')));
+// ---- the map editor's buttons -------------------------------------------------------------
+const armCopy = () => {
+  state.mapTool = state.mapTool === 'copy' ? null : 'copy';
+  $('map-copy').classList.toggle('primary', state.mapTool === 'copy');
+  $('map-copy').textContent = state.mapTool === 'copy' ? 'Copy armed — click the ground' : 'Copy at cursor';
+  setStatus(state.mapTool === 'copy'
+    ? 'click the ground to set another copy of this landmass down'
+    : 'copy put away');
+};
+$('map-copy').addEventListener('click', armCopy);
+$('map-rotate').addEventListener('click', () => {
+  const pieces = piecesOf();
+  const piece = pieces[state.piece];
+  if (!piece) return;
+  piece.yaw = ((Number(piece.yaw) || 0) + 90) % 360;
+  setPieces(pieces);
+});
+$('map-mirror-x').addEventListener('click', () => {
+  const pieces = piecesOf();
+  const piece = pieces[state.piece];
+  if (!piece) return;
+  if (piece.mirrorX) delete piece.mirrorX; else piece.mirrorX = true;
+  setPieces(pieces);
+});
+$('map-mirror-z').addEventListener('click', () => {
+  const pieces = piecesOf();
+  const piece = pieces[state.piece];
+  if (!piece) return;
+  if (piece.mirrorZ) delete piece.mirrorZ; else piece.mirrorZ = true;
+  setPieces(pieces);
+});
+$('map-remove').addEventListener('click', () => {
+  const pieces = piecesOf();
+  if (pieces.length < 2) {
+    setStatus('one piece is the map — copy it before removing', 'bad');
+    return;
+  }
+  pieces.splice(state.piece, 1);
+  state.piece = Math.max(0, state.piece - 1);
+  setPieces(pieces);
+});
+$('map-clear').addEventListener('click', () => {
+  state.piece = 0;
+  setPieces([{ u: 0, v: 0 }]);
+  setStatus('map cleared back to one landmass');
+});
 $('prev').addEventListener('click', () => step(-1));
 $('next').addEventListener('click', () => step(1));
 for (const button of document.querySelectorAll('#cameras button')) {

@@ -474,6 +474,12 @@ mirroring alternate copies so the heights meet at the seam, and the whole tiled 
 the map — `terrains/barren.glb` is 1 × 2 for that reason (300 000 × 256 136 rather than
 300 000 × 138 452).
 
+The workbench's **MAP** row makes that a map editor: `Copy at cursor` arms, a click on the ground
+sets another copy of the landmass down where the pointer is, and `Rotate 90°`, `Mirror ↔`, `Mirror ↕`,
+`Remove` and `Clear map` shape the layout piece by piece (pieces are `u` widths and `v` depths from
+the first). A hand-placed layout is written as `pieces` in the same table, so the planet map draws it
+as arranged.
+
 The six hull files are the Battleships arena's own fleet, copied into `models/bships/`
 with a `bs-` prefix: `bs-sabre` → scout, `bs-hydra` → corvette, `bs-lexington` → colony
 ship, `bs-cruiser` → cruiser, `bs-dreadnought` → dreadnought, `bs-unsa` → colony

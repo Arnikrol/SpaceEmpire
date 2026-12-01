@@ -167,3 +167,26 @@ test('a ground authored as a strip is tiled until it covers the map', () => {
   assert.match(app, /row\.tileX = tileX;/, 'and a save keeps those fields');
   assert.deepEqual(table.terrains['terrains/barren.glb'], { tileX: 1, tileZ: 2 }, 'barren, the strip, is tiled twice along z');
 });
+
+test('the workbench is a map editor: a landmass is copied, placed, turned and mirrored', () => {
+  const page = readFileSync(new URL('../public/terrain-editor.html', import.meta.url), 'utf8');
+  const art = readFileSync(new URL('../public/model-art.js', import.meta.url), 'utf8');
+  const overrides = readFileSync(new URL('../public/terrain-overrides.js', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../lib/app.js', import.meta.url), 'utf8');
+  // The map is a list of pieces, each placed at u widths and v depths from the first.
+  assert.match(art, /if \(Array\.isArray\(pieces\) && pieces\.length\)/, 'a hand-placed layout wins over the grid');
+  assert.match(art, /copy\.position\.x = \(Number\(piece\?\.u\) \|\| 0\) \* width;/, 'a piece is placed by widths');
+  assert.match(art, /copy\.position\.z = \(Number\(piece\?\.v\) \|\| 0\) \* depth;/, 'and by depths');
+  assert.match(art, /if \(turn\) copy\.rotation\.y = turn;/, 'a piece can be turned');
+  // The editor arms a copy and places it where the pointer is.
+  assert.match(page, /id="map-copy"/, 'the map has a copy tool');
+  assert.match(page, /state\.mapTool !== 'copy'/, 'which only acts when armed');
+  assert.match(page, /pieceWidth: Math\.max\(1, firstBox\.max\.x - firstBox\.min\.x\)/, 'a click is measured in pieces of the ground');
+  assert.match(page, /pieces\.push\(\{ u, v \}\);/, 'and puts another piece down');
+  for (const id of ['map-rotate', 'map-mirror-x', 'map-mirror-z', 'map-remove', 'map-clear']) {
+    assert.ok(page.includes(`id="${id}"`), `the map editor has ${id}`);
+  }
+  // The layout travels in the table, through the same save path, and is cleaned on the way in.
+  assert.match(overrides, /row\.pieces = pieces;/, 'a row can carry the layout');
+  assert.match(app, /row\.pieces = pieces;/, 'and a save keeps it');
+});

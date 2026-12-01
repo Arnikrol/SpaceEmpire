@@ -43,6 +43,22 @@ export function normalizeOverride(raw) {
     row.tileX = tileX;
     row.tileZ = tileZ;
   }
+  // A hand-placed layout from the map editor: each piece is the ground again at `u` widths and `v`
+  // depths from the first, turned by `yaw` degrees and mirrored on either axis.
+  if (Array.isArray(raw.pieces) && raw.pieces.length) {
+    const pieces = [];
+    for (const piece of raw.pieces.slice(0, 64)) {
+      const entry = {};
+      for (const key of ['u', 'v', 'yaw']) {
+        const value = Number(piece?.[key]);
+        if (Number.isFinite(value) && value !== 0) entry[key] = Math.round(value * 1000) / 1000;
+      }
+      if (piece?.mirrorX) entry.mirrorX = true;
+      if (piece?.mirrorZ) entry.mirrorZ = true;
+      pieces.push(entry);
+    }
+    if (pieces.length > 1) row.pieces = pieces;
+  }
   return Object.keys(row).length ? row : null;
 }
 
@@ -94,6 +110,7 @@ export function fitOptions(row, { pitch = 0, squash = MAP_RELIEF } = {}) {
     lift: Number(row?.lift) || 0,
     axis: row?.axis === 'longest' ? 'longest' : 'footprint',
     tile: [Math.max(1, Math.round(Number(row?.tileX) || 1)), Math.max(1, Math.round(Number(row?.tileZ) || 1))],
+    pieces: Array.isArray(row?.pieces) && row.pieces.length > 1 ? row.pieces : null,
     squash,
   };
 }
