@@ -593,6 +593,18 @@ test('the sky is filled until half of it is taken — and not one stone more', (
   assert.ok(kinds.size >= 3, `the fill did not flatten the maps into one: ${[...kinds].join(', ')}`);
 });
 
+test('no asteroid outgrows the world it orbits — on any size of world', () => {
+  for (const size of [1, 2, 3, 4, 5]) {
+    const terrain = sectorTerrain({ id: `w${size}`, type: 'barren', size });
+    const world = terrain.planet.radius;
+    const radii = terrain.rocks.map((rock) => rock.r).sort((a, b) => a - b);
+    assert.ok(radii.at(-1) < world, `size ${size}: a stone of ${radii.at(-1)} u against a world of ${world} u`);
+    assert.ok(radii.at(-1) <= world * SECTOR.rockShare + 1, 'and the largest is drawn to the world’s own rule');
+    // A field, not a rack: even on the smallest world the sizes are spread, not piled on the cap.
+    assert.ok(radii.at(-1) > radii[0] * 3, `size ${size}: sizes ${radii[0]}–${radii.at(-1)} are all one stone`);
+  }
+});
+
 test('a fight opens with clear glass: no bank swallows a battle line or the line between two', () => {
   const terrain = sectorTerrain({ id: 's1', name: 'Draa' });
   const battle = arena([

@@ -395,13 +395,21 @@ export const SECTOR = Object.freeze({
   // The volume is ten times the old arena, and the sky is filled with stone and gas until half of
   // it is taken — but no stone starts closer to the world than half its distance to the star
   // (2026-12-01).
-  rocks: 1_600,
+  rocks: 3_000,
   rockRadius: { min: 150 * SECTOR_SCALE, max: 300 * SECTOR_SCALE },
   /**
-   * A stone's field reads this many of its own radii out, so a clump is a place in the sky rather
-   * than a handful of specks: it is what a captain means by "the field over there".
+   * A stone is never a rival to the world it orbits (the owner's rule, 2026-12-01): the largest is
+   * this share of the world's own radius, so a size-1 world gets small boulders and a size-5 giant
+   * gets big ones — and no asteroid ever draws bigger than the planet beside it.
    */
-  fieldReach: 3.2,
+  rockShare: 0.42,
+  /**
+   * A stone's field reads this many of its own radii out, so a clump is a place in the sky rather
+   * than a handful of specks: it is what a captain means by "the field over there". It is wide
+   * because the stones are world-sized (see `rockShare`): a field is a good twenty to thirty
+   * thousand units across, whichever world it lies off.
+   */
+  fieldReach: 4.6,
   /**
    * The owner's rule (2026-12-01): fill the empty sky, but leave **half** of the sector open water
    * for a fight. Measured in courses — see `sectorOpenShare` — so half of the ways through the
@@ -420,7 +428,7 @@ export const SECTOR = Object.freeze({
    * Two worlds are meant to read as two places, not the same map with the stones moved about.
    */
   topographies: ['belt', 'clusters', 'stream', 'sparse'],
-  /** A few giants among the pebbles: a landmark a course is laid round, not a pebble to thread. */
+  /** A few giants among the pebbles: a landmark a course is laid round — as big as its world allows. */
   giantShare: 0.06,
   giantScale: 3.6,
   nebulas: { min: 8, max: 14 },
@@ -616,6 +624,12 @@ export function sectorTerrain(system = {}) {
   const beltFloor = starDistance * SECTOR.beltFloorShare;
   const beltCeil = BATTLE.arenaRadius * SECTOR.beltCeilShare;
   const bandSpan = beltCeil - beltFloor;
+  /** The biggest a stone may be on this world: a share of its radius, never a rival to it. */
+  const stoneCeiling = Math.round(radius * SECTOR.rockShare);
+  // The field keeps its spread of sizes on a small world too: the range narrows with the ceiling
+  // rather than piling every boulder up against it.
+  const stoneMax = Math.min(SECTOR.rockRadius.max, stoneCeiling);
+  const stoneMin = Math.min(SECTOR.rockRadius.min, Math.round(stoneMax * 0.55));
 
   /** A stone, if it is allowed there: in the band, out of the star, out of the lanes. */
   const stone = (point) => {
@@ -626,10 +640,10 @@ export function sectorTerrain(system = {}) {
     if (inLane(point)) return false;
     // A belt is a spread of sizes, not a rack of identical boulders: two in five stones are
     // pebbles you can thread between, the rest are the boulders that decide a course — and now and
-    // then a giant, which is a place rather than an obstacle.
+    // then a giant, which is a place rather than an obstacle. None of them outgrows the world.
     const giant = roll() < SECTOR.giantShare;
-    const r = Math.round((SECTOR.rockRadius.min + roll() * (SECTOR.rockRadius.max - SECTOR.rockRadius.min))
-      * (giant ? SECTOR.giantScale : roll() < 0.4 ? 0.45 : 1));
+    const r = Math.min(stoneCeiling, Math.round((stoneMin + roll() * (stoneMax - stoneMin))
+      * (giant ? SECTOR.giantScale : roll() < 0.4 ? 0.45 : 1)));
     const gap = Math.hypot(point.x - star.x, point.y - star.y, point.z - star.z);
     if (gap < starClear + r) return false;
     const rock = {
