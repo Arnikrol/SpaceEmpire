@@ -146,7 +146,7 @@ const OPEN_REACH = SCALE * 0.012;
  * capital a sub-pixel speck — `OPEN_REACH` is a region now, so the base and the army are in frame when the world
  * opens.
  */
-const worldGround = { heights: null, resolution: 0, seaLevel: 0.26, tiles: null, width: 0, height: 0, golden: null, forSystem: null };
+const worldGround = { heights: null, resolution: 0, seaLevel: 0.26, tiles: null, width: 0, height: 0, golden: null, forSystem: null, foliage: null };
 
 /** The same ten tiles the editor paints with (`TILE_PALETTE`, one-based gids), as the colours the ground takes. */
 const TILE_COLOURS = Object.freeze({
@@ -205,6 +205,7 @@ async function loadWorldGround(systemId) {
     worldGround.height = map.height;
   }
   worldGround.forSystem = systemId;
+  worldGround.foliage = Array.isArray(golden?.foliage) ? golden.foliage : worldGround.foliage;
   return Boolean(worldGround.heights?.length);
 }
 
@@ -541,6 +542,72 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     grid = new THREE.GridHelper(SCALE, 32, 0x24384e, 0x16263a);
     grid.position.y = relief * 0.004;
     ground.add(grid);
+    addFoliage(relief);
+  }
+
+  /**
+   * Trees and rocks on the authored ground — the `foliage` list the golden source carries, drawn as three instanced
+   * meshes so a wood costs three draw calls however many trunks stand in it.
+   *
+   * A tree is a trunk and a crown; the crown is what you see from the town shot, so the two meshes share one matrix
+   * list. A rock is a lump of ice-age granite, grey, scattered on the high ground by the same plan.
+   */
+  function addFoliage(relief) {
+    const list = worldGround.foliage ?? [];
+    const trees = list.filter((spot) => spot.kind === 'tree');
+    const rocks = list.filter((spot) => spot.kind !== 'tree');
+    if (!trees.length && !rocks.length) return;
+    const stride = worldGround.resolution + 1;
+    const sampleAt = (u, v) => {
+      const ix = Math.min(stride - 1, Math.max(0, Math.round(u * (stride - 1))));
+      const iz = Math.min(stride - 1, Math.max(0, Math.round(v * (stride - 1))));
+      return worldGround.heights[iz * stride + ix] ?? worldGround.seaLevel;
+    };
+    const dummy = new THREE.Object3D();
+    // A tree is a fifth of a capital across and a rock a tenth: on a sixty-million-unit world anything smaller is a
+    // pixel, and the owner asked for *"some foliage"* he can see.
+    const trunkSize = BASE_SIZE * 0.1;
+    const crownSize = BASE_SIZE * 0.22;
+    const rockSize = BASE_SIZE * 0.1;
+    const build = (geometry, material, spots, size, lift) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, spots.length);
+      let drawn = 0;
+      for (const spot of spots) {
+        const scale = (spot.scale ?? 1) * size;
+        const height = sampleAt(spot.x, spot.z);
+        if (height <= worldGround.seaLevel) continue;
+        dummy.position.set((spot.x - 0.5) * SCALE, (height - worldGround.seaLevel) * relief + scale * lift, (spot.z - 0.5) * SCALE);
+        dummy.rotation.set(0, spot.spin ?? 0, 0);
+        dummy.scale.setScalar(scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(drawn, dummy.matrix);
+        drawn += 1;
+      }
+      mesh.count = drawn;
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.frustumCulled = false;
+      ground.add(mesh);
+      return mesh;
+    };
+    if (trees.length) {
+      build(
+        new THREE.CylinderGeometry(0.28, 0.42, 2.2, 5),
+        new THREE.MeshStandardMaterial({ color: 0x4a3a28, roughness: 0.9 }),
+        trees, trunkSize, 1.1,
+      );
+      build(
+        new THREE.ConeGeometry(1.5, 4.2, 7),
+        new THREE.MeshStandardMaterial({ color: 0x2f5b33, roughness: 0.85 }),
+        trees, crownSize, 3.4,
+      );
+    }
+    if (rocks.length) {
+      build(
+        new THREE.IcosahedronGeometry(1.2, 0),
+        new THREE.MeshStandardMaterial({ color: 0x6c7076, roughness: 0.95 }),
+        rocks, rockSize, 0.7,
+      );
+    }
   }
 
   /**
