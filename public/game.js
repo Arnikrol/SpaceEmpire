@@ -440,6 +440,7 @@ function ensureBattleView() {
     onMarquee: onBattleMarquee,
     onCourse: onBattleCourse,
     onCoursePoint: onSectorCourse,
+    onFlight: renderFlightStrip,
   });
   // The target bracket is a DOM overlay, so it is placed from the same frame the hulls move on.
   battleView.onFrame(updateTargetMarker);
@@ -598,6 +599,30 @@ function courseVerdict(point) {
   return { fleet, to, ok: !problem, reason: problem };
 }
 
+/**
+ * The flight strip: the arena's helm instruments driven by the autopilot that replaced the stick.
+ * `stats` is null once the last hull is on its mark, and the strip goes away with it.
+ */
+function renderFlightStrip(stats) {
+  const strip = $('flight-strip');
+  if (!strip) return;
+  if (!stats) {
+    strip.classList.add('hidden');
+    return;
+  }
+  strip.classList.remove('hidden');
+  $('fs-gear').textContent = stats.gear;
+  $('fs-impulse').textContent = `${Math.round(stats.throttle * 100)} %`;
+  $('fs-speed').textContent = `${Math.round(stats.speed).toLocaleString('en-US')} u/s`;
+  $('fs-bank').textContent = `${Math.round((stats.bank * 180) / Math.PI)}°`;
+  $('fs-height').textContent = `${stats.y >= 0 ? '+' : ''}${Math.round(stats.y).toLocaleString('en-US')}`;
+  const share = stats.total > 0 ? Math.max(0, Math.min(1, 1 - stats.remaining / stats.total)) : 1;
+  $('fs-bar').style.width = `${Math.round(share * 100)}%`;
+  $('fs-left').textContent = stats.remaining < 1 ? 'on the mark' : `${Math.round(stats.remaining).toLocaleString('en-US')} u`;
+  $('fs-avoid').classList.toggle('hidden', !stats.avoiding);
+  $('fs-autopilot').textContent = stats.hulls > 1 ? `AUTOPILOT · ${stats.hulls} HULLS` : 'AUTOPILOT';
+}
+
 /** The pointer over a peaceful sector: draw the course it would fly, green or red. */
 function onSectorCourse(point, { aiming = false } = {}) {
   if (!game?.state || game.state.battle || !ui.sector) return;
@@ -640,8 +665,9 @@ async function onBattleGround(point) {
     ui.busy = true;
     try {
       // The dots stay for the whole flight, so the hulls are always seen on the line they were
-      // sent down.
+      // sent down — and the autopilot flies the arena's own physics to the mark.
       battleView?.showCourse({ fleet: fleet.id, to, ok: true, locked: true });
+      setHint(`Autopilot — ${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'} on a course to ${Math.round(to.x)}, ${Math.round(to.y ?? 0)}, ${Math.round(to.z)}.`);
       await animateFlight(ui.selected, fleet, to);
       // Hold the hulls where the flight left them while the turns are spent: the server walks
       // the fleet to the mark underneath, and a repaint in between must not show it half-way.

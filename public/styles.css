@@ -550,6 +550,58 @@ kbd {
   border-radius: 1px;
 }
 .pips i.on { background: var(--accent); box-shadow: 0 0 6px rgba(79, 209, 197, 0.6); }
+/* The flight strip: the arena's helm instruments, for an autopilot. It sits under the sector's
+   top bar and only exists while a course is being flown. */
+.flight-strip {
+  position: absolute;
+  left: 16px;
+  top: 52px;
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  padding: 8px 14px;
+  background: linear-gradient(180deg, rgba(5, 10, 20, 0.92), rgba(5, 10, 20, 0.72));
+  border: 1px solid rgba(79, 209, 197, 0.28);
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  z-index: 61;
+}
+.flight-strip.hidden { display: none; }
+.flight-strip .fs-chip {
+  align-self: center;
+  padding: 3px 7px;
+  border-radius: 3px;
+  background: rgba(79, 209, 197, 0.16);
+  border: 1px solid rgba(79, 209, 197, 0.5);
+  color: var(--accent);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+}
+.flight-strip .fs-chip.warn {
+  background: rgba(255, 77, 95, 0.16);
+  border-color: rgba(255, 77, 95, 0.55);
+  color: #ff8d99;
+}
+.flight-strip .fs-cell { display: flex; flex-direction: column; gap: 2px; min-width: 62px; }
+.flight-strip .fs-cell.wide { min-width: 150px; }
+.flight-strip label { font-size: 9px; letter-spacing: 0.16em; color: var(--dim); white-space: nowrap; }
+.flight-strip b { font-size: 14px; color: var(--ink); font-weight: 600; white-space: nowrap; }
+.flight-strip .fs-track {
+  display: block;
+  height: 4px;
+  background: #17263c;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.flight-strip .fs-track i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  box-shadow: 0 0 6px rgba(79, 209, 197, 0.6);
+  transition: width 120ms linear;
+}
 
 /* --------------------------------------------------------- battle cards -- */
 /* The arena's HUD, ported: two glass cards over the map, a contact list, a target

@@ -1,62 +1,201 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planFlight, stepFlight, attitudeTo, shortWay, FLIGHT_PLAN } from '../public/flight-model.js';
+import {
+  CLASS_PROFILE, FLIGHT, FLIGHT_GEARS, attitudeTo, gearForDistance, noseOf,
+  planFlight, shortWay, stepFlight, steerPoint,
+} from '../public/flight-model.js';
 
 /** Fly a plan to the end, a sixtieth of a second at a time, and keep every pose. */
-function fly(flight, dt = 1 / 60) {
-  const poses = [stepFlight(flight, dt)];
-  for (let i = 0; i < 600 && !poses[poses.length - 1].done; i += 1) poses.push(stepFlight(flight, dt));
+function fly(flight, world = {}, dt = 1 / 60, limit = 3000) {
+  const poses = [stepFlight(flight, dt, world)];
+  for (let i = 0; i < limit && !poses[poses.length - 1].done; i += 1) poses.push(stepFlight(flight, dt, world));
   return poses;
 }
 
-test('a course across the bow is a swing before it is a thrust', () => {
-  // The hull is parked nose-along +z and the mark is dead astern: the jets must come round first.
+test('the drive spools: speed climbs at the arena rate and tops out at the gear fraction', () => {
+  const flight = planFlight({ x: 0, y: 0, z: 0 }, { x: 400000, y: 0, z: 0 }, { yaw: Math.PI / 2 });
+  // A second of thrust is the arena's own 13 u/s² × the sector scale, not a jump to top speed.
+  for (let i = 0; i < 60; i += 1) stepFlight(flight, 1 / 60);
+  assert.ok(Math.abs(flight.speed - FLIGHT.accelForward) < FLIGHT.accelForward * 0.05,
+    `one second of drive is accelForward, got ${flight.speed}`);
+  const poses = fly(flight, {}, 1 / 30, 600);
+  const peak = Math.max(...poses.map((pose) => pose.speed));
+  assert.ok(peak <= FLIGHT.maxSpeed * 1.001, `never faster than full impulse, got ${peak}`);
+  assert.ok(peak > FLIGHT.maxSpeed * FLIGHT_GEARS[3].fraction, 'a long haul reaches the top gears');
+});
+
+test('a course laid across the bow is a swing before it is a thrust', () => {
   const flight = planFlight({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -30000 }, { yaw: 0, pitch: 0 });
-  assert.equal(flight.phase, 'turn');
-  assert.ok(Math.abs(flight.swing - Math.PI) < 1e-6);
   const first = stepFlight(flight, 1 / 60);
-  assert.equal(first.throttle, 0, 'the drive stays cold until the nose is on the bearing');
+  assert.equal(first.throttle, 0, 'the drive stays cold until the nose is near the bearing');
   assert.equal(first.x, 0);
+  assert.equal(first.y, 0);
+  assert.equal(first.z, 0);
   assert.notEqual(first.roll, 0, 'a hull banks into its swing');
   const poses = fly(flight);
-  // The nose is on the bearing well before the hull is halfway: the swing is priced first.
-  const half = poses[Math.floor(poses.length / 2)];
-  assert.ok(Math.abs(shortWay(half.yaw, Math.PI)) < 0.02, `nose is on the bearing by mid-flight, got ${half.yaw}`);
-});
-
-test('the profile opens to a peak at the midpoint and brakes onto the mark', () => {
-  const flight = planFlight({ x: 0, y: 0, z: 0 }, { x: 40000, y: 0, z: 0 }, attitudeTo({ x: 0, y: 0, z: 0 }, { x: 40000, y: 0, z: 0 }));
-  assert.equal(flight.phase, 'run', 'a hull already pointed at its mark does not swing');
-  const poses = fly(flight);
-  const throttles = poses.map((pose) => pose.throttle);
-  assert.ok(Math.max(...throttles) > 0.9, `full impulse is reached, got ${Math.max(...throttles)}`);
-  assert.ok(throttles[0] < 0.1, 'the drive spools from a cold bell');
-  assert.ok(poses[poses.length - 1].throttle === 0 && poses[poses.length - 1].done, 'it arrives stopped');
-  const peakAt = throttles.indexOf(Math.max(...throttles));
-  assert.ok(Math.abs(peakAt / poses.length - 0.5) < 0.15, 'the peak is at the midpoint, not at the end');
   const last = poses[poses.length - 1];
-  assert.ok(Math.abs(last.x - 40000) < 1e-6 && Math.abs(last.z) < 1e-6, 'the hull ends exactly on the mark');
+  assert.ok(Math.abs(last.z + 30000) < FLIGHT.arrive * 2, `it arrives on the mark, got z=${last.z}`);
+  assert.ok(Math.abs(shortWay(last.yaw, Math.PI)) < 0.35, `the nose ends on the bearing, got ${last.yaw}`);
 });
 
-test('the flight lasts the profile it promised, and a longer course is not a longer wait', () => {
-  const near = planFlight({ x: 0, y: 0, z: 0 }, { x: 9000, y: 0, z: 0 }, { yaw: Math.PI / 2 });
-  const far = planFlight({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -114000 }, { yaw: 0 });
-  assert.ok(near.time >= FLIGHT_PLAN.min && near.time < FLIGHT_PLAN.max, `short hop is quick, got ${near.time}`);
-  assert.ok(Math.abs(far.time - FLIGHT_PLAN.max) < 1e-9, `a cross-sector course is capped, got ${far.time}`);
-  const nearPoses = fly(near);
-  assert.ok(Math.abs(nearPoses.length / 60 - (near.time + near.turn)) < 0.1, 'the whole manoeuvre is swing plus run');
+test('lateral motion bleeds off instead of being cancelled: the hull carries its mass', () => {
+  const flight = planFlight({ x: 0, y: 0, z: 0 }, { x: 60000, y: 0, z: 0 }, { yaw: Math.PI / 2 });
+  // Kick the hull sideways, as a bounce would.
+  flight.vz = 400;
+  const before = flight.vz;
+  for (let i = 0; i < 30; i += 1) stepFlight(flight, 1 / 60);
+  assert.ok(Math.abs(flight.vz) < Math.abs(before) * 0.5, 'lateral speed damps out over half a second');
+  assert.ok(Math.abs(flight.vz) > 0, 'but it is not zeroed in a frame');
 });
 
-test('the pitch is climbed as well as the yaw swung, so a mark above the plane is reached', () => {
+test('the autopilot brakes for the mark and stops on it', () => {
+  const target = { x: 26000, y: 4000, z: -9000 };
+  const flight = planFlight({ x: 0, y: 0, z: 0 }, target, attitudeTo({ x: 0, y: 0, z: 0 }, target));
+  const poses = fly(flight);
+  const last = poses[poses.length - 1];
+  assert.equal(last.done, true);
+  assert.ok(Math.abs(last.x - target.x) < 0.001 && Math.abs(last.y - target.y) < 0.001
+    && Math.abs(last.z - target.z) < 0.001, 'the hull ends exactly on the mark');
+  assert.ok(last.speed === 0 && last.throttle === 0, 'and stopped, not still coasting');
+  const peak = Math.max(...poses.map((pose) => pose.speed));
+  assert.ok(peak > FLIGHT.maxSpeed * 0.3, 'the haul is flown at speed, not at a crawl');
+  // Braking is real: the last second before arrival is slower than the middle of the run.
+  const half = poses[Math.floor(poses.length * 0.75)];
+  assert.ok(half.speed > last.speed);
+});
+
+test('a rock on the line is flown round, and the hull still arrives on the mark', () => {
+  const target = { x: 30000, y: 0, z: 0 };
+  const body = { id: 'rock-1', x: 15000, y: 0, z: 0, r: 900 };
+  const flight = planFlight({ x: 0, y: 0, z: 0 }, target, { yaw: Math.PI / 2 }, { bodies: [body], hullRadius: 400 });
+  const aim = steerPoint(flight);
+  assert.ok(Math.abs(aim.z) > 500, `the aim is pushed aside, got z=${aim.z}`);
+  const poses = fly(flight, { wallRadius: 73000 });
+  const last = poses[poses.length - 1];
+  assert.equal(flight.hits, 0, 'the autopilot cleared the rock without touching it');
+  assert.ok(Math.abs(last.x - target.x) < 0.001, 'and still ended on the mark');
+});
+
+test('a rock that is hit pushes the hull out and reverses the approach', () => {
+  // A hull already through the surface and still driving in: the contact is a bounce, not a pass-through.
+  const body = { id: 'rock-2', x: 12000, y: 0, z: 0, r: 800 };
+  const flight = planFlight({ x: 0, y: 0, z: 0 }, { x: 24000, y: 0, z: 0 }, { yaw: Math.PI / 2 }, { bodies: [body], hullRadius: 300 });
+  flight.x = 11000;
+  flight.vx = 3000;
+  // The rock is dead ahead on +x, so "away from it" is −x: the rebound must send the hull back.
+  stepFlight(flight, 1 / 60);
+  const distance = Math.hypot(flight.x - body.x, flight.y - body.y, flight.z - body.z);
+  assert.ok(distance >= body.r + 300 - 1e-6, `push out to the surface, got ${distance}`);
+  assert.ok(flight.vx < 0, `the approach along the normal is reversed, got ${flight.vx}`);
+  assert.equal(flight.hits, 1);
+  assert.ok(flight.lastHit.speed > 0);
+});
+
+test('a hull that hits a rock recovers and still flies its course to the mark', () => {
+  const body = { id: 'rock-3', x: 12000, y: 0, z: 0, r: 800 };
+  const target = { x: 24000, y: 0, z: 0 };
+  const flight = planFlight({ x: 0, y: 0, z: 0 }, target, { yaw: Math.PI / 2 }, { bodies: [body], hullRadius: 300 });
+  flight.x = 10800;
+  flight.vx = 2500;
+  const poses = fly(flight, { wallRadius: 73000 }, 1 / 60, 4000);
+  const last = poses[poses.length - 1];
+  assert.equal(last.done, true, 'the autopilot still finishes the course');
+  assert.ok(flight.hits >= 1, 'after being made to hit the rock');
+  assert.ok(Math.abs(last.x - target.x) < 0.001, 'and ends on the mark the captain named');
+});
+
+test('the shell of the sector is a wall, not a seam', () => {
+  const flight = planFlight({ x: 0, y: 0, z: 0 }, { x: 90000, y: 0, z: 0 }, { yaw: Math.PI / 2 }, { hullRadius: 500 });
+  flight.x = 69900;
+  flight.vx = 2000;
+  stepFlight(flight, 1 / 60, { wallRadius: 70000 });
+  assert.ok(Math.hypot(flight.x, flight.y, flight.z) <= 70000 - 500 + 1e-6, 'the hull stays inside the shell');
+  assert.ok(flight.vx <= 0.0001, 'the outward part of its velocity is gone');
+});
+
+test('the gears are the arena order, and the autopilot picks a slower one for a short hop', () => {
+  assert.deepEqual(FLIGHT_GEARS.map((gear) => gear.name),
+    ['FULL REV', 'ALL STOP', '1/4 IMP', '1/2 IMP', '3/4 IMP', 'FULL IMP']);
+  assert.equal(gearForDistance(40000), 5);
+  assert.equal(gearForDistance(15000), 4);
+  assert.equal(gearForDistance(6000), 3);
+  assert.equal(gearForDistance(600), 3);
+  const near = planFlight({ x: 0, y: 0, z: 0 }, { x: 5000, y: 0, z: 0 }, { yaw: Math.PI / 2 });
+  const far = planFlight({ x: 0, y: 0, z: 0 }, { x: 50000, y: 0, z: 0 }, { yaw: Math.PI / 2 });
+  assert.ok(FLIGHT_GEARS[near.gear].fraction < FLIGHT_GEARS[far.gear].fraction, 'a hop is not flown at full impulse');
+});
+
+test('a warship is slower and turns wider than a fighter on the same course', () => {
+  // On a long haul the class's own top speed binds, so the difference is the drive, not the brake.
+  const target = { x: 200000, y: 0, z: 0 };
+  const fighter = planFlight({ x: 0, y: 0, z: 0 }, target, { yaw: Math.PI / 2 }, { profile: CLASS_PROFILE.fighter });
+  const warship = planFlight({ x: 0, y: 0, z: 0 }, target, { yaw: Math.PI / 2 }, { profile: CLASS_PROFILE.warship });
+  const a = fly(fighter, {}, 1 / 30, 900);
+  const b = fly(warship, {}, 1 / 30, 900);
+  assert.ok(Math.max(...a.map((p) => p.speed)) > Math.max(...b.map((p) => p.speed)), 'the fighter is faster');
+  // And a hull with a slower turn band spends longer swinging onto the same bearing.
+  const turnA = planFlight({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -40000 }, { yaw: 0 }, { profile: CLASS_PROFILE.fighter });
+  const turnB = planFlight({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -40000 }, { yaw: 0 }, { profile: CLASS_PROFILE.warship });
+  for (let i = 0; i < 30; i += 1) {
+    stepFlight(turnA, 1 / 60);
+    stepFlight(turnB, 1 / 60);
+  }
+  assert.ok(Math.abs(shortWay(turnA.yaw, Math.PI)) < Math.abs(shortWay(turnB.yaw, Math.PI)),
+    'the fighter is round its turn sooner');
+});
+
+test('a mark above the plane is a climb: the nose pitches up and the hull gains height', () => {
   const flight = planFlight({ x: 0, y: 0, z: 0 }, { x: 0, y: 20000, z: 20000 }, { yaw: 0, pitch: 0 });
   const poses = fly(flight);
+  const climbing = poses.find((pose) => pose.throttle > 0.2);
+  assert.ok(climbing.pitch > 0.4, `nose up the climb, got ${climbing.pitch}`);
   const last = poses[poses.length - 1];
-  assert.ok(Math.abs(last.y - 20000) < 1e-6, `the hull climbs to the mark, got ${last.y}`);
-  assert.ok(last.pitch > 0.7, `the nose points up the climb, got ${last.pitch}`);
+  assert.ok(Math.abs(last.y - 20000) < 0.001, 'and it arrives at the height it was sent to');
 });
 
-test('a hull already on its mark flies nowhere and lands at once', () => {
+test('a hull already on its mark flies nowhere', () => {
   const flight = planFlight({ x: 500, y: 0, z: 500 }, { x: 500, y: 0, z: 500 }, { yaw: 1 });
   assert.equal(flight.phase, 'done');
   assert.equal(stepFlight(flight, 1 / 60).done, true);
+});
+
+test('every legal course in a sector is flown to its mark, and almost none touches a rock', () => {
+  // The real terrain of a sector: a world in the middle and a belt around it, at the game's own
+  // scale. No captain can name a mark inside the world — the order rule refuses it — so the grid
+  // is every legal mark a click could make, from five very different parking places.
+  const world = { wallRadius: 73050 };
+  const bodies = [
+    { id: 'world', x: 0, y: 0, z: 0, r: 5000 },
+    { id: 'r1', x: 12000, y: 0, z: 9000, r: 700 },
+    { id: 'r2', x: -15000, y: 0, z: 14000, r: 900 },
+  ];
+  const inside = (point) => Math.hypot(point.x, point.y, point.z) < 9000;
+  const blocked = (point) => bodies.some((body) => Math.hypot(point.x - body.x, point.y - body.y, point.z - body.z) < body.r + 900);
+  let flown = 0;
+  let stuck = 0;
+  let contacts = 0;
+  for (const from of [{ x: 18000, y: 0, z: 0 }, { x: -20000, y: 0, z: 5000 }, { x: 0, y: 0, z: 24000 }]) {
+    for (let k = 0; k < 8; k += 1) {
+      const angle = (k / 8) * Math.PI * 2;
+      for (const distance of [4000, 12000, 30000]) {
+        for (const lift of [0, 4000, -4000]) {
+          const to = { x: from.x + Math.cos(angle) * distance, y: from.y + lift, z: from.z + Math.sin(angle) * distance };
+          if (inside(to) || blocked(to)) continue;
+          const flight = planFlight(from, to, { yaw: angle + 1.2, pitch: 0 }, { bodies, hullRadius: 500 });
+          for (let i = 0; i < 4000 && !flight.done; i += 1) stepFlight(flight, 1 / 60, world);
+          flown += 1;
+          if (!flight.done) stuck += 1;
+          if (flight.hits) contacts += 1;
+        }
+      }
+    }
+  }
+  assert.ok(flown > 120, `the grid is wide enough to mean something, got ${flown}`);
+  assert.equal(stuck, 0, 'no legal course is left unfinished');
+  assert.ok(contacts <= flown * 0.05, `the autopilot flies round the rocks, got ${contacts}/${flown} courses touching one`);
+});
+
+test('the nose vector is the attitude the hull was given', () => {
+  const nose = noseOf({ yaw: Math.PI / 2, pitch: 0 });
+  assert.ok(Math.abs(nose.x - 1) < 1e-9 && Math.abs(nose.z) < 1e-9 && Math.abs(nose.y) < 1e-9);
 });

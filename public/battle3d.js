@@ -19,9 +19,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
-  BATTLE, FACE_LABELS, SECTOR_SCALE, SHIELD_FACES, WEAPONS, angleBetween, attitudeOf, bearingFace, courseNeedsTurn,
-  coursePoints, courseReach, forwardOf, gunReady, hitChance, hullLengthOf, hullOf, leadPoint, maxHullOf, predictCourse,
-  predictPath, rotateToward, turnBudgetOf, turnRadiusOf, upOf,
+  BATTLE, BATTLE_HULLS, FACE_LABELS, SECTOR_SCALE, SHIELD_FACES, WEAPONS, angleBetween, attitudeOf, bearingFace,
+  courseNeedsTurn, coursePoints, courseReach, forwardOf, gunReady, hitChance, hullLengthOf, hullOf, leadPoint, maxHullOf,
+  predictCourse, predictPath, rotateToward, turnBudgetOf, turnRadiusOf, upOf,
 } from './tactical-rules.js';
 import { fitModel, loadModel } from './model-art.js';
 import { buildBelt, createRockArt, rockMapsPixels } from './asteroid-art.js';
@@ -30,7 +30,7 @@ import { boxOf, hullsInBox } from './selection.js';
 import { createCombatVfx } from './vfx-combat.js';
 import { PLUME_ART } from './plume-art.js';
 import { plumeFor } from './plume-thrust.js';
-import { planFlight, stepFlight } from './flight-model.js';
+import { CLASS_PROFILE, FLIGHT_GEARS, planFlight, stepFlight } from './flight-model.js';
 
 const SEAT_FALLBACK = { 0: 0x4fd1c5, 1: 0xf56565, 2: 0xecc94b, 3: 0xa78bfa };
 
@@ -257,7 +257,7 @@ function proceduralHull(type, colour, length = 100) {
   return group;
 }
 
-export function createBattleView({ canvas, container, onPick, onGround, onMarquee, onCourse, onCoursePoint } = {}) {
+export function createBattleView({ canvas, container, onPick, onGround, onMarquee, onCourse, onCoursePoint, onFlight } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x04070e, 1);
@@ -753,6 +753,11 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
    * ever name two of them — so the third is the drag.
    */
   let courseAim = null;
+  /** The sector's static collision bodies, rebuilt only when the terrain itself changes. */
+  let bodiesCache = [];
+  let bodiesKey = '';
+  /** Whether the console's flight strip is showing, so a strip is not repainted after it ends. */
+  let reportedFlight = false;
   /**
    * Hulls held where the eye last saw them. A course is flown to the mark and then the turns are
    * spent underneath; the server walks the fleet to the mark over those turns, so a repaint
@@ -788,6 +793,42 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     node.base.roll = flight.roll;
     node.throttle = flight.throttle;
     return true;
+  }
+
+  /**
+   * The console's flight strip: the leading course's gear, impulse, speed, height and distance,
+   * reported at ten a second — often enough to read as an instrument, never once per frame.
+   */
+  let lastReport = 0;
+  function reportFlight() {
+    if (!onFlight) return;
+    const now = performance.now();
+    if (now - lastReport < 100) return;
+    lastReport = now;
+    if (!flights.size) {
+      if (reportedFlight) {
+        reportedFlight = false;
+        onFlight(null);
+      }
+      return;
+    }
+    const [id, flight] = flights.entries().next().value;
+    reportedFlight = true;
+    onFlight({
+      id,
+      hulls: flights.size,
+      gear: FLIGHT_GEARS[flight.gear]?.name ?? 'FULL IMP',
+      throttle: flight.throttle,
+      speed: flight.speed,
+      bank: flight.roll,
+      pitch: flight.pitch,
+      remaining: Math.hypot(flight.to.x - flight.x, flight.to.y - flight.y, flight.to.z - flight.z),
+      total: flight.initial,
+      y: flight.y,
+      hits: flight.hits,
+      avoiding: Boolean(flight.avoiding),
+      profile: flight.profile,
+    });
   }
 
   /** Every course that was flying has landed: answer the captains waiting on them. */
@@ -1976,6 +2017,29 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     marquee.hidden = false;
   }
 
+  /** A hull's class, for the flight band the arena gives each class. */
+  function classOf(type) {
+    return BATTLE_HULLS[type]?.class ?? 'fighter';
+  }
+
+  /**
+   * What a flight has to steer round and may not pass through: the belt's rocks and the world in
+   * the middle of the sector. Drawn from the scene's own terrain, so the collision the eye sees is
+   * the collision the autopilot flies.
+   */
+  function sectorBodies() {
+    const terrain = battle?.terrain;
+    if (!terrain) return bodiesCache;
+    const key = `${terrain.planet?.radius ?? 0}|${(terrain.rocks ?? []).length}`;
+    if (key === bodiesKey) return bodiesCache;
+    bodiesKey = key;
+    bodiesCache = [
+      ...(terrain.planet ? [{ id: 'world', x: 0, y: 0, z: 0, r: terrain.planet.radius * 1.04 }] : []),
+      ...(terrain.rocks ?? []).filter((rock) => !rock.destroyed)
+        .map((rock) => ({ id: rock.id, x: rock.x, y: rock.y, z: rock.z, r: rock.r })),
+    ];
+    return bodiesCache;
+  }
   /** Hover is the preview: where a click would send a hull, and what it would cost. */
   canvas.addEventListener('pointermove', (event) => {
     // The aim owns the pointer: the drag's vertical travel lifts or drops the mark, and the
@@ -2283,6 +2347,7 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     nebulaSky?.update(dt, camera);
     nebulaField?.update(dt, camera);
     // The action channels ride on every hull's flight pose, and the effects engine advances.
+    const bodies = sectorBodies();
     for (const [id, node] of nodes) {
       const channel = node.actor.update(dt);
       // A flame burns only as hard as the tick's flight makes it; a parked hull keeps the
@@ -2290,14 +2355,28 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
       node.throttle = Math.max(0, (node.throttle ?? 0) * Math.exp(-dt * 2.4));
       const flight = flights.get(id);
       if (flight) {
-        stepFlight(flight, dt);
+        const hitsBefore = flight.hits;
+        stepFlight(flight, dt, { wallRadius: BATTLE.arenaRadius });
         applyFlight(id, node);
+        // A contact is felt: the lens kicks with the speed that was thrown away, and the hull's
+        // own response is the bounce the drive then has to recover from.
+        if (flight.hits > hitsBefore) {
+          const speed = flight.lastHit?.speed ?? 0;
+          if (speed > 40 * SECTOR_SCALE) {
+            addShake(Math.min(0.55, speed / (60 * SECTOR_SCALE)));
+            const impact = node.group.position.clone();
+            combat.hullHit({ point: impact, count: 12 + Math.round(speed / (8 * SECTOR_SCALE)), scale: 1 });
+            combat.shockwave(impact, { color: 0xffb27a, size: 1.6, life: 0.5, intensity: 0.7 });
+          }
+          flight.lastHit = null;
+        }
         if (flight.phase === 'done') flights.delete(id);
       }
       poseNode(node, channel);
       updatePlume(node);
     }
     settleFlights();
+    reportFlight();
     // The selection and swarm rings are the hulls', not the map's: they follow a replay.
     if (selectedShip && nodes.has(selectedShip)) {
       const place = nodes.get(selectedShip).group.position;
@@ -2382,17 +2461,39 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
       // the mark. The offsets are capped to a circle a few hull lengths across.
       const spreadRadius = 120 * SECTOR_SCALE;
       for (const id of ids) {
-        const base = nodes.get(id).base;
+        const node = nodes.get(id);
+        const base = node.base;
         const offset = { x: base.x - centre.x, y: base.y - centre.y, z: base.z - centre.z };
         const size = Math.hypot(offset.x, offset.y, offset.z);
         const shrink = size > spreadRadius ? spreadRadius / size : 1;
         const mark = spread
           ? { x: to.x + offset.x * shrink, y: (to.y ?? 0) + offset.y * shrink, z: to.z + offset.z * shrink }
           : { x: to.x, y: to.y ?? 0, z: to.z };
-        flights.set(id, planFlight(base, mark, { yaw: base.yaw, pitch: base.pitch }));
+        const ship = battle?.ships?.find((entry) => entry.id === id);
+        // The hull's class sets how it flies, exactly as the arena's profile does, and its own
+        // model sets how much room it takes when a rock is in the way.
+        const profile = CLASS_PROFILE[classOf(ship?.type)] ?? CLASS_PROFILE.fighter;
+        flights.set(id, planFlight(base, mark, { yaw: base.yaw, pitch: base.pitch }, {
+          profile,
+          bodies: sectorBodies(),
+          hullRadius: Math.max(34 * SECTOR_SCALE, node.length * 0.34),
+        }));
       }
       return new Promise((resolve) => {
         flightWaiters.push(resolve);
+        // A course that cannot finish must not lock the console: after a generous bound the
+        // remaining hulls are put on their marks by the next paint instead of flying forever.
+        window.setTimeout(() => {
+          if (!flights.size) return;
+          for (const flight of flights.values()) {
+            flight.x = flight.to.x;
+            flight.y = flight.to.y;
+            flight.z = flight.to.z;
+            flight.phase = 'done';
+          }
+          flights.clear();
+          settleFlights();
+        }, 45000);
       });
     },
     /** The courses still being flown, for the console probe: pose, speed and thrust per hull. */
@@ -2400,6 +2501,9 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
       return [...flights].map(([id, flight]) => ({
         id,
         phase: flight.phase,
+        gear: FLIGHT_GEARS[flight.gear]?.name ?? 'FULL IMP',
+        avoiding: Boolean(flight.avoiding),
+        hits: flight.hits,
         throttle: Number(flight.throttle.toFixed(3)),
         speed: Math.round(flight.speed),
         x: Math.round(flight.x),

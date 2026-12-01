@@ -101,6 +101,22 @@
 
           <!-- The target bracket, the arena's own mark: a diamond over the hull under the
                guns when it is in frame, and the range under it. -->
+          <!-- The flight strip: the arena's helm instruments, for an autopilot. It reads the
+               gear the autopilot has selected, the impulse it is applying, the speed and bank
+               it is carrying, and how much of the course is left. -->
+          <div id="flight-strip" class="flight-strip hidden" aria-label="Flight instruments">
+            <span class="fs-chip" id="fs-autopilot">AUTOPILOT</span>
+            <span class="fs-cell"><label>GEAR</label><b id="fs-gear">—</b></span>
+            <span class="fs-cell"><label>IMPULSE</label><b id="fs-impulse">0 %</b></span>
+            <span class="fs-cell"><label>SPEED</label><b id="fs-speed">0</b></span>
+            <span class="fs-cell"><label>BANK</label><b id="fs-bank">0°</b></span>
+            <span class="fs-cell"><label>HEIGHT</label><b id="fs-height">0</b></span>
+            <span class="fs-cell wide"><label>COURSE</label>
+              <span class="fs-track"><i id="fs-bar"></i></span>
+              <b id="fs-left">—</b>
+            </span>
+            <span class="fs-chip warn hidden" id="fs-avoid">AVOIDING</span>
+          </div>
           <div id="target-marker" aria-hidden="true">
             <span class="ring"></span>
             <span class="tag">TARGET</span>
