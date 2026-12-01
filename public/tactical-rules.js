@@ -30,7 +30,7 @@
  * replays. Pure: no DOM, no clock, no network — the server owns the battle and the page only
  * paints it.
  */
-import { SHIPS, isCombatHull, worldRadiusOf } from './empire-rules.js';
+import { SHIPS, isCombatHull, STATION_MAX, worldRadiusOf } from './empire-rules.js';
 import { SECTOR_REACH, SECTOR_SCALE } from './scale.js';
 export { SECTOR_SCALE };
 import { hullTechOf } from './progression.js';
@@ -392,11 +392,24 @@ export const SECTOR = Object.freeze({
   /** The world: a size-1 planet is 17 920 across, a size-5 one 29 280. */
   planetRadius: 377 * SECTOR_SCALE,
   planetPerSize: 71 * SECTOR_SCALE,
-  // The volume is ten times the old arena, and the owner wants it to *feel* that big: the fields
-  // are spread through the whole of it, far apart, with a lot of empty space between them — and no
-  // stone starts closer to the world than half its distance to the star (2026-12-01).
-  rocks: 360,
+  // The volume is ten times the old arena, and the sky is filled with stone and gas until half of
+  // it is taken — but no stone starts closer to the world than half its distance to the star
+  // (2026-12-01).
+  rocks: 1_600,
   rockRadius: { min: 150 * SECTOR_SCALE, max: 300 * SECTOR_SCALE },
+  /**
+   * A stone's field reads this many of its own radii out, so a clump is a place in the sky rather
+   * than a handful of specks: it is what a captain means by "the field over there".
+   */
+  fieldReach: 3.2,
+  /**
+   * The owner's rule (2026-12-01): fill the empty sky, but leave **half** of the sector open water
+   * for a fight. Measured in courses — see `sectorOpenShare` — so half of the ways through the
+   * sector cross neither gas nor a field, and half do not.
+   */
+  openShare: 0.5,
+  /** How many courses the gauge counts. The same chords for the same system, every time. */
+  probes: 480,
   /** Half the way to the sun, at least: near space is the world's, not the belt's. */
   beltFloorShare: 0.5,
   /** And no further out than this share of the shell, so the rim stays open water. */
@@ -410,10 +423,10 @@ export const SECTOR = Object.freeze({
   /** A few giants among the pebbles: a landmark a course is laid round, not a pebble to thread. */
   giantShare: 0.06,
   giantScale: 3.6,
-  nebulas: { min: 5, max: 9 },
-  nebulaRadius: { min: 1_800 * SECTOR_SCALE, max: 3_000 * SECTOR_SCALE },
+  nebulas: { min: 8, max: 14 },
+  nebulaRadius: { min: 2_000 * SECTOR_SCALE, max: 3_200 * SECTOR_SCALE },
   /** Banks keep this much clear of each other, so they read as places, not as one fog. */
-  nebulaGap: 2_400 * SECTOR_SCALE,
+  nebulaGap: 1_400 * SECTOR_SCALE,
   /**
    * The system's star, on the edge of the arena: far enough out that a course cannot reach it
    * (the board ends well inside), big enough to light the sector and to read as a sun.
@@ -482,6 +495,57 @@ function spherePoint(roll, radius) {
   return { x: Math.cos(theta) * s * r, y: u * r, z: Math.sin(theta) * s * r };
 }
 
+/** A point in a ball, even by volume — the way the gauge samples the space a course may cross. */
+function ballPoint(roll, radius) {
+  const u = roll() * 2 - 1;
+  const theta = roll() * Math.PI * 2;
+  const s = Math.sqrt(Math.max(0, 1 - u * u));
+  const r = radius * Math.cbrt(roll());
+  return { x: Math.cos(theta) * s * r, y: u * r, z: Math.sin(theta) * s * r };
+}
+
+/** How far a point lies from the segment a→b. */
+function segmentGap(a, b, point) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+  const length2 = dx * dx + dy * dy + dz * dz;
+  const t = length2 > 0
+    ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy + (point.z - a.z) * dz) / length2))
+    : 0;
+  return Math.hypot(a.x + dx * t - point.x, a.y + dy * t - point.y, a.z + dz * t - point.z);
+}
+
+/** How far out a stone's field reads: its own radius, times the rules' reach. */
+const fieldReachOf = (rock) => Math.max(0, Number(rock?.r) || 0) * SECTOR.fieldReach;
+
+/** The courses the gauge counts: the same chords for the same system, on every machine. */
+function openProbes(key, count) {
+  const roll = stream(hashSeed(`${key}|open`));
+  const probes = [];
+  for (let index = 0; index < count; index += 1) {
+    probes.push({ a: ballPoint(roll, STATION_MAX), b: ballPoint(roll, STATION_MAX) });
+  }
+  return probes;
+}
+
+/** Is a course free for combat — no field's edge and no gas bank between the two ends? */
+export function courseOpen(terrain, a, b) {
+  if ((terrain?.nebulas ?? []).some((bank) => segmentGap(a, b, bank) <= bank.r)) return false;
+  return !(terrain?.rocks ?? []).some((rock) => !rock.destroyed && segmentGap(a, b, rock) <= fieldReachOf(rock));
+}
+
+/**
+ * What share of the sector is open water: the fraction of courses through the space a captain may
+ * fly in that meet neither gas nor a stone's field. The owner's rule is that this is half — the
+ * rest of the sky is filled, and no more (`SECTOR.openShare`).
+ */
+export function sectorOpenShare(terrain, count = SECTOR.probes) {
+  const probes = openProbes(terrain?.key ?? 'sector', count);
+  const open = probes.filter(({ a, b }) => courseOpen(terrain, a, b)).length;
+  return open / probes.length;
+}
+
 const inLane = (point) => {
   const box = SECTOR.lane;
   const x = Math.abs(point.x);
@@ -502,7 +566,8 @@ const distanceToLane = (point) => {
  * rival's blind plan — agree about where the rocks are. Nothing here is random per call.
  */
 export function sectorTerrain(system = {}) {
-  const roll = stream(hashSeed(`${system.id ?? 'sector'}|${system.type ?? ''}`));
+  const key = `${system.id ?? 'sector'}|${system.type ?? ''}`;
+  const roll = stream(hashSeed(key));
   const size = Math.max(1, Math.min(5, Number(system.size) || 1));
   // The world's size is a rule, not a battlefield constant: `worldRadiusOf` in `empire-rules`
   // owns it, so the near limit a course may not cross and the planet drawn here agree.
@@ -510,6 +575,21 @@ export function sectorTerrain(system = {}) {
   const clear = radius + 90 * SECTOR_SCALE;
   const rocks = [];
   const nebulas = [];
+
+  // The gauge: a fixed set of courses through the space a captain may fly in, each of them either
+  // open water or closed by gas or a stone's field. Bodies close courses as they are laid, so the
+  // fill below always knows exactly how much of the sector is still open, and stops at the share
+  // the owner asked for instead of guessing a number of stones.
+  const probes = openProbes(key, SECTOR.probes);
+  const openCourses = probes.map(() => true);
+  let open = probes.length;
+  const close = (body, reach) => {
+    for (let index = 0; index < probes.length; index += 1) {
+      if (!openCourses[index] || segmentGap(probes[index].a, probes[index].b, body) > reach) continue;
+      openCourses[index] = false;
+      open -= 1;
+    }
+  };
 
   // The star first: every other body is placed clear of it, and it is what the sector is lit by.
   // Its bearing comes from the seed, so the same system always has its sun in the same place.
@@ -552,9 +632,11 @@ export function sectorTerrain(system = {}) {
       * (giant ? SECTOR.giantScale : roll() < 0.4 ? 0.45 : 1));
     const gap = Math.hypot(point.x - star.x, point.y - star.y, point.z - star.z);
     if (gap < starClear + r) return false;
-    rocks.push({
+    const rock = {
       id: `rock-${rocks.length}`, x: Math.round(point.x), y: Math.round(point.y), z: Math.round(point.z), r,
-    });
+    };
+    rocks.push(rock);
+    close(rock, fieldReachOf(rock));
     return true;
   };
   /** A point anywhere in the belt: the band is a shell, so any bearing and any radius in it. */
@@ -643,23 +725,22 @@ export function sectorTerrain(system = {}) {
     }
   }
 
-  // Every sector keeps somewhere to fly: a shape that thinned out below this is topped up with
-  // stones scattered through the belt, so "empty space" never means an empty map.
-  for (let guard = 0; rocks.length < 40 && guard < 400; guard += 1) stone(inBand());
-
+  // The gas first, because a bank is the big brush: a sphere of sky a hundred thousand across, laid
+  // off the world and off the lanes, filling the room the stone cannot — near space has no stone in
+  // it, but gas may drift there.
   const banks = SECTOR.nebulas.min + Math.floor(roll() * (SECTOR.nebulas.max - SECTOR.nebulas.min + 1));
   for (let index = 0; index < banks; index += 1) {
     let r = Math.round(SECTOR.nebulaRadius.min + roll() * (SECTOR.nebulaRadius.max - SECTOR.nebulaRadius.min));
     let centre = null;
     // A bank that will not fit at full size is laid smaller: the sector keeps its places to hide
     // even when the world is a size-5 giant and the shell is crowded.
-    for (const share of [1, 0.82, 0.66, 0.52]) {
+    for (const share of [1, 0.82, 0.66, 0.52, 0.4]) {
       r = Math.round((SECTOR.nebulaRadius.min + roll() * (SECTOR.nebulaRadius.max - SECTOR.nebulaRadius.min)) * share);
       // The bank must fit between the world and the shell at *some* radius, or there is no place
       // for it; inside that band it is placed anywhere, so the banks fill the volume.
       const low = radius + r + 30 * SECTOR_SCALE;
       const high = BATTLE.arenaRadius * 0.86 - r;
-      for (let tries = 0; tries < 160 && !centre && high > low; tries += 1) {
+      for (let tries = 0; tries < 240 && !centre && high > low; tries += 1) {
         const point = spherePoint(roll, low + roll() * (high - low));
         const distance = Math.hypot(point.x, point.y, point.z);
         // A bank sits off the world and off its neighbour: two banks are two places. It also stays
@@ -676,10 +757,32 @@ export function sectorTerrain(system = {}) {
       if (centre) break;
     }
     if (!centre) continue;
-    nebulas.push({ id: `nebula-${index}`, x: Math.round(centre.x), y: Math.round(centre.y), z: Math.round(centre.z), r });
+    const bank = { id: `nebula-${index}`, x: Math.round(centre.x), y: Math.round(centre.y), z: Math.round(centre.z), r };
+    nebulas.push(bank);
+    close(bank, bank.r);
   }
 
-  return { planet: { type: system.type ?? 'barren', size, x: 0, y: 0, z: 0, radius }, star, rocks, nebulas, kind };
+  // Then the fill, which is the owner's rule rather than a shape: half the sky is open water and
+  // half is taken, measured in courses. Stones go where the fields already are — a clump thickens
+  // before a new one is born — and only now and then into open sky, so the map grows fuller without
+  // turning into gravel. The loop stops the moment the gauge reads the share, so a busy sector is
+  // never packed past it.
+  const openTarget = Math.round(probes.length * SECTOR.openShare);
+  for (let guard = 0; open > openTarget && rocks.length < SECTOR.rocks && guard < 12_000; guard += 1) {
+    const anchor = rocks.length && roll() < 0.72 ? rocks[Math.floor(roll() * rocks.length)] : null;
+    if (!anchor) {
+      stone(inBand());
+    } else {
+      const spread = fieldReachOf(anchor) * (1.05 + roll() * 1.5);
+      stone({
+        x: anchor.x + (roll() * 2 - 1) * spread,
+        y: anchor.y + (roll() * 2 - 1) * spread * 0.7,
+        z: anchor.z + (roll() * 2 - 1) * spread,
+      });
+    }
+  }
+
+  return { planet: { type: system.type ?? 'barren', size, x: 0, y: 0, z: 0, radius }, star, rocks, nebulas, kind, key };
 }
 
 /** Is this point inside a gas bank? A bank is a blackout for sensors and for guns. */

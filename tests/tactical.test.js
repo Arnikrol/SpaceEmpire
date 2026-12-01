@@ -8,7 +8,8 @@ import {
   autoplayBattle, battleOutcome, battlePlanOf, battleShipOf, bearingFace, capabilities, courseNeedsTurn,
   coursePoints, clearBattlePlan, commitBattleRound, createBattle, forwardOf, gunReady, gunReaches, hitChance, hullOf, leadPoint,
   predictCourse, predictPath, priceShot, queueBattleOrder, resolveBattleRound, sectorTerrain, angleBetween, BATTLE,
-  CLASS_GUNS, courseReach, FACE_LABELS, PART_KEYS, SECTOR, SECTOR_SCALE, SHIELD_FACES, SHIP_RADIUS, VERBS, WEAPONS, yawToward, turnBudgetOf,
+  CLASS_GUNS, courseReach, FACE_LABELS, insideNebula, lineInNebula, PART_KEYS, SECTOR, SECTOR_SCALE, sectorOpenShare,
+  SHIELD_FACES, SHIP_RADIUS, VERBS, WEAPONS, yawToward, turnBudgetOf,
   turnRadiusOf, shipRadiusOf, sweptBodyHit, sweptShipHit,
 } from '../public/tactical-rules.js';
 
@@ -570,6 +571,44 @@ test('every system gets its own topography: different shapes, different counts, 
   }
   assert.ok(kinds.size >= 3, `the maps are not one map: ${[...kinds].join(', ')}`);
   assert.ok(counts.size >= 8, `and not the same count either: ${[...counts].join(', ')}`);
+});
+
+test('the sky is filled until half of it is taken — and not one stone more', () => {
+  const kinds = new Set();
+  for (let index = 0; index < 16; index += 1) {
+    const terrain = sectorTerrain({ id: `f${index}`, type: 'terran', size: 1 + (index % 5) });
+    kinds.add(terrain.kind);
+    const share = sectorOpenShare(terrain);
+    // The owner's rule is half: the fill stops on the gauge, so a sector lands just under it
+    // rather than wherever a fixed number of stones happens to fall.
+    assert.ok(share <= SECTOR.openShare + 0.005, `${index}: ${(share * 100).toFixed(1)}% open — the sky was overfilled`);
+    assert.ok(share >= SECTOR.openShare - 0.05, `${index}: ${(share * 100).toFixed(1)}% open — the fill stopped short`);
+    // Fill means fill: a sector that used to be a hundred stones is several times that now.
+    assert.ok(terrain.rocks.length >= 200, `${index}: ${terrain.rocks.length} stones is not a filled sky`);
+    // And the near space still belongs to the world: no stone starts inside half the way to the sun.
+    const starDistance = Math.hypot(terrain.star.x, terrain.star.y, terrain.star.z);
+    const nearest = Math.min(...terrain.rocks.map((rock) => Math.hypot(rock.x, rock.y, rock.z)));
+    assert.ok(nearest >= starDistance * SECTOR.beltFloorShare - 2, `a stone at ${Math.round(nearest)} u is inside the world's space`);
+  }
+  assert.ok(kinds.size >= 3, `the fill did not flatten the maps into one: ${[...kinds].join(', ')}`);
+});
+
+test('a fight opens with clear glass: no bank swallows a battle line or the line between two', () => {
+  const terrain = sectorTerrain({ id: 's1', name: 'Draa' });
+  const battle = arena([
+    { ships: [{ type: 'corvette' }, { type: 'corvette' }, { type: 'scout' }] },
+  ], [
+    { ships: [{ type: 'cruiser' }, { type: 'frigate' }] },
+  ], 2, { 0: 'Arkad', 1: 'Vael' });
+  assert.deepEqual(battle.terrain.nebulas, terrain.nebulas, 'the battle is fought in the sector it was made from');
+  for (const ship of battle.ships) {
+    assert.equal(insideNebula(battle.terrain, ship), false, `${ship.type} forms up inside gas`);
+  }
+  const lines = [0, 1].map((seat) => {
+    const hulls = battle.ships.filter((ship) => ship.seat === seat);
+    return hulls.reduce((sum, ship) => ({ x: sum.x + ship.x / hulls.length, y: sum.y + ship.y / hulls.length, z: sum.z + ship.z / hulls.length }), { x: 0, y: 0, z: 0 });
+  });
+  assert.equal(lineInNebula(battle.terrain, lines[0], lines[1]), false, 'the two lines can see each other at the open');
 });
 
 test('a colony’s batteries stand in orbit on the world’s face, not inside it', () => {
