@@ -31,7 +31,7 @@
  * paints it.
  */
 import { SHIPS, isCombatHull, worldRadiusOf } from './empire-rules.js';
-import { SECTOR_SCALE } from './scale.js';
+import { SECTOR_REACH, SECTOR_SCALE } from './scale.js';
 export { SECTOR_SCALE };
 import { hullTechOf } from './progression.js';
 
@@ -283,7 +283,17 @@ export const hullLengthOf = (type) => HULL_UNIT * (CLASS_SIZE[BATTLE_HULLS[type]
 export const BATTLE = Object.freeze({
   apPerRound: 6,
   apCap: 12,
-  arenaRadius: 2435 * SECTOR_SCALE,
+  /**
+   * The sphere a sector *is*: ten times the old arena (`SECTOR_REACH`), big enough to hold a star,
+   * fields of stone and banks of gas with room between them. A captain flies anywhere inside it.
+   */
+  arenaRadius: 2435 * SECTOR_SCALE * SECTOR_REACH,
+  /**
+   * The zone a *fight* is fought in: the old arena, unchanged. Two fleets that meet deploy 29 000
+   * apart at most and the guns reach across that, so a bigger sector must not stretch an
+   * engagement — a round's thrust and a gun's reach are the same numbers they always were.
+   */
+  zoneRadius: 2435 * SECTOR_SCALE,
   /** WEGO: a round is resolved in this many equal ticks, after both sides have committed. */
   ticksPerRound: 6,
   /**
@@ -369,9 +379,9 @@ export const courseReach = (points = 1) => (
 /* ---------------------------------------------------------------- the sector -- */
 
 /**
- * The sector the fight happens in: the one world the galaxy put here, a belt of asteroid
- * clusters and a pair of gas banks. The arena is the same engagement sphere it always was —
- * one planet instead of the empty middle, and everything still flies in three dimensions.
+ * The sector the fight happens in: the one world the galaxy put here, asteroid fields and gas
+ * banks across a sphere ten times the old one (`SECTOR_REACH`), and the system's star on the edge
+ * of it. Everything still flies in three dimensions.
  *
  * The crash law is the arena's own: a hull that flies into a body pays a tenth of its hull at
  * a reference speed of thirty, half again as much at full tilt, and a world hits harder than a
@@ -382,19 +392,33 @@ export const SECTOR = Object.freeze({
   /** The world: a size-1 planet is 17 920 across, a size-5 one 29 280. */
   planetRadius: 377 * SECTOR_SCALE,
   planetPerSize: 71 * SECTOR_SCALE,
+  // The volume is ten times the old arena, so the fields are spread over it rather than piled in
+  // the middle: the old belt stays where it was (that is where a fight happens), and fields of
+  // stone carry on outward to fill the system.
   clusters: 8,
-  rocks: 64,
+  farClusters: 26,
+  rocks: 300,
   rockRadius: { min: 94 * SECTOR_SCALE, max: 181 * SECTOR_SCALE },
+  /** A field of stones scattered over this radius: wide enough that the fields tile the sphere. */
   clusterSpread: 373 * SECTOR_SCALE,
-  nebulas: 3,
-  nebulaRadius: { min: 511 * SECTOR_SCALE, max: 746 * SECTOR_SCALE },
-  /** Banks keep this much clear of each other, so they read as two places, not one fog. */
-  nebulaGap: 943 * SECTOR_SCALE,
+  farSpread: 3_730 * SECTOR_SCALE,
+  /** A few giants among the pebbles: a landmark a course is laid round, not a pebble to thread. */
+  giantShare: 0.05,
+  giantScale: 3.4,
+  nebulas: 7,
+  nebulaRadius: { min: 1_000 * SECTOR_SCALE, max: 1_700 * SECTOR_SCALE },
+  /** Banks keep this much clear of each other, so they read as places, not as one fog. */
+  nebulaGap: 1_600 * SECTOR_SCALE,
+  /**
+   * The system's star, on the edge of the arena: far enough out that a course cannot reach it
+   * (the board ends well inside), big enough to light the sector and to read as a sun.
+   */
+  star: { distance: 0.9, radius: 2_000 * SECTOR_SCALE },
   /** The deployment lanes stay clear, so nobody opens the fight inside a rock. */
   lane: {
     inner: 511 * SECTOR_SCALE,
-    outer: 1571 * SECTOR_SCALE,
-    z: 1178 * SECTOR_SCALE,
+    outer: 1_571 * SECTOR_SCALE,
+    z: 1_178 * SECTOR_SCALE,
     y: 668 * SECTOR_SCALE,
   },
   crashShare: 0.1,
@@ -482,53 +506,96 @@ export function sectorTerrain(system = {}) {
   const rocks = [];
   const nebulas = [];
 
-  for (let cluster = 0; cluster < SECTOR.clusters; cluster += 1) {
-    let centre = null;
-    for (let tries = 0; tries < 80 && !centre; tries += 1) {
-      const point = spherePoint(roll, BATTLE.arenaRadius * 0.86);
-      if (Math.hypot(point.x, point.y, point.z) < clear) continue;
-      if (inLane(point)) continue;
-      centre = point;
+  // The star first: every other body is placed clear of it, and it is what the sector is lit by.
+  // Its bearing comes from the seed, so the same system always has its sun in the same place.
+  const starRadius = Math.round(SECTOR.star.radius);
+  const azimuth = roll() * Math.PI * 2;
+  // A star in the plane of its worlds, give or take: high enough that the sector is lit across the
+  // belt, low enough that a captain looking at his world has the sun in the same frame.
+  const elevation = 0.05 + roll() * 0.16;
+  const starDistance = BATTLE.arenaRadius * SECTOR.star.distance;
+  const star = {
+    type: 'star',
+    x: Math.round(Math.cos(azimuth) * Math.cos(elevation) * starDistance),
+    y: Math.round(Math.sin(elevation) * starDistance),
+    z: Math.round(Math.sin(azimuth) * Math.cos(elevation) * starDistance),
+    r: starRadius,
+  };
+  // Nothing may be laid where the star is: a rock inside a sun is not a rock.
+  const starClear = starRadius * 1.35;
+  const awayFromStar = (point) => Math.hypot(point.x - star.x, point.y - star.y, point.z - star.z) > starClear;
+
+  // Two belts in one. The old field stays inside the engagement zone, because that is where a
+  // fight is fought and a battle needs its boulders; the rest of the fields carry on out to the
+  // rim, so a sector reads as somewhere in a system rather than a boulder in an empty box.
+  const sow = ({ clusters, sphere, limit, spread }) => {
+    for (let cluster = 0; cluster < clusters; cluster += 1) {
+      let centre = null;
+      for (let tries = 0; tries < 80 && !centre; tries += 1) {
+        const point = spherePoint(roll, sphere);
+        if (Math.hypot(point.x, point.y, point.z) < clear) continue;
+        if (!awayFromStar(point)) continue;
+        if (inLane(point)) continue;
+        centre = point;
+      }
+      if (!centre) continue;
+      const count = 6 + Math.floor(roll() * 5);
+      for (let index = 0; index < count && rocks.length < SECTOR.rocks; index += 1) {
+        const point = {
+          x: centre.x + (roll() * 2 - 1) * spread,
+          y: centre.y + (roll() * 2 - 1) * spread * 0.7,
+          z: centre.z + (roll() * 2 - 1) * spread,
+        };
+        if (Math.hypot(point.x, point.y, point.z) > limit) continue;
+        if (Math.hypot(point.x, point.y, point.z) < clear) continue;
+        if (!awayFromStar(point)) continue;
+        // A cluster scatters: a rock that strays into a deployment lane would open the fight with a
+        // boulder in a line, so the lane is checked for each rock and not just for the cluster.
+        if (inLane(point)) continue;
+        // A belt is a spread of sizes, not a rack of identical boulders: two in five rocks are
+        // pebbles you can thread between, the rest are the boulders that decide a course — and now
+        // and then a giant, which is a place rather than an obstacle.
+        const giant = roll() < SECTOR.giantShare;
+        const r = Math.round((SECTOR.rockRadius.min + roll() * (SECTOR.rockRadius.max - SECTOR.rockRadius.min))
+          * (giant ? SECTOR.giantScale : roll() < 0.4 ? 0.45 : 1));
+        const gap = Math.hypot(point.x - star.x, point.y - star.y, point.z - star.z);
+        if (gap < starClear + r) continue;
+        rocks.push({
+          id: `rock-${rocks.length}`, x: Math.round(point.x), y: Math.round(point.y), z: Math.round(point.z), r,
+        });
+      }
     }
-    if (!centre) continue;
-    const count = 6 + Math.floor(roll() * 5);
-    for (let index = 0; index < count && rocks.length < SECTOR.rocks; index += 1) {
-      const spread = SECTOR.clusterSpread;
-      const point = {
-        x: centre.x + (roll() * 2 - 1) * spread,
-        y: centre.y + (roll() * 2 - 1) * spread * 0.7,
-        z: centre.z + (roll() * 2 - 1) * spread,
-      };
-      if (Math.hypot(point.x, point.y, point.z) > BATTLE.arenaRadius * 0.94) continue;
-      if (Math.hypot(point.x, point.y, point.z) < clear) continue;
-      // A cluster scatters: a rock that strays into a deployment lane would open the fight with a
-      // boulder in a line, so the lane is checked for each rock and not just for the cluster.
-      if (inLane(point)) continue;
-      // A belt is a spread of sizes, not a rack of identical boulders: two in five rocks are
-      // pebbles you can thread between, the rest are the boulders that decide a course.
-      const r = Math.round((SECTOR.rockRadius.min + roll() * (SECTOR.rockRadius.max - SECTOR.rockRadius.min))
-        * (roll() < 0.4 ? 0.45 : 1));
-      rocks.push({
-        id: `rock-${rocks.length}`, x: Math.round(point.x), y: Math.round(point.y), z: Math.round(point.z), r,
-      });
-    }
-  }
+  };
+  // The belt the fight happens in, then the fields that fill the rest of the system.
+  sow({
+    clusters: SECTOR.clusters,
+    sphere: BATTLE.zoneRadius * 0.86,
+    limit: BATTLE.zoneRadius * 0.98,
+    spread: SECTOR.clusterSpread,
+  });
+  sow({
+    clusters: SECTOR.farClusters,
+    sphere: BATTLE.arenaRadius * 0.88,
+    limit: BATTLE.arenaRadius * 0.97,
+    spread: SECTOR.farSpread,
+  });
 
   for (let index = 0; index < SECTOR.nebulas; index += 1) {
     let r = Math.round(SECTOR.nebulaRadius.min + roll() * (SECTOR.nebulaRadius.max - SECTOR.nebulaRadius.min));
     let centre = null;
-    // A bank that will not fit at full size is laid smaller: the sector keeps its two places to
-    // hide even when the world is a size-5 giant and the shell is crowded.
-    for (const share of [1, 0.8, 0.62]) {
+    // A bank that will not fit at full size is laid smaller: the sector keeps its places to hide
+    // even when the world is a size-5 giant and the shell is crowded.
+    for (const share of [1, 0.8, 0.62, 0.5]) {
       r = Math.round((SECTOR.nebulaRadius.min + roll() * (SECTOR.nebulaRadius.max - SECTOR.nebulaRadius.min)) * share);
       for (let tries = 0; tries < 80 && !centre; tries += 1) {
-        const point = spherePoint(roll, BATTLE.arenaRadius * 0.6);
+        const point = spherePoint(roll, BATTLE.arenaRadius * 0.7);
         const distance = Math.hypot(point.x, point.y, point.z);
         // A bank sits off the world and off its neighbour: two banks are two places. It also stays
         // inside the shell, so the rim of the arena is never permanently blind — a fight that drifts
         // into a bank at the wall can neither shoot nor be shot and never ends.
         if (distance < radius + r + 30 * SECTOR_SCALE) continue;
-        if (distance + r > BATTLE.arenaRadius * 0.8) continue;
+        if (distance + r > BATTLE.arenaRadius * 0.86) continue;
+        if (!awayFromStar({ x: point.x, y: point.y, z: point.z })) continue;
         // A bank around a deployment line would open every fight with both fleets blind, so the
         // whole sphere is kept out of the lanes, not just its centre.
         if (distanceToLane(point) < r) continue;
@@ -541,7 +608,7 @@ export function sectorTerrain(system = {}) {
     nebulas.push({ id: `nebula-${index}`, x: Math.round(centre.x), y: Math.round(centre.y), z: Math.round(centre.z), r });
   }
 
-  return { planet: { type: system.type ?? 'barren', size, x: 0, y: 0, z: 0, radius }, rocks, nebulas };
+  return { planet: { type: system.type ?? 'barren', size, x: 0, y: 0, z: 0, radius }, star, rocks, nebulas };
 }
 
 /** Is this point inside a gas bank? A bank is a blackout for sensors and for guns. */
@@ -566,7 +633,7 @@ export function lineInNebula(terrain, a, b) {
   return false;
 }
 
-/** The body a hull is inside of, if any: the world first, then the belt. */
+/** The body a hull is inside of, if any: the world first, then the belt, then the star. */
 export function bodyUnder(terrain, ship) {
   if (!terrain || !ship) return null;
   const radius = shipRadiusOf(ship);
@@ -579,6 +646,10 @@ export function bodyUnder(terrain, ship) {
     if (Math.hypot(ship.x - rock.x, ship.y - rock.y, ship.z - rock.z) < rock.r + radius) {
       return { body: rock, world: false, name: 'an asteroid' };
     }
+  }
+  const star = terrain.star;
+  if (star && Math.hypot(ship.x - star.x, ship.y - star.y, ship.z - star.z) < bodyRadiusOf(star) + radius) {
+    return { body: star, world: true, name: 'the star' };
   }
   return null;
 }
@@ -651,6 +722,7 @@ export function sweptBodyHit(terrain, from, to, radius = 0) {
   for (const rock of terrain.rocks ?? []) {
     if (!rock.destroyed) probe(rock, false, 'an asteroid');
   }
+  if (terrain.star) probe(terrain.star, true, 'the star');
   return best;
 }
 
@@ -957,7 +1029,7 @@ export function createBattle({ id, system, attackerSeat, defenderSeat, attackers
     .filter((type) => isCombatHull(type));
   const line = (fleets, seat, sign) => {
     const hulls = hullTypes(fleets);
-    const base = Math.round(Math.max(terrain.planet.radius + 260 * SECTOR_SCALE, BATTLE.arenaRadius * 0.4));
+    const base = Math.round(Math.max(terrain.planet.radius + 260 * SECTOR_SCALE, BATTLE.zoneRadius * 0.4));
     hulls.forEach((type, index) => {
       // The spacing is in hull radii, not in a number: a line 150 apart was roomy when a cruiser
       // was 30 wide, and it is a collision on the half-arena map.
@@ -1201,12 +1273,12 @@ function flyTick(ship, flight) {
 /** The shell is a wall: the outward part of a drift is taken off and the hull slides along it. */
 function holdInsideSphere(ship) {
   const radius = Math.hypot(ship.x, ship.y, ship.z);
-  if (radius <= BATTLE.arenaRadius) return 0;
-  const scale = BATTLE.arenaRadius / radius;
+  if (radius <= BATTLE.zoneRadius) return 0;
+  const scale = BATTLE.zoneRadius / radius;
   ship.x *= scale;
   ship.y *= scale;
   ship.z *= scale;
-  const normal = { x: ship.x / BATTLE.arenaRadius, y: ship.y / BATTLE.arenaRadius, z: ship.z / BATTLE.arenaRadius };
+  const normal = { x: ship.x / BATTLE.zoneRadius, y: ship.y / BATTLE.zoneRadius, z: ship.z / BATTLE.zoneRadius };
   const v = ship.velocity ?? { x: 0, y: 0, z: 0 };
   const outward = v.x * normal.x + v.y * normal.y + v.z * normal.z;
   if (outward > 0) {
@@ -1338,7 +1410,7 @@ export function queueBattleOrder(battle, seat, order) {
     // rock still meets the rock.
     if (!caps.thrust) return fail('The drive is gone — that hull cannot make way.');
     const to = { x: Number(order.to?.x) || 0, y: Number(order.to?.y) || 0, z: Number(order.to?.z) || 0 };
-    if (Math.hypot(to.x, to.y, to.z) > BATTLE.arenaRadius) return fail('That mark is outside the engagement zone.');
+    if (Math.hypot(to.x, to.y, to.z) > BATTLE.zoneRadius) return fail('That mark is outside the engagement zone.');
     const forward = unit({ x: to.x - ship.x, y: to.y - ship.y, z: to.z - ship.z });
     if (!forward.x && !forward.y && !forward.z) return fail('That mark is where the hull is already lying.');
     plan.orders.push({
@@ -1923,7 +1995,7 @@ function closingMark(battle, ship, enemy) {
   const gap = gapOf(ship, enemy);
   // Never aim outside the shell: a mark past the edge is a course the helm cannot write, and a
   // rival that kept trying was pinned at the wall for the rest of the fight.
-  const room = Math.max(0, BATTLE.arenaRadius * 0.92 - Math.hypot(ship.x, ship.y, ship.z));
+  const room = Math.max(0, BATTLE.zoneRadius * 0.92 - Math.hypot(ship.x, ship.y, ship.z));
   const want = Math.min(gap - reach * 0.7, courseReach(2), Math.max(40 * SECTOR_SCALE, room));
   if (!(want > 0)) return null;
   const block = bodyUnder(battle.terrain, { ...ship, x: ship.x + toward.x * want, y: ship.y + toward.y * want, z: ship.z + toward.z * want })
@@ -2021,9 +2093,9 @@ export function battleAiPlan(battle, seat, rng = () => 0.5) {
     const out = unit({ x: ship.x - bank.x, y: ship.y - bank.y, z: ship.z - bank.z });
     const reach = bank.r + shipRadiusOf(ship) + 120 * SECTOR_SCALE;
     const mark = {
-      x: Math.max(-BATTLE.arenaRadius * 0.9, Math.min(BATTLE.arenaRadius * 0.9, bank.x + out.x * reach)),
-      y: Math.max(-BATTLE.arenaRadius * 0.9, Math.min(BATTLE.arenaRadius * 0.9, bank.y + out.y * reach)),
-      z: Math.max(-BATTLE.arenaRadius * 0.9, Math.min(BATTLE.arenaRadius * 0.9, bank.z + out.z * reach)),
+      x: Math.max(-BATTLE.zoneRadius * 0.9, Math.min(BATTLE.zoneRadius * 0.9, bank.x + out.x * reach)),
+      y: Math.max(-BATTLE.zoneRadius * 0.9, Math.min(BATTLE.zoneRadius * 0.9, bank.y + out.y * reach)),
+      z: Math.max(-BATTLE.zoneRadius * 0.9, Math.min(BATTLE.zoneRadius * 0.9, bank.z + out.z * reach)),
     };
     push({ kind: 'move', ship: ship.id, to: { x: Math.round(mark.x), y: Math.round(mark.y), z: Math.round(mark.z) } });
   }

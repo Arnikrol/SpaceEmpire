@@ -20,16 +20,17 @@
  *
  * Pure numbers, no renderer, so every claim here is a test in `tests/flight-model.test.js`.
  */
-import { SECTOR_SCALE } from './scale.js';
+import { SECTOR_REACH, SECTOR_SCALE } from './scale.js';
 import { obbOBB, obbSphere, resolveCollisionPair, sphereSphere, vec } from './collision.js';
 
 /**
  * The scene is the arena at `SECTOR_SCALE`; the drive is the arena's own table drawn at six times
- * that again. Speeds and acceleration scale by the same number, so every trajectory has exactly
- * the shape the arena gives it — the same five-second spool, the same drift, the same banked swing
- * — while a course across a sector is flown in the few seconds a captain will watch.
+ * that again, and at the sector's reach again on top (`SECTOR_REACH`): the sphere a sector gives a
+ * captain is ten times the old one, so the drive is ten times faster and every trajectory keeps
+ * exactly the shape the arena gives it — the same five-second spool, the same drift, the same
+ * banked swing — while a course across a sector still takes the few seconds a captain will watch.
  */
-export const FLIGHT_SCALE = SECTOR_SCALE * 6;
+export const FLIGHT_SCALE = SECTOR_SCALE * 6 * SECTOR_REACH;
 
 /**
  * The arena's own flight table (`FLIGHT` and `FLIGHT_BASE` in `arena.html`), with its two lengths
@@ -42,18 +43,22 @@ export const FLIGHT = Object.freeze({
   accelBrake: 9 * FLIGHT_SCALE,
   /** Anything not along the nose bleeds off at this rate — the arena's `lateralDamping`. */
   lateralDamping: 2.4,
-  yawRate: 0.55,
-  pitchRate: 1.16,
-  rollRate: 1.64,
+  // The rates carry the sector's reach too: a trajectory is a shape, and a hull that crossed the
+  // old arena in five seconds cannot be given ten times the speed and the same turn rate — its
+  // turns would then be a hundred times wider and no course could be laid anywhere near its mark.
+  // Speed, thrust and the helm all scale together, so the shape is the arena's, at any size.
+  yawRate: 0.55 * SECTOR_REACH,
+  pitchRate: 1.16 * SECTOR_REACH,
+  rollRate: 1.64 * SECTOR_REACH,
   /** How fast a commanded rate is reached: no snap, no drift when the command centres. */
-  helmResponse: 4.5,
+  helmResponse: 4.5 * SECTOR_REACH,
   /** A course is flown at an attitude, not a heading: the nose may climb or dive to the mark. */
   pitchLimit: 1.35,
   /** How much bank a hull lays into a commanded yaw (radians per rad/s), and its ceiling. */
   bankPerYaw: 1.05,
   bankMax: 0.6,
   /** The autopilot's own numbers: how close is "there", and how much room it gives a rock. */
-  arrive: 800,
+  arrive: 800 * SECTOR_REACH,
   clearance: 1.7,
   /**
    * The skin a body is *held* at, whatever the helm does. The steering aim keeps a wide corridor
@@ -65,7 +70,7 @@ export const FLIGHT = Object.freeze({
   bodySkin: 1.15,
   bodyPad: 80,
   /** The slowest the cockpit will fly the last stretch: a course ends in seconds, never in a crawl. */
-  creep: 700,
+  creep: 700 * SECTOR_REACH,
   /**
    * The arena's contact numbers, in its own units: ship against ship is a springier, more glancing
    * bounce than ship against rock, and a hit past these speeds is a *bump* worth a spark and a
@@ -94,12 +99,17 @@ export const FLIGHT_GEARS = Object.freeze([
   Object.freeze({ name: 'FULL IMP', fraction: 1 }),
 ]);
 
-/** Which gear the autopilot cruises in for the distance it still has to fly. */
+/**
+ * Which gear the autopilot cruises in for the distance it still has to fly. The bands are lengths,
+ * so they carry the sector's reach with them: a hop that used to be a half-second dash is still a
+ * half-second dash in a sector ten times as wide.
+ */
 export function gearForDistance(distance) {
-  if (distance > 26000) return 5;
-  if (distance > 12000) return 4;
-  if (distance > 4500) return 3;
-  if (distance > 1200) return 2;
+  const d = Number(distance) / SECTOR_REACH;
+  if (d > 26000) return 5;
+  if (d > 12000) return 4;
+  if (d > 4500) return 3;
+  if (d > 1200) return 2;
   return 3;
 }
 
@@ -248,14 +258,17 @@ export function steerPoint(flight) {
   for (const body of flight.bodies ?? []) {
     const surface = (body.r ?? 0) + hull;
     const toBody = Math.hypot(to.x - body.x, to.y - body.y, to.z - body.z);
-    // A mark that hugs the body is not something to fly *round*: it is the place to be.
-    if (toBody < surface + 2 * FLIGHT.arrive) continue;
+    // A mark that sits on the body's skin *is* the place to be: `holdClear` puts a mark inside a
+    // body there, and a hull sent to it must not try to fly round the body it is bound for.
+    if (toBody <= bodyFloor(body, hull) + FLIGHT.bodyPad) continue;
     const rel = { x: body.x - flight.x, y: body.y - flight.y, z: body.z - flight.z };
     const ahead = rel.x * dir.x + rel.y * dir.y + rel.z * dir.z;
     if (ahead <= 0 || ahead > span) continue;
     const closest = { x: rel.x - dir.x * ahead, y: rel.y - dir.y * ahead, z: rel.z - dir.z * ahead };
     const gap = Math.hypot(closest.x, closest.y, closest.z);
-    const need = (body.r ?? 0) * FLIGHT.clearance + hull * 1.2 + FLIGHT.arrive;
+    // The corridor is a share of the stone's own size, not of a fixed length: a giant needs a wide
+    // berth and a pebble does not, and neither may depend on how far the mark happens to be.
+    const need = Math.max(bodyFloor(body, hull) + FLIGHT.bodyPad, (body.r ?? 0) * FLIGHT.clearance + hull * 1.2);
     // Once committed to a rock, a hull stays committed until the corridor is properly clear.
     if (gap >= need * (flight.avoiding ? 0.62 : 1)) continue;
     const depth = need - gap;
@@ -263,7 +276,8 @@ export function steerPoint(flight) {
       deepest = depth;
       // The orbit may never be wider than the gap left to the mark, or a course laid beside a
       // world could only ever circle it.
-      blocking = { body, need: Math.max(surface + 2 * FLIGHT.arrive, Math.min(need, toBody - FLIGHT.arrive)) };
+      const room = Math.max(need * 0.5, toBody - FLIGHT.arrive);
+      blocking = { body, need: Math.max(surface + FLIGHT.bodyPad * 2, Math.min(need, room)) };
     }
   }
   flight.avoiding = Boolean(blocking);
@@ -416,7 +430,10 @@ export function stepFlight(flight, dt, { wallRadius = 0, hulls = [] } = {}) {
   const braking = Math.sqrt(2 * FLIGHT.accelBrake * Math.max(0, remaining - FLIGHT.arrive));
   const closing = Math.max(remaining * 2.2, FLIGHT.creep);
   let wanted = Math.min(top, braking) * facing;
-  if (facing > 0.75) wanted = Math.max(wanted, Math.min(top, closing));
+  // The last stretch keeps a healthy closing speed, but never one the drive cannot still stop:
+  // `braking` is exactly the fastest a hull can be going and still halt on the mark, so asking for
+  // more is how a course used to sail past its own mark and come back for it.
+  if (facing > 0.75) wanted = Math.max(wanted, Math.min(top, closing, Math.max(braking, FLIGHT.creep)));
   let along = along0;
   const rate = wanted > along ? FLIGHT.accelForward : FLIGHT.accelBrake;
   along += Math.sign(wanted - along) * Math.min(Math.abs(wanted - along), rate * step);

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   claimSystem,
   coursePoint,
+  STATION_MAX,
   STATION_UNITS_PER_TURN,
   flyStations, stationProblem, stationTurns,
   BUILDINGS, ERAS, PLANET_TYPES, SHIPS, VICTORY_SYSTEMS,
@@ -551,7 +552,7 @@ test('a fleet flies about its sector out of combat, and the flight costs turns',
   const game = seedGame();
   const fleet = game.fleets.find((entry) => entry.seat === 0);
   assert.match(stationProblem(game, 0, { fleet: fleet.id, to: { x: 0, y: 0, z: 0 } }), /inside the world/, 'the middle of a world is not a station');
-  assert.match(stationProblem(game, 0, { fleet: fleet.id, to: { x: 0, y: 0, z: 99000 } }), /outside the sector/);
+  assert.match(stationProblem(game, 0, { fleet: fleet.id, to: { x: 0, y: 0, z: STATION_MAX * 1.5 } }), /outside the sector/);
   // Clear of this system's world: the near limit follows the planet, so 20 000 is now inside it.
   const to = { x: 0, y: 0, z: 30000 };
   assert.equal(stationProblem(game, 0, { fleet: fleet.id, to }), null, 'a point out in the sector is legal');

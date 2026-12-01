@@ -636,12 +636,13 @@ function terrainOf(system) {
   return terrains.get(key);
 }
 
-/** The bodies of a sector a course may not end against: the world, and the belt inside the rim. */
+/** The bodies of a sector a course may not end against: the world, the star, and the belt inside the rim. */
 function sectorBodies(system) {
   const terrain = terrainOf(system);
   if (!terrain) return [];
   return [
     ...(terrain.planet ? [{ id: 'world', x: 0, y: 0, z: 0, r: terrain.planet.radius * 1.04 }] : []),
+    ...(terrain.star ? [{ id: 'star', x: terrain.star.x, y: terrain.star.y, z: terrain.star.z, r: terrain.star.r }] : []),
     // A rock whose centre is past the rim cannot be reached, but one that pokes into the board can.
     ...(terrain.rocks ?? []).filter((rock) => !rock.destroyed && Math.hypot(rock.x, rock.y, rock.z) - (rock.r ?? 0) < STATION_MAX),
   ];
@@ -1577,8 +1578,10 @@ function sectorScene(state, systemId) {
     // the hulls are drawn small against it. A battle keeps the hulls at full size.
     world: { type: terrain.planet.type, radius: worldRadius, y: 0 },
     // How far from the middle a course may lie: the sector's own rim, so the shot frames the whole
-    // board the captain can actually fly across.
+    // board the captain can actually fly across. `frame` is what the shot opens on: the world and
+    // its belt, with the sector's reach a wheel turn away.
     board: STATION_MAX,
+    frame: Math.round(BATTLE.zoneRadius),
     terrain,
     hullScale: 1.34,
     ships,

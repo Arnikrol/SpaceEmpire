@@ -18,7 +18,7 @@
 /* ------------------------------------------------------------------ tables -- */
 
 import { nextRefit, refitProblem, tierFor } from './progression.js';
-import { SECTOR_SCALE } from './scale.js';
+import { SECTOR_REACH, SECTOR_SCALE } from './scale.js';
 export { refitProblem, tierFor, nextRefit };
 
 export const RESOURCES = Object.freeze(['energy', 'alloys', 'science']);
@@ -682,7 +682,7 @@ export function orderProblem(state, seatId, order) {
 /* --------------------------------------------------- flying about a sector -- */
 
 /** How far a hull flies about one sector in a turn: about a sixth of the sector's radius. */
-export const STATION_UNITS_PER_TURN = 450 * SECTOR_SCALE;
+export const STATION_UNITS_PER_TURN = 450 * SECTOR_SCALE * SECTOR_REACH;
 /** A station keeps clear of the world and inside the sector's own reach. */
 export const STATION_MIN = 300 * SECTOR_SCALE;
 
@@ -705,7 +705,7 @@ export function worldRadiusOf(system) {
 export function stationFloor(system) {
   return Math.max(STATION_MIN, Math.round(worldRadiusOf(system) * 1.12));
 }
-export const STATION_MAX = 1900 * SECTOR_SCALE;
+export const STATION_MAX = 1900 * SECTOR_SCALE * SECTOR_REACH;
 
 /**
  * Why a peacetime course is refused, or null when it is legal. This is the out-of-combat half

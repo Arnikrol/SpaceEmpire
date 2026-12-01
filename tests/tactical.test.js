@@ -523,12 +523,12 @@ const chordDeviation = (points, start) => {
   }));
 };
 
-test('a sector carries one world, a belt and gas banks — the same ones every time', () => {
+test('a sector carries one world, fields of stone, banks of gas and its star — the same ones every time', () => {
   const system = { id: 's11', name: 'Pava', type: 'terran', size: 5 };
   const terrain = sectorTerrain(system);
   assert.deepEqual(sectorTerrain(system), terrain, 'the same system is the same battlefield');
   assert.equal(terrain.planet.radius, SECTOR.planetRadius + 5 * SECTOR.planetPerSize, 'a size-5 world is the biggest one there is');
-  assert.ok(terrain.rocks.length >= 6, 'a belt worth flying round');
+  assert.ok(terrain.rocks.length >= 200, `fields of stone, not one belt: ${terrain.rocks.length} rocks`);
   for (const rock of terrain.rocks) {
     const distance = Math.hypot(rock.x, rock.y, rock.z);
     assert.ok(distance < BATTLE.arenaRadius, 'every rock is inside the engagement sphere');
@@ -536,11 +536,25 @@ test('a sector carries one world, a belt and gas banks — the same ones every t
     const inLane = Math.abs(rock.x) >= SECTOR.lane.inner && Math.abs(rock.x) <= SECTOR.lane.outer
       && Math.abs(rock.z) <= SECTOR.lane.z && Math.abs(rock.y) <= SECTOR.lane.y;
     assert.ok(!inLane, 'and clear of the deployment lanes');
+    const toStar = Math.hypot(rock.x - terrain.star.x, rock.y - terrain.star.y, rock.z - terrain.star.z);
+    assert.ok(toStar > terrain.star.r + rock.r, 'and nothing is inside the star');
   }
+  // The arena is ten times the old one, and the space is *filled*: stones both where a fight is
+  // fought and out in the far volume, not one clump in the middle.
+  const near = terrain.rocks.filter((rock) => Math.hypot(rock.x, rock.y, rock.z) <= BATTLE.zoneRadius);
+  const far = terrain.rocks.filter((rock) => Math.hypot(rock.x, rock.y, rock.z) > BATTLE.zoneRadius * 4);
+  assert.ok(near.length >= 20, `the engagement zone keeps its own belt, ${near.length} stones`);
+  assert.ok(far.length >= 20, `and the far volume has its fields, ${far.length} stones`);
   assert.equal(terrain.nebulas.length, SECTOR.nebulas, 'the banks the rules promise are the banks that are drawn');
   for (const bank of terrain.nebulas) {
     assert.ok(Math.hypot(bank.x, bank.y, bank.z) > terrain.planet.radius + bank.r, 'a bank is not inside the world');
+    assert.ok(Math.hypot(bank.x, bank.y, bank.z) + bank.r < BATTLE.arenaRadius, 'and not through the shell');
   }
+  // The star: on the edge of the arena, inside the sky, out of reach of any course.
+  const starDistance = Math.hypot(terrain.star.x, terrain.star.y, terrain.star.z);
+  assert.ok(starDistance + terrain.star.r < BATTLE.arenaRadius, 'the star is inside the sector shell');
+  assert.ok(starDistance - terrain.star.r > BATTLE.zoneRadius, 'and beyond the zone a fight is fought in');
+  assert.ok(terrain.star.r > terrain.planet.radius, 'a star is bigger than the world that orbits it');
 });
 
 test('a colony’s batteries stand in orbit on the world’s face, not inside it', () => {

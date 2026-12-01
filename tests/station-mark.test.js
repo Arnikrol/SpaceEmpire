@@ -10,7 +10,7 @@ test('a click where the captain points is nudged into the band a course may occu
   assert.equal(Math.round(Math.hypot(inside.x, inside.y, inside.z)), STATION_MIN + 1);
   assert.equal(inside.z, 0, 'the bearing is kept');
   // Beyond the sector: pulled in onto the rim.
-  const outside = stationMark({ x: 60000, y: 0, z: 20000 });
+  const outside = stationMark({ x: STATION_MAX * 1.2, y: 0, z: 20000 });
   assert.equal(Math.round(Math.hypot(outside.x, outside.y, outside.z)), STATION_MAX - 1);
   // Already legal: untouched.
   const fine = { x: 20000, y: 4000, z: -9000 };
@@ -23,7 +23,7 @@ test('the nudged mark always satisfies the rule that refuses a bad one', () => {
   const state = newGame({ seed: 3, seats: ['Me', 'Rival'], human: [true, false] });
   const fleet = state.fleets.find((entry) => entry.seat === 0 && entry.ships.length);
   const floor = stationFloor(state.systems.find((entry) => entry.id === fleet.system));
-  for (const point of [{ x: 0, y: 0, z: 0 }, { x: 500, y: 900, z: -300 }, { x: 90000, y: 0, z: 0 }, { x: 12000, y: 0, z: -15000 }]) {
+  for (const point of [{ x: 0, y: 0, z: 0 }, { x: 500, y: 900, z: -300 }, { x: STATION_MAX * 1.5, y: 0, z: 0 }, { x: 12000, y: 0, z: -15000 }]) {
     const to = stationMark(point, floor);
     assert.equal(stationProblem(state, 0, { fleet: fleet.id, to }), null, `a click at ${JSON.stringify(point)} flies`);
   }

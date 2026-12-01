@@ -31,6 +31,7 @@ import { createCombatVfx } from './vfx-combat.js';
 import { PLUME_ART } from './plume-art.js';
 import { plumeFor } from './plume-thrust.js';
 import { CLASS_PROFILE, FLIGHT_GEARS, FLIGHT_SCALE, planFlight, stepFlight } from './flight-model.js';
+import { SECTOR_REACH } from './scale.js';
 
 const SEAT_FALLBACK = { 0: 0x4fd1c5, 1: 0xf56565, 2: 0xecc94b, 3: 0xa78bfa };
 
@@ -375,7 +376,9 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   // The wheel reaches four times farther out than the arena's 3 000: a shot fitted to a full
   // fleet of the twenty-times sector asks for about three and a half radii (167 000 u for eleven
   // capitals), and OrbitControls clamps every fitted shot to this ceiling just like a wheel dolly.
-  controls.maxDistance = 12000 * SECTOR_SCALE;
+  // The ceiling scales with the sector's reach, or the fitted shot of a ten-times-larger board
+  // would be clamped back to a third of it and the board would not fit on the glass at all.
+  controls.maxDistance = 12000 * SECTOR_SCALE * SECTOR_REACH;
   controls.maxPolarAngle = Math.PI * 0.94;
   controls.target.set(0, 0, 0);
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
@@ -1504,16 +1507,73 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     worldGroup.add(holder);
   }
 
+  /** The star's corona, painted once: a soft radial gradient, additive, white-hot to nothing. */
+  let starGlow = null;
+  function starGlowTexture() {
+    if (starGlow) return starGlow;
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const brush = canvas.getContext('2d');
+    const glow = brush.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    glow.addColorStop(0, 'rgba(255,252,240,1)');
+    glow.addColorStop(0.18, 'rgba(255,238,196,0.68)');
+    glow.addColorStop(0.45, 'rgba(255,198,124,0.2)');
+    glow.addColorStop(1, 'rgba(255,170,90,0)');
+    brush.fillStyle = glow;
+    brush.fillRect(0, 0, size, size);
+    starGlow = new THREE.CanvasTexture(canvas);
+    starGlow.colorSpace = THREE.SRGBColorSpace;
+    return starGlow;
+  }
+
   /**
-   * The sector's furniture: the belt and the gas banks. Rebuilt only when the terrain itself
-   * changes (a rock shattered, or the rock art finished generating), because `draw()` runs on
-   * every order written.
+   * The system's star: a hot disc, a corona wide enough to read at a sector's scale, and the light
+   * the whole sector is lit by — the key comes from it, so a hull's lit side is the side facing its
+   * sun, and the world has a terminator that belongs to the system it is in. It is a body too (see
+   * `sectorBodies`), so no course can be laid inside it.
+   */
+  function drawStar(star) {
+    if (!star) return;
+    const radius = Math.max(1, Number(star.r) || 1);
+    const at = new THREE.Vector3(Number(star.x) || 0, Number(star.y) || 0, Number(star.z) || 0);
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 32, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfff8e8, toneMapped: false }),
+    );
+    core.position.copy(at);
+    sectorGroup.add(core);
+
+    // A sun reads by its glow, not by its disc: at a sector's scale the disc is a few degrees, so
+    // the corona is eight radii of additive gradient and the star is a place on the glass.
+    const corona = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: starGlowTexture(),
+      color: 0xffe6b4,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+    }));
+    corona.position.copy(at);
+    corona.scale.setScalar(radius * 8);
+    sectorGroup.add(corona);
+
+    key.position.copy(at);
+    fill.position.set(-at.x, -Math.abs(at.y) - 1, -at.z);
+  }
+
+  /**
+   * The sector's furniture: the world's star, the fields of stone and the gas banks. Rebuilt only
+   * when the terrain itself changes (a rock shattered, or the rock art finished generating),
+   * because `draw()` runs on every order written.
    */
   function drawTerrain() {
     const terrain = battle?.terrain ?? null;
     const key = terrain
       ? [
         terrain.planet?.radius ?? 0,
+        terrain.star ? `${terrain.star.x}:${terrain.star.y}:${terrain.star.z}:${terrain.star.r}` : 'nostar',
         rockArt ? 'art' : 'plain',
         ...(terrain.rocks ?? []).map((rock) => `${rock.id}:${rock.destroyed ? 0 : 1}`),
         ...(terrain.nebulas ?? []).map((bank) => bank.id),
@@ -1526,6 +1586,10 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     nebulaField = null;
     if (!terrain) return;
     ensureRockArt();
+
+    // The star first: everything else is lit by it, and it is what makes the sector a place in a
+    // system rather than a box of rocks.
+    drawStar(terrain.star);
 
     // The arena's rocks, stone for stone: the same displaced spheres, the same generated
     // albedo/normal/roughness maps, the same tint and squash. Until the maps finish
@@ -2193,11 +2257,13 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   function sectorBodies() {
     const terrain = battle?.terrain;
     if (!terrain) return bodiesCache;
-    const key = `${terrain.planet?.radius ?? 0}|${(terrain.rocks ?? []).length}`;
+    const key = `${terrain.planet?.radius ?? 0}|${terrain.star ? `${terrain.star.x}:${terrain.star.r}` : ''}|${(terrain.rocks ?? []).length}`;
     if (key === bodiesKey) return bodiesCache;
     bodiesKey = key;
     bodiesCache = [
       ...(terrain.planet ? [{ id: 'world', x: 0, y: 0, z: 0, r: terrain.planet.radius * 1.04 }] : []),
+      // The star is solid like a world: a course ends on its skin, not in its photosphere.
+      ...(terrain.star ? [{ id: 'star', x: terrain.star.x, y: terrain.star.y, z: terrain.star.z, r: terrain.star.r }] : []),
       ...(terrain.rocks ?? []).filter((rock) => !rock.destroyed)
         .map((rock) => ({ id: rock.id, x: rock.x, y: rock.y, z: rock.z, r: rock.r })),
     ];
@@ -2462,25 +2528,50 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
    * It is also taken again when the canvas changes shape, because a frame fitted to a viewport
    * that was not measured yet is a frame that clips — the camera's own orbit still wins.
    */
+  /**
+   * The shot a sector opens on. The captain stands near the world, so the planet and the belt are
+   * readable; the sector's reach is what he can see by pulling the wheel back. The eye is put on
+   * the far side of the world from the star, a third of a right angle round from dead astern, so
+   * the system's sun sits near the edge of the glass with the world lit from behind it — the one
+   * arrangement that shows both, which is what a sector in a system actually looks like.
+   */
+  function sectorShot() {
+    const star = battle?.terrain?.star ?? null;
+    const flat = star ? Math.hypot(star.x, star.z) : 0;
+    if (!flat) return SHOT_DIRECTION_SECTOR;
+    const back = new THREE.Vector3(-star.x / flat, 0, -star.z / flat);
+    const side = new THREE.Vector3(-back.z, 0, back.x);
+    // A little off dead astern: the sun sits just past the world's shoulder, so the rim light on
+    // the planet and the disc of the sun agree about where the light is coming from.
+    const turn = (22 * Math.PI) / 180;
+    // Slightly under the plane, so the eye looks *up* at the world and the sun is in the frame
+    // behind it rather than above the top edge.
+    return back.multiplyScalar(Math.cos(turn)).addScaledVector(side, Math.sin(turn)).setY(-0.16).normalize();
+  }
+
   function openScene() {
     if (!battle) return;
     const world = battle.world;
-    // A sector is aimed at across a board, so the board is what is framed — the reach a course is
-    // allowed — and from an angle steep enough to lay a course on any part of the plane.
+    // A sector opens on its world and the belt round it — the tools a captain aims with — and the
+    // rest of the sector's reach is a wheel turn away. A fight frames its hulls instead.
     const board = battle.kind === 'sector' ? Number(battle.board) || 0 : 0;
+    const framed = board > 0 ? Number(battle.frame) || board : 0;
     const points = board > 0 ? [] : shotPoints();
-    if (board > 0) points.push({ x: 0, y: Number(world?.y) || 0, z: 0, size: board * BOX_OF_SPHERE });
+    if (board > 0) points.push({ x: 0, y: Number(world?.y) || 0, z: 0, size: framed * BOX_OF_SPHERE });
     else if (world) points.push({ x: 0, y: Number(world.y) || 0, z: 0, size: Number(world.radius) || 120 * SECTOR_SCALE });
     if (!points.length) return;
     const { target, distance } = fitShot(points);
     controls.target.copy(target);
-    camera.position.copy(target).addScaledVector(board > 0 ? SHOT_DIRECTION_SECTOR : SHOT_DIRECTION, distance);
+    camera.position.copy(target).addScaledVector(board > 0 ? sectorShot() : SHOT_DIRECTION, distance);
     controls.update();
   }
 
   function resize() {
     const width = container.clientWidth || 1;
     const height = container.clientHeight || 1;
+    // A hidden or collapsed panel reports nothing: a zero-width glass has no aspect, and fitting a
+    // shot through it throws the eye thousands of lengths away from a scene that was fine.
+    if (width < 2 || height < 2) return;
     renderer.setSize(width, height, false);
     labelRenderer.setSize(width, height);
     // The composer renders at the canvas' own ratio and size, or the post chain draws at 1×1.
