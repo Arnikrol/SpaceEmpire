@@ -450,21 +450,32 @@ function ensureBattleView() {
   return battleView;
 }
 
+/**
+ * The scene in hand: a fight if one is being fought, else the sector the captain is looking at.
+ * A sector is the same scene at another scale and its hulls come from the map's fleets instead of
+ * from a battle, so everything that names a hull — the click, the rubber band, the swarm — has to
+ * read both. Before this, marking a box in a peaceful sector ran to `state.battle`, found nothing
+ * and returned: the square drew and the hulls underneath it were never marked.
+ */
+function sceneInHand() {
+  if (!game?.state) return null;
+  if (game.state.battle) return game.state.battle;
+  return ui.sector && ui.selected ? sectorScene(game.state, ui.selected) : null;
+}
+
 /** The hulls marked right now: the swarm. One marked hull is a swarm of one. */
 function markedHulls() {
-  const battle = game?.state?.battle;
-  if (!battle) return [];
+  const scene = sceneInHand();
+  if (!scene) return [];
   const ids = ui.marked?.length ? ui.marked : ui.ship ? [ui.ship] : [];
-  return ids.map((id) => battle.ships.find((entry) => entry.id === id)).filter(Boolean);
+  return ids.map((id) => scene.ships.find((entry) => entry.id === id)).filter(Boolean);
 }
 
 /** A ship of our own is selected by clicking it; an enemy is a target, not a selection. */
 function onBattlePick(shipId) {
   if (!game || ui.busy) return;
   const battle = game.state.battle;
-  // A sector is the same scene at another scale: its hulls are drawn from the map's fleets,
-  // not from a battle, so a click there reads that scene rather than the fight.
-  const scene = battle ?? (ui.sector && ui.selected ? sectorScene(game.state, ui.selected) : null);
+  const scene = sceneInHand();
   if (!scene) return;
   const ship = scene.ships.find((entry) => entry.id === shipId);
   if (!ship || hullOf(ship) <= 0) return;
@@ -507,10 +518,29 @@ function markHulls(ids) {
 
 /** The rubber band let go: every hull it covered is the swarm from now on. */
 function onBattleMarquee(ids) {
-  if (!game?.state?.battle || ui.busy) return;
+  if (!game?.state || ui.busy) return;
+  const scene = sceneInHand();
+  if (!scene) return;
+  const battle = game.state.battle;
   if (!ids.length) {
     markHulls([]);
     setHint('Nothing marked — left-drag a box over your own hulls, or click one.');
+    renderBattle();
+    return;
+  }
+  if (!battle) {
+    // A sector flies **fleets**, not hulls: the box puts the fleet it covers in hand and rings
+    // every hull of it, because the course that follows is written for the whole formation.
+    const fleetId = String(ids[0]).split('-')[0];
+    const fleet = game.state.fleets.find((entry) => entry.id === fleetId && entry.seat === game.seat);
+    if (!fleet) return;
+    const whole = scene.ships.filter((ship) => String(ship.id).split('-')[0] === fleetId).map((ship) => ship.id);
+    const boxed = new Set(ids.map((id) => String(id).split('-')[0]));
+    ui.fleet = fleet.id;
+    markHulls(whole);
+    const count = whole.length;
+    setHint(`${count} hull${count === 1 ? '' : 's'} in hand — click where they should fly.`
+      + (boxed.size > 1 ? ' The other fleet in the box keeps its station.' : ''));
     renderBattle();
     return;
   }
@@ -594,7 +624,7 @@ function courseVerdict(point) {
       fleet: null,
       to: point,
       ok: false,
-      reason: 'Mark a hull in the sector (or pick a fleet in the panel), then click where it should fly.',
+      reason: 'Mark a hull in the sector (or Shift-drag a box over several, or pick a fleet in the panel), then click where it should fly.',
     };
   }
   const radius = Math.hypot(point.x, point.y ?? 0, point.z);
@@ -1300,7 +1330,7 @@ function renderBattle() {
     // The standing instruction is teaching, not feedback: it goes up once when the sector opens
     // and never again, or every "Course laid" the captain earns would be wiped by the next paint.
     if (!ui.sectorHint) {
-      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Close returns to the galaxy.');
+      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull (or Shift-drag a box over several; a box picks the fleet it covers), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Close returns to the galaxy.');
       ui.sectorHint = true;
     }
     return;
