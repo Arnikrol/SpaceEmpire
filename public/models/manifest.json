@@ -1,12 +1,20 @@
 {
   "_readme": "The hull art is the Battleships fleet (Battleships/starship-tactics/public/models, copied to models/bships with a bs- prefix); the planet set is the owner's own various_planets.glb. A missing or broken file falls back to procedural art, so the game still runs without this folder.",
+  "_wanted": "The seven classes the Battleships fleet never had are wired below as ships/<class>.glb: the file is simply missing until it is dropped in, and until then the class is drawn procedurally. models/CREDITS.md names one downloadable CC-BY model per slot, with its link.",
   "ships": {
     "scout": "bships/bs-sabre.glb",
     "corvette": "bships/bs-hydra.glb",
     "colony": "bships/bs-lexington.glb",
     "cruiser": "bships/bs-cruiser.glb",
     "dreadnought": "bships/bs-dreadnought.glb",
-    "militia": "bships/bs-unsa.glb"
+    "militia": "bships/bs-unsa.glb",
+    "miner": "ships/miner.glb",
+    "transport": "ships/transport.glb",
+    "research": "ships/research.glb",
+    "frigate": "ships/frigate.glb",
+    "carrier": "ships/carrier.glb",
+    "battleship": "ships/battleship.glb",
+    "titan": "ships/titan.glb"
   },
   "_length": "Ships are drawn at their class's length (hullLengthOf in tactical-rules.js: fighter 42, warship 126, destroyer 252 arena units), so this file names art only — there is no per-file scale to drift.",
   "_planets": "various_planets.glb holds ten separate worlds, one mesh per material. Each planet type names the meshes it is built from, in order: the surface first, then any cloud shell.",
@@ -41,6 +49,13 @@
     "colony": 0,
     "cruiser": 0,
     "dreadnought": 0,
-    "militia": 0
+    "militia": 0,
+    "miner": 0,
+    "transport": 0,
+    "research": 0,
+    "frigate": 0,
+    "carrier": 0,
+    "battleship": 0,
+    "titan": 0
   }
 }

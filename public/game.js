@@ -565,7 +565,17 @@ function markedFleet(state) {
 function animateFlight(systemId, fleet, to) {
   const scene = systemId ? sectorScene(game.state, systemId) : null;
   if (!battleView || !scene) return Promise.resolve();
-  const ids = fleet.ships.map((ship, index) => `${fleet.id}-${index}`);
+  // The ids come from the scene, which is the only thing that knows how the view named its hulls:
+  // a sector numbers its slots across the whole system (`f1-0`, `f2-2`, `f3-3`), so a fleet's own
+  // index is not its hull's id, and a hull the view has never heard of cannot be flown.
+  const prefix = `${fleet.id}-`;
+  const ids = (scene.ships ?? []).filter((ship) => String(ship.id).startsWith(prefix)).map((ship) => ship.id);
+  if (!ids.length) {
+    // The view draws every hull in the sector, so a fleet with no hull there is a naming bug —
+    // and its course would be spent as a jump to the mark instead of a flight. Say so loudly.
+    console.warn(`No drawn hulls for fleet ${fleet.id} in ${systemId}: the course will not be flown.`);
+    return Promise.resolve();
+  }
   return battleView.fly(ids, to);
 }
 
@@ -1472,7 +1482,7 @@ function sectorScene(state, systemId) {
   for (const fleet of here) {
     const mine = fleet.seat === game.seat;
     const list = mine ? fleet.ships : Array.from({ length: fleet.hulls ?? 0 }, () => ({ type: 'corvette', hp: 20 }));
-    for (const ship of list) {
+    for (const [index, ship] of list.entries()) {
       const seat = fleet.seat;
       const angle = (slot / Math.max(1, here.length * 2)) * Math.PI * 2 + seat;
       const radius = worldRadius * 1.35 + (slot % 3) * 70 * SECTOR_SCALE;
@@ -1486,11 +1496,23 @@ function sectorScene(state, systemId) {
       const course = fleet.stationMove;
       const berth = fleet.station ?? (course ? { x: course.to.x, y: course.to.y ?? 0, z: course.to.z } : null);
       const flown = course ? 1 - (course.left ?? 0) / Math.max(1, course.total ?? 1) : 1;
-      const x = berth ? Math.round(ringX + (berth.x - ringX) * flown) : ringX;
-      const y = berth ? Math.round(ringY + ((berth.y ?? 0) - ringY) * flown) : ringY;
-      const z = berth ? Math.round(ringZ + (berth.z - ringZ) * flown) : ringZ;
+      // A squadron is not a point: every hull keeps a berth of its own around the fleet's mark, or
+      // a fleet that has been sent somewhere draws its hulls on top of each other and the second
+      // one reads as missing.
+      const ring = Math.max(1, list.length);
+      const phi = (index / ring) * Math.PI * 2 + seat;
+      const spread = list.length > 1 ? 45 * SECTOR_SCALE : 0;
+      const offX = Math.round(Math.cos(phi) * spread);
+      const offZ = Math.round(Math.sin(phi) * spread);
+      const offY = Math.round(((index % 3) - 1) * spread * 0.35);
+      const x = (berth ? Math.round(ringX + (berth.x - ringX) * flown) : ringX) + offX;
+      const y = (berth ? Math.round(ringY + ((berth.y ?? 0) - ringY) * flown) : ringY) + offY;
+      const z = (berth ? Math.round(ringZ + (berth.z - ringZ) * flown) : ringZ) + offZ;
+      // A hull's id is its fleet's own index, not its place in the whole system's berth list: the
+      // view, the marking and the flight all name a hull by this, so it must not shift when
+      // another fleet arrives or leaves the sector.
       ships.push(dressHull(ship.type, {
-        id: `${fleet.id}-${slot}`,
+        id: `${fleet.id}-${index}`,
         seat,
         x, y, z,
         // Turned in toward the world it is watching.

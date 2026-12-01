@@ -237,23 +237,83 @@ const PHASER_CORE = 0xfff2c9;
 const FX_WORLD_SCALE = SECTOR_SCALE * 5.9;
 
 
-/** A hull shape for a ship we have no model for: cheap, readable, and obviously not art. */
+/**
+ * A hull shape for a ship we have no model for: cheap, readable, and obviously not art.
+ *
+ * The shape follows the *role*, not just the class, because seven of the twelve classes wait for
+ * their downloaded art and a miner that reads as a fighter is a miner nobody can tell apart on the
+ * map. Every shape is built from boxes, cones and cylinders around the same convention as the
+ * models: nose along +x, deck up.
+ */
 function proceduralHull(type, colour, length = 100) {
   const material = new THREE.MeshStandardMaterial({ color: colour, emissive: new THREE.Color(colour).multiplyScalar(0.25), roughness: 0.55, metalness: 0.2 });
   const group = new THREE.Group();
+  const add = (geometry, x = 0, y = 0, z = 0, spin = 0) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    if (spin) mesh.rotation.z = spin;
+    group.add(mesh);
+    return mesh;
+  };
+  const nose = () => add(new THREE.ConeGeometry(length * 0.16, length, 6), 0, 0, 0, -Math.PI / 2);
+
   if (type === 'militia') {
-    const hub = new THREE.Mesh(new THREE.TorusGeometry(length * 0.27, length * 0.0625, 8, 24), material);
-    group.add(hub);
-    const spoke = new THREE.Mesh(new THREE.BoxGeometry(length * 0.0625, length * 0.0625, length), material);
-    group.add(spoke);
+    add(new THREE.TorusGeometry(length * 0.27, length * 0.0625, 8, 24));
+    add(new THREE.BoxGeometry(length * 0.0625, length * 0.0625, length));
     return group;
   }
-  const hull = new THREE.Mesh(new THREE.ConeGeometry(length * 0.16, length, 6), material);
-  hull.rotation.z = -Math.PI / 2;
-  group.add(hull);
-  const wing = new THREE.Mesh(new THREE.BoxGeometry(length * 0.28, length * 0.05, length * 0.36), material);
-  wing.position.x = -length * 0.18;
-  group.add(wing);
+  if (type === 'miner') {
+    // A working hull: a heavy spine, ore tanks down each flank, and a drill on the nose.
+    add(new THREE.BoxGeometry(length * 0.72, length * 0.14, length * 0.18));
+    for (const z of [-1, 1]) {
+      const tank = add(new THREE.CylinderGeometry(length * 0.1, length * 0.1, length * 0.46, 10), -length * 0.1, 0, z * length * 0.16, -Math.PI / 2);
+      tank.rotation.z = Math.PI / 2;
+    }
+    add(new THREE.ConeGeometry(length * 0.09, length * 0.2, 8), length * 0.42, 0, 0, -Math.PI / 2);
+    return group;
+  }
+  if (type === 'transport') {
+    // Containers on a spine: the silhouette of a full hold.
+    add(new THREE.BoxGeometry(length * 0.86, length * 0.1, length * 0.1));
+    for (let i = 0; i < 4; i += 1) {
+      add(new THREE.BoxGeometry(length * 0.17, length * 0.16, length * 0.3), length * (0.26 - i * 0.19), 0, 0);
+    }
+    return group;
+  }
+  if (type === 'research') {
+    // A spindle with a dish: built to look at things, not to shoot them.
+    add(new THREE.CylinderGeometry(length * 0.09, length * 0.05, length * 0.82, 10), 0, 0, 0, -Math.PI / 2);
+    add(new THREE.SphereGeometry(length * 0.13, 12, 8), length * 0.3, 0, 0);
+    const dish = add(new THREE.CylinderGeometry(length * 0.2, length * 0.02, length * 0.06, 14), -length * 0.16, length * 0.06, 0);
+    dish.rotation.z = Math.PI / 2.4;
+    return group;
+  }
+  if (type === 'carrier') {
+    // A slab with a flight deck: the widest hull in the game.
+    add(new THREE.BoxGeometry(length, length * 0.14, length * 0.34));
+    add(new THREE.BoxGeometry(length * 0.62, length * 0.2, length * 0.42), length * 0.08, length * 0.02, 0);
+    add(new THREE.BoxGeometry(length * 0.24, length * 0.08, length * 0.5), -length * 0.3, -length * 0.02, 0);
+    return group;
+  }
+  if (type === 'battleship' || type === 'titan') {
+    // Gun decks down the spine, in blocks: the more blocks, the heavier the ship reads.
+    const blocks = type === 'titan' ? 4 : 3;
+    add(new THREE.BoxGeometry(length * 0.9, length * 0.16, length * 0.26));
+    for (let i = 0; i < blocks; i += 1) {
+      add(new THREE.BoxGeometry(length * 0.12, length * 0.1, length * 0.3), length * (0.3 - i * 0.2), length * 0.11, 0);
+      for (const z of [-1, 1]) {
+        add(new THREE.CylinderGeometry(length * 0.012, length * 0.012, length * 0.16, 6), length * (0.34 - i * 0.2), length * 0.11, z * length * 0.09, -Math.PI / 2);
+      }
+    }
+    nose();
+    return group;
+  }
+  // The fighters and escorts: a dart with a wing, as before.
+  nose();
+  add(new THREE.BoxGeometry(length * 0.28, length * 0.05, length * 0.36), -length * 0.18);
+  if (type === 'frigate' || type === 'destroyer' || type === 'cruiser') {
+    for (const z of [-1, 1]) add(new THREE.BoxGeometry(length * 0.34, length * 0.06, length * 0.06), -length * 0.1, 0, z * length * 0.15);
+  }
   return group;
 }
 

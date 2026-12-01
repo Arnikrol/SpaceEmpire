@@ -131,6 +131,83 @@
       "uid": "73c6c24e7c40409cafc6adacd5d71ff5",
       "viewer": "https://sketchfab.com/3d-models/various-planets-73c6c24e7c40409cafc6adacd5d71ff5",
       "why": "A set of worlds in one file; split it and each planet type gets its own look."
+    },
+    {
+      "role": "miner",
+      "name": "Industrial Ship - Concept by Alexander Preuss",
+      "author": "Argon_Matt",
+      "faces": 27126,
+      "licence": "CC Attribution",
+      "uid": "e60ba9d4e7374dbd9a4dc6a0422ebe2c",
+      "viewer": "https://sketchfab.com/3d-models/industrial-ship-concept-by-alexander-preuss-e60ba9d4e7374dbd9a4dc6a0422ebe2c",
+      "save": "public/models/ships/miner.glb",
+      "why": "A working hull, not a warship: gantries and tanks read as an asteroid miner, and 27 k faces is light enough to draw beside a world."
+    },
+    {
+      "role": "transport",
+      "name": "Space Cargo Ship Transporter",
+      "author": "dradnon",
+      "faces": 27778,
+      "licence": "CC Attribution",
+      "uid": "76c18dcb6a0043d6ab05ed9f9c26330b",
+      "viewer": "https://sketchfab.com/3d-models/space-cargo-ship-transporter-76c18dcb6a0043d6ab05ed9f9c26330b",
+      "save": "public/models/ships/transport.glb",
+      "why": "Boxy container stack: the one hull whose silhouette says 'hold full of ore' at a glance."
+    },
+    {
+      "role": "research",
+      "name": "Valley Forge — Greenhouse Space Freighter",
+      "author": "janitor",
+      "faces": 180500,
+      "licence": "CC Attribution",
+      "uid": "35e40bd143d34277b61e5647c27440a9",
+      "viewer": "https://sketchfab.com/3d-models/valley-forge-greenhouse-space-freighter-35e40bd143d34277b61e5647c27440a9",
+      "save": "public/models/ships/research.glb",
+      "why": "A hull built around a glass habitat: exactly what a science ship orbiting a world should look like."
+    },
+    {
+      "role": "frigate",
+      "name": "3I/ATLAS",
+      "author": "vaportrash",
+      "faces": 41086,
+      "licence": "CC Attribution",
+      "uid": "1296cb171df2427ba92e60b6f4c070fd",
+      "viewer": "https://sketchfab.com/3d-models/3iatlas-1296cb171df2427ba92e60b6f4c070fd",
+      "save": "public/models/ships/frigate.glb",
+      "why": "Escort weight: long, thin and armed, a size between the corvette and the cruiser."
+    },
+    {
+      "role": "carrier",
+      "name": "SDF Carrier / spaceship",
+      "author": "Xaxary",
+      "faces": 174438,
+      "licence": "CC Attribution",
+      "uid": "02c3db177a424cae80f479a3b15eb3e5",
+      "viewer": "https://sketchfab.com/3d-models/sdf-carrier-spaceship-02c3db177a424cae80f479a3b15eb3e5",
+      "save": "public/models/ships/carrier.glb",
+      "why": "A slab of a hull with bays down its flank — a carrier that reads as one from across the sector."
+    },
+    {
+      "role": "battleship",
+      "name": "Space Battleship Aquamarine",
+      "author": "kirikom9000",
+      "faces": 113136,
+      "licence": "CC Attribution",
+      "uid": "c508be042d9a4d358359623f6be34bc3",
+      "viewer": "https://sketchfab.com/3d-models/space-battleship-aquamarine-c508be042d9a4d358359623f6be34bc3",
+      "save": "public/models/ships/battleship.glb",
+      "why": "Gun decks along the spine and a plated bow: the Dominion's line ship."
+    },
+    {
+      "role": "titan",
+      "name": "Capital Ship Mnemnosyne Low Poly",
+      "author": "JKnight",
+      "faces": 79345,
+      "licence": "CC Attribution",
+      "uid": "82624e295f59498e99c14a6e98133ab5",
+      "viewer": "https://sketchfab.com/3d-models/capital-ship-mnemnosyne-low-poly-82624e295f59498e99c14a6e98133ab5",
+      "save": "public/models/ships/titan.glb",
+      "why": "Low-poly so the biggest hull in the game is also the cheapest to draw; its mass is the point."
     }
   ]
 }
