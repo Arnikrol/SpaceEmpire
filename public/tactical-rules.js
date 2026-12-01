@@ -392,23 +392,28 @@ export const SECTOR = Object.freeze({
   /** The world: a size-1 planet is 17 920 across, a size-5 one 29 280. */
   planetRadius: 377 * SECTOR_SCALE,
   planetPerSize: 71 * SECTOR_SCALE,
-  // The volume is ten times the old arena, so the fields are spread over it rather than piled in
-  // the middle: the old belt stays where it was (that is where a fight happens), and fields of
-  // stone carry on outward to fill the system.
-  clusters: 8,
-  farClusters: 26,
-  rocks: 300,
-  rockRadius: { min: 94 * SECTOR_SCALE, max: 181 * SECTOR_SCALE },
-  /** A field of stones scattered over this radius: wide enough that the fields tile the sphere. */
-  clusterSpread: 373 * SECTOR_SCALE,
-  farSpread: 3_730 * SECTOR_SCALE,
+  // The volume is ten times the old arena, and the owner wants it to *feel* that big: the fields
+  // are spread through the whole of it, far apart, with a lot of empty space between them — and no
+  // stone starts closer to the world than half its distance to the star (2026-12-01).
+  rocks: 360,
+  rockRadius: { min: 150 * SECTOR_SCALE, max: 300 * SECTOR_SCALE },
+  /** Half the way to the sun, at least: near space is the world's, not the belt's. */
+  beltFloorShare: 0.5,
+  /** And no further out than this share of the shell, so the rim stays open water. */
+  beltCeilShare: 0.96,
+  /**
+   * Four shapes a system's stone can take, picked by the system's own seed: a tilted ring with
+   * gaps in it, a handful of separate clumps, a broken stream, or a thin scatter with one knot.
+   * Two worlds are meant to read as two places, not the same map with the stones moved about.
+   */
+  topographies: ['belt', 'clusters', 'stream', 'sparse'],
   /** A few giants among the pebbles: a landmark a course is laid round, not a pebble to thread. */
-  giantShare: 0.05,
-  giantScale: 3.4,
-  nebulas: 7,
-  nebulaRadius: { min: 1_000 * SECTOR_SCALE, max: 1_700 * SECTOR_SCALE },
+  giantShare: 0.06,
+  giantScale: 3.6,
+  nebulas: { min: 5, max: 9 },
+  nebulaRadius: { min: 1_800 * SECTOR_SCALE, max: 3_000 * SECTOR_SCALE },
   /** Banks keep this much clear of each other, so they read as places, not as one fog. */
-  nebulaGap: 1_600 * SECTOR_SCALE,
+  nebulaGap: 2_400 * SECTOR_SCALE,
   /**
    * The system's star, on the edge of the arena: far enough out that a course cannot reach it
    * (the board ends well inside), big enough to light the sector and to read as a sun.
@@ -525,76 +530,142 @@ export function sectorTerrain(system = {}) {
   const starClear = starRadius * 1.35;
   const awayFromStar = (point) => Math.hypot(point.x - star.x, point.y - star.y, point.z - star.z) > starClear;
 
-  // Two belts in one. The old field stays inside the engagement zone, because that is where a
-  // fight is fought and a battle needs its boulders; the rest of the fields carry on out to the
-  // rim, so a sector reads as somewhere in a system rather than a boulder in an empty box.
-  const sow = ({ clusters, sphere, limit, spread }) => {
-    for (let cluster = 0; cluster < clusters; cluster += 1) {
-      let centre = null;
-      for (let tries = 0; tries < 80 && !centre; tries += 1) {
-        const point = spherePoint(roll, sphere);
-        if (Math.hypot(point.x, point.y, point.z) < clear) continue;
-        if (!awayFromStar(point)) continue;
-        if (inLane(point)) continue;
-        centre = point;
+  // The belt lies between the world and its star, and never round the world: the owner's rule
+  // (2026-12-01) is that no stone starts closer than half the way out to the sun, so a sector's
+  // near space is empty and the fields are somewhere a course is laid *to*.
+  const beltFloor = starDistance * SECTOR.beltFloorShare;
+  const beltCeil = BATTLE.arenaRadius * SECTOR.beltCeilShare;
+  const bandSpan = beltCeil - beltFloor;
+
+  /** A stone, if it is allowed there: in the band, out of the star, out of the lanes. */
+  const stone = (point) => {
+    if (rocks.length >= SECTOR.rocks) return false;
+    const distance = Math.hypot(point.x, point.y, point.z);
+    if (distance < beltFloor + 2 || distance > beltCeil) return false;
+    if (!awayFromStar(point)) return false;
+    if (inLane(point)) return false;
+    // A belt is a spread of sizes, not a rack of identical boulders: two in five stones are
+    // pebbles you can thread between, the rest are the boulders that decide a course — and now and
+    // then a giant, which is a place rather than an obstacle.
+    const giant = roll() < SECTOR.giantShare;
+    const r = Math.round((SECTOR.rockRadius.min + roll() * (SECTOR.rockRadius.max - SECTOR.rockRadius.min))
+      * (giant ? SECTOR.giantScale : roll() < 0.4 ? 0.45 : 1));
+    const gap = Math.hypot(point.x - star.x, point.y - star.y, point.z - star.z);
+    if (gap < starClear + r) return false;
+    rocks.push({
+      id: `rock-${rocks.length}`, x: Math.round(point.x), y: Math.round(point.y), z: Math.round(point.z), r,
+    });
+    return true;
+  };
+  /** A point anywhere in the belt: the band is a shell, so any bearing and any radius in it. */
+  const inBand = () => spherePoint(roll, beltFloor + roll() * bandSpan);
+
+  // The topography: the system's own seed picks one of four, so no two worlds read as one map.
+  const kind = SECTOR.topographies[Math.floor(roll() * SECTOR.topographies.length) % SECTOR.topographies.length];
+
+  if (kind === 'belt') {
+    // A ring: a plane tilted off the ecliptic, stones along a few arcs with empty sky between them.
+    const tilt = (roll() - 0.5) * 0.55;
+    const spin = roll() * Math.PI * 2;
+    const ringRadius = beltFloor + bandSpan * (0.2 + roll() * 0.5);
+    const thickness = ringRadius * 0.045;
+    const turn = (x, y, z) => {
+      const lifted = { y: y * Math.cos(tilt) - z * Math.sin(tilt), z: y * Math.sin(tilt) + z * Math.cos(tilt) };
+      return { x: x * Math.cos(spin) + lifted.z * Math.sin(spin), y: lifted.y, z: -x * Math.sin(spin) + lifted.z * Math.cos(spin) };
+    };
+    const arcs = 5 + Math.floor(roll() * 5);
+    for (let arc = 0; arc < arcs; arc += 1) {
+      const start = roll() * Math.PI * 2;
+      const span = 0.3 + roll() * 0.85;
+      const count = 8 + Math.floor(roll() * 15);
+      for (let index = 0; index < count; index += 1) {
+        const angle = start + (index / count) * span;
+        const rr = ringRadius + (roll() * 2 - 1) * thickness;
+        const point = { x: Math.cos(angle) * rr, y: (roll() * 2 - 1) * thickness, z: Math.sin(angle) * rr };
+        stone(turn(point.x, point.y, point.z));
       }
-      if (!centre) continue;
-      const count = 6 + Math.floor(roll() * 5);
-      for (let index = 0; index < count && rocks.length < SECTOR.rocks; index += 1) {
-        const point = {
+    }
+  } else if (kind === 'stream') {
+    // A broken stream: debris torn along an orbit, following the belt's curve rather than cutting
+    // across the middle of the system, with stones missing where the stream broke.
+    const from = inBand();
+    const to = inBand();
+    const fromLength = Math.hypot(from.x, from.y, from.z) || 1;
+    const toLength = Math.hypot(to.x, to.y, to.z) || 1;
+    const fromDir = { x: from.x / fromLength, y: from.y / fromLength, z: from.z / fromLength };
+    const toDir = { x: to.x / toLength, y: to.y / toLength, z: to.z / toLength };
+    const span = fromLength * Math.acos(Math.max(-1, Math.min(1,
+      fromDir.x * toDir.x + fromDir.y * toDir.y + fromDir.z * toDir.z))) || fromLength;
+    const count = 90 + Math.floor(roll() * 70);
+    for (let index = 0; index < count; index += 1) {
+      const t = roll();
+      const bend = { x: fromDir.x * (1 - t) + toDir.x * t, y: fromDir.y * (1 - t) + toDir.y * t, z: fromDir.z * (1 - t) + toDir.z * t };
+      const bendLength = Math.hypot(bend.x, bend.y, bend.z) || 1;
+      const rr = fromLength * (1 - t) + toLength * t + (roll() * 2 - 1) * span * 0.02;
+      // A stream is a ribbon, not a line: the stones sit within a width of the curve, thickest along
+      // its middle.
+      const spread = span * (0.02 + roll() * 0.05);
+      const jitter = () => (roll() * 2 - 1) ** 3 * spread;
+      stone({
+        x: (bend.x / bendLength) * rr + jitter(),
+        y: (bend.y / bendLength) * rr + jitter() * 0.7,
+        z: (bend.z / bendLength) * rr + jitter(),
+      });
+    }
+  } else if (kind === 'sparse') {
+    // Thin air and one knot: a handful of loners across the whole band, and a single small field.
+    const loners = 70 + Math.floor(roll() * 55);
+    for (let index = 0; index < loners; index += 1) stone(inBand());
+    const knot = inBand();
+    const spread = beltFloor * (0.03 + roll() * 0.04);
+    const count = 14 + Math.floor(roll() * 16);
+    for (let index = 0; index < count; index += 1) {
+      stone({
+        x: knot.x + (roll() * 2 - 1) * spread,
+        y: knot.y + (roll() * 2 - 1) * spread * 0.7,
+        z: knot.z + (roll() * 2 - 1) * spread,
+      });
+    }
+  } else {
+    // Clumps: a few separate fields, far apart, each its own size and its own density.
+    const fields = 7 + Math.floor(roll() * 6);
+    for (let field = 0; field < fields; field += 1) {
+      const centre = inBand();
+      const spread = beltFloor * (0.02 + roll() * 0.05);
+      const count = 14 + Math.floor(roll() * 17);
+      for (let index = 0; index < count; index += 1) {
+        stone({
           x: centre.x + (roll() * 2 - 1) * spread,
           y: centre.y + (roll() * 2 - 1) * spread * 0.7,
           z: centre.z + (roll() * 2 - 1) * spread,
-        };
-        if (Math.hypot(point.x, point.y, point.z) > limit) continue;
-        if (Math.hypot(point.x, point.y, point.z) < clear) continue;
-        if (!awayFromStar(point)) continue;
-        // A cluster scatters: a rock that strays into a deployment lane would open the fight with a
-        // boulder in a line, so the lane is checked for each rock and not just for the cluster.
-        if (inLane(point)) continue;
-        // A belt is a spread of sizes, not a rack of identical boulders: two in five rocks are
-        // pebbles you can thread between, the rest are the boulders that decide a course — and now
-        // and then a giant, which is a place rather than an obstacle.
-        const giant = roll() < SECTOR.giantShare;
-        const r = Math.round((SECTOR.rockRadius.min + roll() * (SECTOR.rockRadius.max - SECTOR.rockRadius.min))
-          * (giant ? SECTOR.giantScale : roll() < 0.4 ? 0.45 : 1));
-        const gap = Math.hypot(point.x - star.x, point.y - star.y, point.z - star.z);
-        if (gap < starClear + r) continue;
-        rocks.push({
-          id: `rock-${rocks.length}`, x: Math.round(point.x), y: Math.round(point.y), z: Math.round(point.z), r,
         });
       }
     }
-  };
-  // The belt the fight happens in, then the fields that fill the rest of the system.
-  sow({
-    clusters: SECTOR.clusters,
-    sphere: BATTLE.zoneRadius * 0.86,
-    limit: BATTLE.zoneRadius * 0.98,
-    spread: SECTOR.clusterSpread,
-  });
-  sow({
-    clusters: SECTOR.farClusters,
-    sphere: BATTLE.arenaRadius * 0.88,
-    limit: BATTLE.arenaRadius * 0.97,
-    spread: SECTOR.farSpread,
-  });
+  }
 
-  for (let index = 0; index < SECTOR.nebulas; index += 1) {
+  // Every sector keeps somewhere to fly: a shape that thinned out below this is topped up with
+  // stones scattered through the belt, so "empty space" never means an empty map.
+  for (let guard = 0; rocks.length < 40 && guard < 400; guard += 1) stone(inBand());
+
+  const banks = SECTOR.nebulas.min + Math.floor(roll() * (SECTOR.nebulas.max - SECTOR.nebulas.min + 1));
+  for (let index = 0; index < banks; index += 1) {
     let r = Math.round(SECTOR.nebulaRadius.min + roll() * (SECTOR.nebulaRadius.max - SECTOR.nebulaRadius.min));
     let centre = null;
     // A bank that will not fit at full size is laid smaller: the sector keeps its places to hide
     // even when the world is a size-5 giant and the shell is crowded.
-    for (const share of [1, 0.8, 0.62, 0.5]) {
+    for (const share of [1, 0.82, 0.66, 0.52]) {
       r = Math.round((SECTOR.nebulaRadius.min + roll() * (SECTOR.nebulaRadius.max - SECTOR.nebulaRadius.min)) * share);
-      for (let tries = 0; tries < 80 && !centre; tries += 1) {
-        const point = spherePoint(roll, BATTLE.arenaRadius * 0.7);
+      // The bank must fit between the world and the shell at *some* radius, or there is no place
+      // for it; inside that band it is placed anywhere, so the banks fill the volume.
+      const low = radius + r + 30 * SECTOR_SCALE;
+      const high = BATTLE.arenaRadius * 0.86 - r;
+      for (let tries = 0; tries < 160 && !centre && high > low; tries += 1) {
+        const point = spherePoint(roll, low + roll() * (high - low));
         const distance = Math.hypot(point.x, point.y, point.z);
         // A bank sits off the world and off its neighbour: two banks are two places. It also stays
         // inside the shell, so the rim of the arena is never permanently blind — a fight that drifts
         // into a bank at the wall can neither shoot nor be shot and never ends.
-        if (distance < radius + r + 30 * SECTOR_SCALE) continue;
-        if (distance + r > BATTLE.arenaRadius * 0.86) continue;
+        if (distance + r > BATTLE.arenaRadius * 0.9) continue;
         if (!awayFromStar({ x: point.x, y: point.y, z: point.z })) continue;
         // A bank around a deployment line would open every fight with both fleets blind, so the
         // whole sphere is kept out of the lanes, not just its centre.
@@ -608,7 +679,7 @@ export function sectorTerrain(system = {}) {
     nebulas.push({ id: `nebula-${index}`, x: Math.round(centre.x), y: Math.round(centre.y), z: Math.round(centre.z), r });
   }
 
-  return { planet: { type: system.type ?? 'barren', size, x: 0, y: 0, z: 0, radius }, star, rocks, nebulas };
+  return { planet: { type: system.type ?? 'barren', size, x: 0, y: 0, z: 0, radius }, star, rocks, nebulas, kind };
 }
 
 /** Is this point inside a gas bank? A bank is a blackout for sensors and for guns. */

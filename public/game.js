@@ -20,7 +20,7 @@ import { createStarMap } from './map3d.js';
 import { createBattleView } from './battle3d.js';
 import { holdClear } from './flight-model.js';
 import {
-  ARC_LABELS, BATTLE, BATTLE_HULLS, bearsOn, CLASS_GUNS, FACE_LABELS, leadPoint, mountOf, PART_KEYS, PART_LABELS, SECTOR_SCALE, SHIELD_FACES, VERBS, WEAPONS,
+  ARC_LABELS, BATTLE, BATTLE_HULLS, bearsOn, CLASS_GUNS, FACE_LABELS, leadPoint, mountOf, PART_KEYS, PART_LABELS, SECTOR, SECTOR_SCALE, SHIELD_FACES, VERBS, WEAPONS,
   battlePlanOf, bearingFace, bodyRadiusOf, bodyUnder, courseNeedsTurn, coursePoints, dressHull, forwardOf,
   gunReady, gunReaches, hitChance, hullLengthOf, hullOf, insideNebula, maxHullOf, sectorTerrain, shipRadiusOf, turnBudgetOf,
 } from './tactical-rules.js';
@@ -1578,10 +1578,11 @@ function sectorScene(state, systemId) {
     // the hulls are drawn small against it. A battle keeps the hulls at full size.
     world: { type: terrain.planet.type, radius: worldRadius, y: 0 },
     // How far from the middle a course may lie: the sector's own rim, so the shot frames the whole
-    // board the captain can actually fly across. `frame` is what the shot opens on: the world and
-    // its belt, with the sector's reach a wheel turn away.
+    // board the captain can actually fly across. `frame` is what the shot opens on: the world, and
+    // the inner edge of the belt beyond it — the fields start half-way to the sun, so a shot tight
+    // on the world would open on empty space.
     board: STATION_MAX,
-    frame: Math.round(BATTLE.zoneRadius),
+    frame: Math.round(BATTLE.arenaRadius * SECTOR.star.distance * SECTOR.beltFloorShare * 0.78),
     terrain,
     hullScale: 1.34,
     ships,

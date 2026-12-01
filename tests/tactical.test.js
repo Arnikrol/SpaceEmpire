@@ -528,33 +528,48 @@ test('a sector carries one world, fields of stone, banks of gas and its star —
   const terrain = sectorTerrain(system);
   assert.deepEqual(sectorTerrain(system), terrain, 'the same system is the same battlefield');
   assert.equal(terrain.planet.radius, SECTOR.planetRadius + 5 * SECTOR.planetPerSize, 'a size-5 world is the biggest one there is');
-  assert.ok(terrain.rocks.length >= 200, `fields of stone, not one belt: ${terrain.rocks.length} rocks`);
+  assert.ok(terrain.rocks.length >= 45, `somewhere to fly: ${terrain.rocks.length} rocks`);
+  const starDistance = Math.hypot(terrain.star.x, terrain.star.y, terrain.star.z);
+  const halfWay = starDistance * SECTOR.beltFloorShare;
   for (const rock of terrain.rocks) {
     const distance = Math.hypot(rock.x, rock.y, rock.z);
-    assert.ok(distance < BATTLE.arenaRadius, 'every rock is inside the engagement sphere');
-    assert.ok(distance > terrain.planet.radius + rock.r, 'and outside the world it orbits');
+    assert.ok(distance < BATTLE.arenaRadius, 'every rock is inside the shell');
+    // The owner's rule: no stone starts closer to the world than half its distance to the star.
+    assert.ok(distance >= halfWay - 2, `a rock at ${Math.round(distance)} u starts too near the world (${Math.round(halfWay)} u)`);
     const inLane = Math.abs(rock.x) >= SECTOR.lane.inner && Math.abs(rock.x) <= SECTOR.lane.outer
       && Math.abs(rock.z) <= SECTOR.lane.z && Math.abs(rock.y) <= SECTOR.lane.y;
     assert.ok(!inLane, 'and clear of the deployment lanes');
     const toStar = Math.hypot(rock.x - terrain.star.x, rock.y - terrain.star.y, rock.z - terrain.star.z);
     assert.ok(toStar > terrain.star.r + rock.r, 'and nothing is inside the star');
   }
-  // The arena is ten times the old one, and the space is *filled*: stones both where a fight is
-  // fought and out in the far volume, not one clump in the middle.
-  const near = terrain.rocks.filter((rock) => Math.hypot(rock.x, rock.y, rock.z) <= BATTLE.zoneRadius);
-  const far = terrain.rocks.filter((rock) => Math.hypot(rock.x, rock.y, rock.z) > BATTLE.zoneRadius * 4);
-  assert.ok(near.length >= 20, `the engagement zone keeps its own belt, ${near.length} stones`);
-  assert.ok(far.length >= 20, `and the far volume has its fields, ${far.length} stones`);
-  assert.equal(terrain.nebulas.length, SECTOR.nebulas, 'the banks the rules promise are the banks that are drawn');
+  // A belt is a spread of sizes, not a rack of identical boulders.
+  const radii = terrain.rocks.map((rock) => rock.r).sort((a, b) => a - b);
+  assert.ok(radii[radii.length - 1] > radii[0] * 3, 'pebbles and boulders in the same field');
+  assert.ok(terrain.nebulas.length >= SECTOR.nebulas.min && terrain.nebulas.length <= SECTOR.nebulas.max,
+    `the banks the rules promise lie between ${SECTOR.nebulas.min} and ${SECTOR.nebulas.max}, got ${terrain.nebulas.length}`);
   for (const bank of terrain.nebulas) {
     assert.ok(Math.hypot(bank.x, bank.y, bank.z) > terrain.planet.radius + bank.r, 'a bank is not inside the world');
     assert.ok(Math.hypot(bank.x, bank.y, bank.z) + bank.r < BATTLE.arenaRadius, 'and not through the shell');
   }
   // The star: on the edge of the arena, inside the sky, out of reach of any course.
-  const starDistance = Math.hypot(terrain.star.x, terrain.star.y, terrain.star.z);
   assert.ok(starDistance + terrain.star.r < BATTLE.arenaRadius, 'the star is inside the sector shell');
   assert.ok(starDistance - terrain.star.r > BATTLE.zoneRadius, 'and beyond the zone a fight is fought in');
   assert.ok(terrain.star.r > terrain.planet.radius, 'a star is bigger than the world that orbits it');
+});
+
+test('every system gets its own topography: different shapes, different counts, the same place twice', () => {
+  const kinds = new Map();
+  const counts = new Set();
+  for (let index = 0; index < 24; index += 1) {
+    const system = { id: `t${index}`, type: 'barren', size: 3 };
+    const terrain = sectorTerrain(system);
+    assert.deepEqual(sectorTerrain(system), terrain, `${system.id} is the same battlefield twice`);
+    assert.ok(SECTOR.topographies.includes(terrain.kind), `a known shape: ${terrain.kind}`);
+    kinds.set(terrain.kind, (kinds.get(terrain.kind) ?? 0) + 1);
+    counts.add(terrain.rocks.length);
+  }
+  assert.ok(kinds.size >= 3, `the maps are not one map: ${[...kinds].join(', ')}`);
+  assert.ok(counts.size >= 8, `and not the same count either: ${[...counts].join(', ')}`);
 });
 
 test('a colony’s batteries stand in orbit on the world’s face, not inside it', () => {
