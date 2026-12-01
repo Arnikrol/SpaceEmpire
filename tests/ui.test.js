@@ -157,9 +157,16 @@ test('the wheel switches maps: the far stop leaves the planet, the near stop ope
   assert.match(map, /onZoomIn = null/, 'the star map reports its near stop');
   assert.match(map, /distanceTo\(controls\.target\) <= controls\.minDistance \+ 1\) onZoomIn\(\)/, 'and the near stop is the breakpoint');
   assert.match(game, /ui\.sector = true;\r?\n\s+ui\.sectorHint = false;\r?\n\s+battleView\?\.resetLift\(\);/, 'the star map zooms into the sector');
-  assert.match(battle, /onZoomIn = null, onZoomOut = null/, 'the sector reports both of its stops');
+  assert.match(battle, /onZoomIn = null, onZoomOut = null/, 'the sector reports the door into the world and its far stop');
   assert.match(battle, /distance >= controls\.maxDistance - 1\) onZoomOut\(\)/, 'its far stop leaves for the galaxy');
-  assert.match(battle, /distance <= controls\.minDistance \+ 1\) onZoomIn\(\)/, 'its near stop opens the world');
+  // The owner's breakpoint for the surface is what the glass shows, not how far the eye is:
+  // *"switch to the planet surface when more then 60% of the screen is covered by the planet surface"*.
+  assert.match(battle, /import \{ WORLD_SHARE, WORLD_STANDOFF, discPixels, discShare \} from '\.\/glass\.js'/, 'the sector measures the glass with its own module');
+  assert.match(battle, /const pixels = discPixels\(\{ radius, away, fov: camera\.fov, height \}\)/, 'the world is projected as the disc it draws');
+  assert.match(battle, /disc\.share >= WORLD_SHARE/, 'and the door opens at six tenths of the screen');
+  assert.match(battle, /const closing = disc\.away < worldAway;/, 'a lens that is not closing in opens nothing');
+  assert.doesNotMatch(battle, /distance <= controls\.minDistance \+ 1\) onZoomIn\(\)/, 'a near stop is no longer the door');
+  assert.match(game, /battleView\?\.backOffWorld\(\);/, 'coming out of the surface steps the eye back out of the world');
   assert.match(battle, /if \(battle\?\.kind === 'battle'\) return;/, 'a fight is not on the chain: the wheel never leaves it');
   assert.match(game, /onZoomIn: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle \|\| planet\?\.isOpen\) return;\r?\n\s+openPlanet\(ui\.selected\);/, 'the sector opens the surface map');
   assert.match(game, /onZoomOut: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle\) return;\r?\n\s+ui\.sector = false;/, 'and its far stop returns to the galaxy');

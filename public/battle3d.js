@@ -33,6 +33,7 @@ import { plumeFor } from './plume-thrust.js';
 import { createPlumeMaterial, plumeStyleFrom, tickPlumeMaterial } from './plume-styles.js';
 import { CLASS_PROFILE, FLIGHT_GEARS, FLIGHT_SCALE, planFlight, stepFlight } from './flight-model.js';
 import { SECTOR_REACH } from './scale.js';
+import { WORLD_SHARE, WORLD_STANDOFF, discPixels, discShare } from './glass.js';
 
 const SEAT_FALLBACK = { 0: 0x4fd1c5, 1: 0xf56565, 2: 0xecc94b, 3: 0xa78bfa };
 
@@ -398,18 +399,69 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
   /**
    * The sector's stops are doors in a chain of maps (the owner, 2026-12-01: *"galaxy scrolls into sector from
-   * sector into surface map"*): the wheel that keeps pulling in once the sector is as close as it goes opens the
-   * world, and the wheel that keeps pulling away at the far stop returns to the galaxy. A **battle** is not on
-   * that chain — a fight is left with its own button, not by accident with the wheel.
+   * sector into surface map"*): the wheel that keeps pulling away at the far stop returns to the galaxy. The door
+   * *into* the surface is not a stop at all — it is what the glass shows, measured in `frame`: the world opens when
+   * its disc covers more than `WORLD_SHARE` of the screen (the owner: *"switch to the planet surface when more then
+   * 60% of the screen is covered by the planet surface"*). A **battle** is not on that chain — a fight is left with
+   * its own button, not by accident with the wheel.
    */
   canvas.addEventListener('wheel', (event) => {
     if (battle?.kind === 'battle') return;
     const distance = camera.position.distanceTo(controls.target);
-    if (event.deltaY < 0 && onZoomIn && distance <= controls.minDistance + 1) onZoomIn();
-    else if (event.deltaY > 0 && onZoomOut && distance >= controls.maxDistance - 1) onZoomOut();
+    if (event.deltaY > 0 && onZoomOut && distance >= controls.maxDistance - 1) onZoomOut();
   }, { passive: true });
   // Once the captain has touched the orbit, the camera is his: nothing reframes it behind his back.
   controls.addEventListener('start', () => { orbited = true; });
+
+  /**
+   * The world as the glass sees it: how much of the viewport its disc covers (0 to 1) and how far
+   * the eye is from its middle. This is the sector's door into the surface map, so it is measured
+   * on the projection rather than on a range (see `glass.js`).
+   */
+  const worldAt = new THREE.Vector3();
+  const worldEye = new THREE.Vector3();
+  function worldDisc() {
+    const world = battle?.world ?? null;
+    const width = container.clientWidth || 0;
+    const height = container.clientHeight || 0;
+    if (!world || width < 2 || height < 2) return { share: 0, away: Infinity };
+    const radius = Number(world.radius) || 120 * SECTOR_SCALE;
+    worldAt.set(0, Number(world.y) || 0, 0);
+    const away = camera.position.distanceTo(worldAt);
+    // `updateMatrixWorld` refreshes the inverse too, and the frame has not been rendered yet.
+    camera.updateMatrixWorld();
+    worldEye.copy(worldAt).applyMatrix4(camera.matrixWorldInverse);
+    if (worldEye.z >= 0) return { share: 0, away };
+    const pixels = discPixels({ radius, away, fov: camera.fov, height });
+    worldAt.project(camera);
+    const share = discShare({
+      centreX: (worldAt.x * 0.5 + 0.5) * width,
+      centreY: (0.5 - worldAt.y * 0.5) * height,
+      radius: pixels,
+      width,
+      height,
+    });
+    return { share, away };
+  }
+
+  /**
+   * Put the eye back out of the world, on its own bearing. Coming out of the surface map the camera
+   * is *inside* the planet — it was inside when the ground opened — and a sector seen from inside a
+   * world is nothing but backfaces. So the view steps out to `WORLD_STANDOFF` radii, which is under
+   * the share the door opens at: the planet is in frame, and diving back in is one wheel away.
+   */
+  function backOffWorld() {
+    const world = battle?.world ?? null;
+    if (!world) return;
+    const radius = Number(world.radius) || 120 * SECTOR_SCALE;
+    worldAt.set(0, Number(world.y) || 0, 0);
+    const bearing = camera.position.clone().sub(worldAt);
+    if (bearing.lengthSq() < 1e-6) bearing.copy(SHOT_DIRECTION);
+    bearing.normalize();
+    controls.target.copy(worldAt);
+    camera.position.copy(worldAt).addScaledVector(bearing, radius * WORLD_STANDOFF);
+    controls.update();
+  }
 
   /** The direction the default shot is taken from: three-quarters high, off one shoulder. */
   const SHOT_DIRECTION = new THREE.Vector3(0.55, 0.62, 0.56).normalize();
@@ -2760,6 +2812,9 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   /** Scratch objects for the lens shake, so a blast does not allocate a quaternion a frame. */
   const shakeEuler = new THREE.Euler();
   const shakeQuat = new THREE.Quaternion();
+  /** Last frame's range to the world, and when the door last opened: see the end of `frame`. */
+  let worldAway = 0;
+  let doorAt = -Infinity;
 
   function frame() {
     if (disposed) return;
@@ -2830,6 +2885,20 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     composer.render();
     labelRenderer.render(scene, camera);
     if (restore) camera.quaternion.copy(restore);
+    // The world is the sector's door into the surface map (owner, 2026-12-01: *"switch to the planet
+    // surface when more then 60% of the screen is covered by the planet surface"*). Measured on the
+    // projected disc, so a wheel aimed at a hull in the far belt opens nothing, and the door only
+    // opens on a lens that is still closing in — a captain looking around is not diving anywhere.
+    // It fires on the frame the share crosses the mark, which the damping reaches after the wheel
+    // has stopped, and not again for half a second: the eye creeps a few more frames once the ground
+    // has taken over, and one opening is one opening.
+    const disc = worldDisc();
+    const closing = disc.away < worldAway;
+    worldAway = disc.away;
+    if (battle?.kind !== 'battle' && closing && disc.share >= WORLD_SHARE && now - doorAt > 400) {
+      doorAt = now;
+      onZoomIn?.();
+    }
     frameHook?.();
     requestAnimationFrame(frame);
   }
@@ -3022,6 +3091,17 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
         size: axes,
         longest: ['x', 'y', 'z'][axes.indexOf(Math.max(...axes))],
         nose: Number(manifest?.nose?.[type]) || 0,
+      };
+    },
+    /** Step the eye back out of the world: the way out of the surface map (see `closePlanet`). */
+    backOffWorld,
+    /** How much of the glass the world covers, and how far the eye holds from it — the door's probe. */
+    worldGlass() {
+      const disc = worldDisc();
+      return {
+        share: Number(disc.share.toFixed(3)),
+        away: Number.isFinite(disc.away) ? Math.round(disc.away) : null,
+        opens: Number(WORLD_SHARE),
       };
     },
     /** Where the eye is and what it looks at, and how much world one pixel covers — a probe. */

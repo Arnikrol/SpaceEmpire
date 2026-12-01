@@ -82,11 +82,17 @@ and a miner plus a transport in the home belt, with 90 metals in the bank. A roo
 before this pass is migrated once, on load: belts, the relay network, the 90-metal bank and
 a working fleet — and never again, so a lost miner is not replaced on every restart.
 
+**The main base is not bought — it is the colony ship.** Landing a hull breaks it up where it
+stands, and what it was made of becomes the base: `BUILDINGS.mainbase` costs exactly what
+`SHIPS.colony` costs (60 alloys of work, 18 metals), so the landing is the payment and the base
+goes up in the landing turn's own production step. A captain therefore has one base per colony
+ship and no way to buy a second, which is the whole point of the opening being one hull.
+
 | Class | Era | Alloys · metals | What it is for |
 | --- | --- | --- | --- |
 | Scout | Settlement | 20 · 6 | Cheap eyes. |
 | Corvette | Settlement | 35 · 10 | The line ship of the first age. |
-| Colony ship | Settlement | 60 · 18 | Settles one world, then it is spent. |
+| Colony ship | Settlement | 60 · 18 | Settles one world: the hull is broken up there into the main base. |
 | Asteroid miner | Settlement | 45 · 14 | Cuts a belt into a 20-metal hold. |
 | Transport | Settlement | 40 · 12 | The only hull that lands ore at a yard; 30. |
 | Research ship | Settlement | 55 · 10 | Parked, it adds `2 + the world's own bonus` science a turn. |
@@ -146,10 +152,13 @@ picks by its own id) with a seeded height field as the floor when there is no fi
 squashed twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs.
 
 **The maps are a chain, and the wheel walks it**: pull in on the star map past its near stop and the
-selected star's **sector** opens; pull in there past its stop and the **surface map** opens; pull out
-past the whole planet and the sector takes over; pull out of the sector and the **galaxy** is back. No
-button switches views any more — each view's own zoom limit is the door (a battle is not on the chain:
-a fight keeps its own way out).
+selected star's **sector** opens; dive at the world in that sector until its disc covers **more than 60 %
+of the screen** and the **surface map** opens; pull out past the whole planet and the sector takes over
+(the eye steps back out to where the planet is a planet again); pull out of the sector and the **galaxy**
+is back. No button switches views any more, and the door into a surface is not a range but a
+measurement — `public/glass.js` projects the world as the disc it draws and counts the share of the
+viewport inside it, so zooming at a hull in the far belt opens nothing. A battle is not on the chain:
+a fight keeps its own way out.
 
 Everything that is the **world** is written as a multiple of `MAP_GROWTH` — a thousand now, fifty times
 twenty — so its relief, its sea plane, its grid and the camera's reach keep the same share of the map as

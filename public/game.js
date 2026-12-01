@@ -224,7 +224,7 @@ function openUnitMenu(type) {
 
 /** The structures the planet editor can place today. More keys appear here and in the palette. */
 const PLACEABLE_BUILDINGS = Object.freeze([
-  { key: 'mainbase', label: 'Main base', desc: 'The seat’s capital: eras are advanced here.' },
+  { key: 'mainbase', label: 'Main base', desc: 'The seat’s capital: the colony ship that lands here is broken up into it.' },
 ]);
 
 /**
@@ -271,8 +271,8 @@ function openPlanet(systemId = ui.selected) {
     : system.colony ? 'colony, no base' : 'no base';
   $('planet-count').textContent = '0';
   $('planet-hint').textContent = base
-    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, the wheel zooms — pull all the way out and the galaxy takes over.'
-    : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, the wheel zooms — pull all the way out and the galaxy takes over.';
+    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, the wheel zooms — pull all the way out and the sector takes over.'
+    : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, the wheel zooms — pull all the way out and the sector takes over.';
   closeBasePanel();
   buildPalette();
   map?.setLabels(false);
@@ -284,6 +284,9 @@ function closePlanet() {
   planet?.close();
   $('planet-view').classList.add('hidden');
   map?.setLabels(!game?.state?.battle && !ui.sector);
+  // The eye was inside the world — that is where the surface map opens from — so the sector puts it
+  // back out where the planet is a planet again, and the wheel has a door to dive back through.
+  battleView?.backOffWorld();
   render();
 }
 
@@ -660,8 +663,9 @@ function ensureBattleView() {
     onCoursePoint: onSectorCourse,
     onFlight: renderFlightStrip,
     // The sector is the middle stop on a chain of maps (2026-12-01: *"galaxy scrolls into sector from sector
-    // into surface map"*): pulling in past its near stop opens the world, pulling out past its far stop returns
-    // to the galaxy. A fight is not on that chain — it keeps its own way out.
+    // into surface map"*): diving at the world until its disc covers more than 60% of the glass opens the
+    // surface, pulling out past the far stop returns to the galaxy. A fight is not on that chain — it keeps its
+    // own way out.
     onZoomIn: () => {
       if (!ui.sector || game?.state?.battle || planet?.isOpen) return;
       openPlanet(ui.selected);
@@ -1567,7 +1571,7 @@ function renderBattle() {
     // The standing instruction is teaching, not feedback: it goes up once when the sector opens
     // and never again, or every "Course laid" the captain earns would be wiped by the next paint.
     if (!ui.sectorHint) {
-      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, or drag a box over several (hold Shift once hulls are marked), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Zoom in on the world to open its surface; pull all the way out to return to the galaxy.');
+      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, or drag a box over several (hold Shift once hulls are marked), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Dive at the world until it fills the screen to open its surface; pull all the way out to return to the galaxy.');
       ui.sectorHint = true;
     }
     return;
@@ -2150,7 +2154,7 @@ function hullRow(ship, { tier = 0, chosen = false, ap = null } = {}) {
   if (hold) bits.push(`${Math.round(ship.cargo ?? 0)}/${hold} ore`);
   if (tier) bits.push(`Mk ${tier + 1}`);
   if (ap) bits.push(`${ap.left}/${ap.total} actions`);
-  if (ship.type === 'colony') bits.push('founds a main base');
+  if (ship.type === 'colony') bits.push('becomes the main base');
   return `<button class="hull${chosen ? ' chosen' : ''}${left <= 0 ? ' wreck' : ''}" type="button" data-hull="${ship.id ?? ''}">
     <span class="hull-name">${type.label}</span>
     <span class="hull-bar"><i class="${pct < 34 ? 'low' : pct < 67 ? 'mid' : ''}" style="width:${pct}%"></i></span>
@@ -2310,7 +2314,7 @@ function renderInspector() {
     if (canLand) {
       const land = document.createElement('button');
       land.className = 'primary';
-      land.textContent = 'Land here — found the main base';
+      land.textContent = 'Land here — the hull becomes the main base';
       land.disabled = landing || hullPoolOf(fleet, fleet.ships[landIndex], landIndex).left < ACTION_COSTS.colonize.ap;
       land.title = landing
         ? 'That colony ship is already landing this turn.'
@@ -2379,7 +2383,7 @@ function renderInspector() {
     note.textContent = mine
       ? 'This world has no main base yet.'
       : system.owner === null
-        ? 'Unclaimed: land a colony ship here to found a main base.'
+        ? 'Unclaimed: land a colony ship here — its hull is broken up into the main base.'
         : 'Hostile: bring more attack than its militia plus any fleet in orbit.';
     world.append(note);
   }
@@ -2637,6 +2641,10 @@ window.__empire = {
   /** Where the eye is: the shot's eye, target, distance and world-per-pixel — a probe. */
   view() {
     return battleView?.view() ?? null;
+  },
+  /** How much of the glass the sector's world covers — the surface map's door, as a number. */
+  glass() {
+    return battleView?.worldGlass?.() ?? null;
   },
   /** The same reading for the galaxy map, so the two cameras can be compared. */
   mapView() {

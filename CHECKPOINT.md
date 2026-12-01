@@ -944,3 +944,70 @@ click), and a course refused by the server aborts the flight instead of spending
 cancellation per colony with the pool refilling on resolution; an era advance and a refit
 never in the same turn) and one HTTP test (two builds at one colony → one on the sheet, one
 refused, `actions.colonies[home].left === 0`). `npm test` → **182 / 182 pass**.
+
+## The hull becomes the base (2026-12-01)
+
+The owner's rule: *"after landing colony ship is converted into materials to build the main base"*.
+
+**What changed.** `BUILDINGS.mainbase` now has a real price — `cost: SHIPS.colony.cost`,
+`ore: SHIPS.colony.ore`, taken from the ship itself so the two can never drift (60 alloys of work,
+18 metals). Landing a colony ship no longer pushes a building onto the world: `applyOrders` breaks
+the hull up and lays the base into the colony's queue **already paid for** (`progress: cost`,
+`ore: 0`, `from: 'Colony ship'`), and the landing turn's own production step raises it — so a
+captain's turn still ends with a base standing, but the books now say where it came from. The log
+line says it too: *"<world> is settled — the colony ship is broken up for the main base: 60 alloys of
+work and 18 metals."*
+
+**One home for "what a finished item becomes".** The production step's tail was split into
+`completeBuild(state, seat, system, item)` (exported): a building stands, or a hull leaves the yard.
+The landing and the production loop now both go through it, and the tests use the same function
+instead of writing a second copy of the rule.
+
+**The console** reads the conversion rather than the conjuring: the hull card says *becomes the main
+base*, the Land button *Land here — the hull becomes the main base*, the unclaimed-world note
+*its hull is broken up into the main base*, and the base's palette description says the ship that
+lands is broken up into it. `SHIPS.colony.desc` and the README's class table say the same.
+
+**Tests.** The landing test now pins the rule: the base's price *is* the ship's, the landing lays it
+down paid for instead of conjuring it, the hull is spent, and `resolveTurn` raises it in the same
+resolution (queue empty, `mainbase` standing, the log line written). `npm test` → **187 / 187**.
+
+## The world is the door: 60 % of the glass (2026-12-01)
+
+The owner's rule: *"for map switch to the planet surface switch when more then 60% of the screen is
+covered by the planet surface"*.
+
+**A range was the wrong measure.** The sector's wheel zooms at the pointer, so the same planet
+(27 000 u across, `worldRadiusOf`) is a wall of rock when the eye is aimed at it and a smudge on the
+edge of the lens when it is not — the old breakpoint (its near stop, 900 u from the target) opened the
+surface even when the world was not in frame.
+
+**What replaced it.** `public/glass.js` — a pure module: `discPixels({radius, away, fov, height})`
+turns the sphere into the disc its tangent cone draws, and `discShare({centreX, centreY, radius,
+width, height})` counts the share of the viewport inside that disc on a 2 304-point grid (so a world
+hanging off the edge counts as much as it looks, and a disc wider than the diagonal is the whole
+screen). `WORLD_SHARE = 0.6` is the owner's threshold; `WORLD_STANDOFF = 2.4` radii is where the eye
+is put on the way back out.
+
+**The frame decides, not the wheel event.** `battle3d.js` measures the disc every frame and opens the
+surface when the share is at or above `WORLD_SHARE` **and the eye is still closing on the world**
+(`disc.away < worldAway`) — so a lens aimed at a hull in the far belt opens nothing, a captain who is
+only looking around dives nowhere, and the door fires on the frame the damping carries the share over
+the mark, not one notch late. Half a second's debounce keeps one opening one opening. A battle is still
+exempt (`kind === 'battle'`).
+
+**The way back out.** Coming out of the surface the sector camera was *inside* the planet (it was
+inside when the ground opened), which is a sector drawn in backfaces. `backOffWorld()` now puts the eye
+at `WORLD_STANDOFF` radii along its own bearing, on the world's centre — the planet fills ~43 % of a
+16:9 glass, under the door, so the chain is armed both ways.
+
+**Verified live (Playwright, Lyra · size 5, world radius 21 960).** Sector → surface at share
+**0.605** after the share passed 0.499 (away 42 237 → 37 808, i.e. ~1.9 world radii); out of the surface
+on the next notch, with the eye at **52 704 = 2.4 R** and share **0.325**; back in three notches later
+(0.408 → 0.5 → 0.606); and the sector's far stop still returns to the galaxy at exactly
+`distance 3 600 000`. New probe `__empire.glass()` reads `{ share, away, opens }`.
+
+**Tests.** `tests/glass.test.js` (4): the 60 % door on a 16:9 glass, the count matching a disc's true
+area and halving when it hangs off the edge, the eye-inside and no-world cases, and the stand-off
+leaving the door armed. `tests/ui.test.js` now pins the wiring (the import, the disc projection, the
+share test, the closing guard) and that a near stop is no longer the door. `npm test` → **187 / 187**.

@@ -65,15 +65,22 @@ export const COMBAT_HULLS = Object.freeze([
 export const isCombatHull = (type) => COMBAT_HULLS.includes(type);
 
 /**
- * Surface structures. The **main base** is not built: a colony ship founds it, and it is the
- * only place an era is advanced (the owner, 2026-12-01: *"at the start we only have a colony
- * ship — with it you can build a base on the planet; for now only the main base, where we can
- * advance to the next era"*). The **shipyard** is the base's yard: no hull leaves a world
- * without one. Mine, reactor, lab and habitat pay their alloy price over the queue's turns
- * and their metals when they come online.
+ * Surface structures. The **main base** is not for sale: the colony ship that lands on a world is
+ * broken up there and its materials *are* the base, so the base is priced exactly as the ship is
+ * (the owner, 2026-12-01: *"after landing colony ship is converted into materials to build the
+ * main base"*). It is the only place an era is advanced, and its yard is the one a captain is
+ * given. The **shipyard** is a second yard: no hull leaves a world without one of the two. Mine,
+ * reactor, lab and habitat pay their alloy price over the queue's turns and their metals when they
+ * come online.
  */
 export const BUILDINGS = Object.freeze({
-  mainbase: { label: 'Main base', cost: 0, ore: 0, desc: 'The seat’s capital: eras are advanced here.' },
+  mainbase: {
+    label: 'Main base',
+    cost: SHIPS.colony.cost,
+    ore: SHIPS.colony.ore,
+    found: true,
+    desc: 'The seat’s capital: the colony ship that lands here is broken up into it.',
+  },
   mine: { label: 'Alloy mine', cost: 45, ore: 6, yields: { alloys: 2 }, desc: '+2 alloys a turn here.' },
   reactor: { label: 'Fusion reactor', cost: 40, ore: 6, yields: { energy: 2 }, desc: '+2 energy a turn here.' },
   lab: { label: 'Research lab', cost: 55, ore: 8, yields: { science: 2 }, desc: '+2 science a turn here.' },
@@ -481,7 +488,7 @@ export const hasShipyard = (system) => Boolean(system
 /** True when this world holds a seat's main base — the one door to the next era. */
 export const hasMainBase = (system) => Boolean(system && (system.buildings ?? []).includes('mainbase'));
 
-/** The seat's main base, or null before its colony ship has landed. */
+/** The seat's main base, or null while its colony ship has not landed (and raised it). */
 export const mainBaseOf = (state, seatId) => state?.systems?.find((system) => system.owner === seatId && hasMainBase(system)) ?? null;
 
 /** How rich the star's asteroid belt is: 0 (none) to 3 (a rock stream worth a fleet). */
@@ -554,7 +561,8 @@ export function seatYields(state, seatId) {
 
 /**
  * What a seat may put in a colony's queue right now, with its price in alloys and ore. The
- * main base is not in the list: it is founded by a colony ship, not bought.
+ * main base is not in the list: it is not bought but *converted* — the colony ship that lands is
+ * broken up into it (see `BUILDINGS.mainbase`).
  */
 export function buildOptions(state, seatId, systemId) {
   const seat = seatOf(state, seatId);
@@ -1160,11 +1168,17 @@ export function applyOrders(state, seatId, orders) {
     if (shipIndex < 0) continue;
     fleet.ships.splice(shipIndex, 1);
     system.owner = seatId;
-    // The colony ship lands and the **main base** is founded on that world: the seat's capital,
-    // its yard, and the one place an era is advanced from.
     system.colony = { pop: 2, progress: 0, queue: [] };
-    system.buildings = [...new Set([...(system.buildings ?? []), 'mainbase'])];
-    say(state, seatId, `${system.name} is settled — the main base is founded and a colony ship is spent.`);
+    // The hull is not thrown away where it lands: it is **broken up**, and the materials it was
+    // made of are the seat's main base. So the base is laid down already paid for — its price is
+    // the colony ship's own — and the landing turn's production raises it in the same resolution
+    // (its metals are the hull's, not the bank's, hence `ore: 0` on the item).
+    const base = BUILDINGS.mainbase;
+    system.colony.queue.push({
+      kind: 'building', key: 'mainbase', label: base.label, cost: base.cost, ore: 0,
+      progress: base.cost, started: state.turn, from: SHIPS.colony.label,
+    });
+    say(state, seatId, `${system.name} is settled — the colony ship is broken up for the main base: ${base.cost} alloys of work and ${base.ore} metals.`);
     if (!fleet.ships.length) state.fleets = state.fleets.filter((entry) => entry.id !== fleet.id);
   }
 }
@@ -1379,6 +1393,28 @@ function runIndustry(state) {
 }
 
 /**
+ * Put a finished queue item into the world: a building stands on its world, or a hull leaves the
+ * yard and joins (or forms) the fleet parked there. Split out of the production step so the one
+ * rule about what a finished item *becomes* has one home — and one call site the tests can use.
+ */
+export function completeBuild(state, seat, system, item) {
+  if (item.kind === 'building') {
+    system.buildings.push(item.key);
+    say(state, seat.id, `${system.name}: ${BUILDINGS[item.key]?.label ?? item.key} is online.`);
+    return;
+  }
+  const ship = SHIPS[item.key];
+  let yard = state.fleets.find((entry) => entry.seat === seat.id && entry.system === system.id && !entry.move);
+  if (!yard) {
+    yard = { id: `f${state.nextFleet++}`, seat: seat.id, system: system.id, ships: [], move: null };
+    state.fleets.push(yard);
+  }
+  const carries = (ship.hold ?? ship.capacity ?? 0) > 0;
+  yard.ships.push(carries ? { type: item.key, hp: ship.hull, cargo: 0 } : { type: item.key, hp: ship.hull });
+  say(state, seat.id, `${system.name}: ${ship.label} leaves the yard.`);
+}
+
+/**
  * One turn, in a fixed order — this is the whole game clock:
  *
  * 1. the orders the captains queued (builds, cancellations, era advances, fleet moves);
@@ -1447,20 +1483,7 @@ export function resolveTurn(state, { aiFor = null } = {}) {
       item.blocked = false;
       seat.stock.metals = banked - ore;
       queue.shift();
-      if (item.kind === 'building') {
-        system.buildings.push(item.key);
-        say(next, seat.id, `${system.name}: ${BUILDINGS[item.key]?.label ?? item.key} is online.`);
-      } else {
-        const ship = SHIPS[item.key];
-        let yard = next.fleets.find((entry) => entry.seat === seat.id && entry.system === system.id && !entry.move);
-        if (!yard) {
-          yard = { id: `f${next.nextFleet++}`, seat: seat.id, system: system.id, ships: [], move: null };
-          next.fleets.push(yard);
-        }
-        const carries = (ship.hold ?? ship.capacity ?? 0) > 0;
-        yard.ships.push(carries ? { type: item.key, hp: ship.hull, cargo: 0 } : { type: item.key, hp: ship.hull });
-        say(next, seat.id, `${system.name}: ${ship.label} leaves the yard.`);
-      }
+      completeBuild(next, seat, system, item);
     }
   }
 

@@ -9,7 +9,7 @@ import {
   flyStations, stationProblem, stationTurns,
   ACTION_COSTS, ACTION_POINTS, actionPools, hullKey, tierFor,
   BUILDINGS, ERAS, PLANET_TYPES, SHIPS, VICTORY_SYSTEMS,
-  aiOrders, applyBattleOutcome, applyOrders, buildOptions, canAdvance, distanceBetween, eraMilestones, findPath,
+  aiOrders, applyBattleOutcome, applyOrders, buildOptions, canAdvance, completeBuild, distanceBetween, eraMilestones, findPath,
   fleetPower, GALAXY, generateGalaxy,
   hasShipyard, militiaOf, migrateState, newGame, orderProblem, popCap, queueOrders, resolveBattle, resolveTurn,
   seatOf, seatStrength, seatYields, systemOf, systemYield, travelTurns, TRAVEL_UNITS_PER_TURN, victoryCheck, viewFor,
@@ -28,13 +28,23 @@ import {
  * Found the main base, the way a captain does: the seat's colony ship lands on its homeworld.
  * The opening rule is **one colony ship and no base** (the owner, 2026-12-01), so a test that is
  * about the economy, the yard or the eras starts *after* that one order has been played.
+ *
+ * The landing is not the base: the hull is broken up into materials and the base is laid down
+ * paid for, and the landing turn's production raises it (`completeBuild`). A test that skips the
+ * turn does the same thing the production step would, so the base stands where a captain's does.
  */
 const foundBases = (state) => {
   for (const seat of state.seats) {
     const fleet = state.fleets.find((fleet) => fleet.seat === seat.id
       && fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer));
     if (!fleet) continue;
+    const world = systemOf(state, fleet.system);
     applyOrders(state, seat.id, { colonize: [{ fleet: fleet.id, system: fleet.system }] });
+    const item = world.colony?.queue?.find((entry) => entry.key === 'mainbase');
+    if (item) {
+      world.colony.queue.splice(world.colony.queue.indexOf(item), 1);
+      completeBuild(state, seat, world, item);
+    }
   }
   return state;
 };
@@ -162,23 +172,37 @@ test('a new empire is one colony ship and nothing else', () => {
   assert.match(canAdvance(game, 0).why, /No main base/);
 });
 
-test('the colony ship founds the main base, and that base is the door to the next era', () => {
+test('the colony ship is converted into the main base, and that base is the door to the next era', () => {
   const game = newGame({ seed: 9, seats: ['Me', 'Rival'], human: [true, false] });
   const fleet = game.fleets.find((entry) => entry.seat === 0);
   const world = systemOf(game, fleet.system);
+  // The owner's rule (2026-12-01): *"after landing colony ship is converted into materials to build
+  // the main base"* — so the hull's own price is the base's price, and the landing is its payment.
+  assert.equal(BUILDINGS.mainbase.cost, SHIPS.colony.cost, 'the base is priced as the colony ship is');
+  assert.equal(BUILDINGS.mainbase.ore, SHIPS.colony.ore, 'metals for metals');
   const queued = queueOrders(game, 0, { colonize: [{ fleet: fleet.id, system: world.id }] });
   assert.equal(queued.ok, true);
   assert.equal(queued.pending.colonize.length, 1, 'the landing is a legal order');
   applyOrders(game, 0, queued.pending);
   assert.equal(world.owner, 0, 'the world is claimed');
-  assert.ok(world.buildings.includes('mainbase'), 'the main base stands on it');
-  assert.ok(hasShipyard(world), 'and its yard can lay hulls down');
+  assert.equal(world.buildings.includes('mainbase'), false, 'the base is not conjured by the landing');
+  const laid = world.colony.queue.find((item) => item.key === 'mainbase');
+  assert.ok(laid, 'it is laid down in the colony’s queue instead');
+  assert.equal(laid.progress, laid.cost, 'already paid for by the hull that landed');
+  assert.equal(laid.ore, 0, 'and its metals are the hull’s own, not the bank’s');
   assert.equal(game.fleets.filter((entry) => entry.seat === 0).length, 0, 'the colony ship is spent');
+  // A real turn raises it in the same resolution, so a captain's landing turn ends with a base.
+  const after = resolveTurn(game);
+  const settled = systemOf(after, world.id);
+  assert.ok(settled.buildings.includes('mainbase'), 'the main base stands on it');
+  assert.equal(settled.colony.queue.length, 0, 'and the paid item is finished, not left standing');
+  assert.ok(after.log.some((entry) => /broken up for the main base/.test(entry.text)), 'the log says where it came from');
+  assert.ok(hasShipyard(settled), 'and its yard can lay hulls down');
   // The science bank is short, but the *base* is no longer the objection.
-  game.seats[0].stock.science = 0;
-  assert.match(canAdvance(game, 0).why, /science/);
-  game.seats[0].stock.science = 400;
-  const check = canAdvance(game, 0);
+  after.seats[0].stock.science = 0;
+  assert.match(canAdvance(after, 0).why, /science/);
+  after.seats[0].stock.science = 400;
+  const check = canAdvance(after, 0);
   assert.equal(check.ok, false, 'Industry still wants its milestones');
   assert.match(check.why, /main base/);
 });
