@@ -40,6 +40,9 @@ footer, and modals for the lobby and for victory. `window.__empire` exposes `pic
   and hull manifests before they leave the server; only a strength figure travels.
 - **A turn resolves once.** Orders are stored per seat and applied inside `resolveTurn`,
   when every human seat alive has ended its turn. `POST end-turn {undo:true}` un-readies.
+- **One pool per resource.** Every hull (2), every colony (1) and the empire (1) has one
+  pool of action points for the turn, and every order draws from that same pool. The sheet
+  is the ledger, so the pools refill exactly when the turn ends (2026-12-01).
 - **The invite says what it is.** Public tunnel → public origin → LAN → local, and the
   console prints which one it gave you. Learned on the Battleships arena, where a LAN link
   was handed out as if a friend in another house could open it.
@@ -904,3 +907,40 @@ middle drag moved the target and kept the 1 095 u distance; a middle click resto
 1 706 u shot at the origin; after zooming out to 3 120 u, a double click on bare sky restored
 1 706 u as well; and a right or middle click on a world opened nothing while a left click
 opened that world's sector (and Back to the galaxy returned to the map).
+
+## One pool per resource (2026-12-01)
+
+The owner's rule: *"during the turn each and every player has a limited number of actions
+per resource — for example each ship has their own pool to use for movement skills etc; all
+the actions take from one pool for each resource; all the turns must end before we go to the
+second turn."*
+
+**What was built.** `ACTION_POINTS` in `public/empire-rules.js` gives **each hull two action
+points**, **each colony one** and **the empire one** for the turn. `ACTION_COSTS` prices every
+order and names its pool: a star course or a sector course costs one point from every hull of
+the fleet, landing a colony costs the colony ship one, a build or a cancellation costs the
+colony one, an era advance or a refit costs the empire one. A fleet is given **one course a
+turn** — a star course and a sector course are two bearings at once. `queueOrders` pays each
+order from its pool as the sheet is built, keeps only what the pools can pay for, and returns
+`refused` with a reason for each click that did not take; the HTTP order answer carries that
+list to the console, which prints the first reason.
+
+**The sheet is the ledger.** Nothing extra is stored: `actionPools(state, seat)` prices the
+seat's `pending` sheet against its own hulls and colonies, and `viewFor` hands the result to
+the page (`state.actions`: `hulls`, `colonies`, `empire`, each `{ left, total }`). Resolving
+the turn clears `pending` with `blankPending()`, which is exactly what refills the pools — so
+a captain's actions come back only after **every living human seat has ended its turn**, the
+existing `allReady` gate in `lib/app.js`.
+
+**The console.** The order sheet now opens with three pool rows (hull / colony / empire, left
+of total); each hull card prints its own actions beside its hull pool; the base card prints
+the colony's action and disables build/cancel when it is spent; the Advance button and the
+refit buttons share the empire's one action; Fly and Land spend the hulls' points and refuse
+a second course; a station course is checked against the same pool before the autopilot is
+allowed to fly it. A refit click now posts its sheet (it used to sit unsent until the next
+click), and a course refused by the server aborts the flight instead of spending the turns.
+
+**Tests.** Three rules tests (per-hull pools and one course per fleet; one build or one
+cancellation per colony with the pool refilling on resolution; an era advance and a refit
+never in the same turn) and one HTTP test (two builds at one colony → one on the sheet, one
+refused, `actions.colonies[home].left === 0`). `npm test` → **182 / 182 pass**.

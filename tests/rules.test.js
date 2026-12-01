@@ -7,6 +7,7 @@ import {
   STATION_MAX,
   STATION_UNITS_PER_TURN,
   flyStations, stationProblem, stationTurns,
+  ACTION_COSTS, ACTION_POINTS, actionPools, hullKey, tierFor,
   BUILDINGS, ERAS, PLANET_TYPES, SHIPS, VICTORY_SYSTEMS,
   aiOrders, applyBattleOutcome, applyOrders, buildOptions, canAdvance, distanceBetween, eraMilestones, findPath,
   fleetPower, GALAXY, generateGalaxy,
@@ -257,6 +258,86 @@ test('a building is built once, and a second one is not on offer', () => {
   assert.ok(systemOf(game, home.id).buildings.includes('mine'), 'the mine came online');
   const options = buildOptions(game, 0, home.id);
   assert.equal(options.some((option) => option.key === 'mine'), false, 'a built structure is not offered twice');
+});
+
+test('every hull keeps one action pool, and a course spends a point from each hull', () => {
+  const game = seedGame();
+  const home = systemOf(game, game.seats[0].homeworld);
+  const fleet = game.fleets.find((entry) => entry.seat === 0 && entry.id === 'w0');
+  const target = game.systems
+    .filter((system) => system.id !== home.id)
+    .map((system) => ({ system, path: findPath(game, home.id, system.id) }))
+    .find((entry) => entry.path);
+  const queued = queueOrders(game, 0, { move: [{ fleet: fleet.id, to: target.system.id }] });
+  assert.deepEqual(queued.refused, [], 'a course is inside the hulls’ pools');
+  assert.equal(queued.pending.move.length, 1);
+  const pools = actionPools(game, 0);
+  for (const [index] of fleet.ships.entries()) {
+    assert.equal(pools.hulls[hullKey(fleet, fleet.ships[index], index)].left, ACTION_POINTS.hull - ACTION_COSTS.move.ap,
+      `${fleet.ships[index].type} paid a point from its own pool`);
+  }
+  const work = game.fleets.find((entry) => entry.seat === 0 && entry.id === 'k0');
+  for (const [index] of work.ships.entries()) {
+    assert.equal(pools.hulls[hullKey(work, work.ships[index], index)].left, ACTION_POINTS.hull,
+      'a hull that did nothing still holds its whole pool');
+  }
+  // One course a turn: a station course cannot share the turn with a star course.
+  const both = queueOrders(game, 0, {
+    ...queued.pending,
+    station: [{ fleet: fleet.id, to: { x: 0, y: 0, z: 30000 } }],
+  });
+  assert.equal(both.pending.station.length, 0, 'the second course is refused');
+  assert.match(both.refused.join(' '), /already has a course/);
+});
+
+test('a colony has one action a turn: one build, or one cancellation', () => {
+  const game = seedGame();
+  const home = systemOf(game, game.seats[0].homeworld);
+  const outpost = game.systems.find((system) => system.owner === null && system.id !== home.id);
+  outpost.owner = 0;
+  outpost.colony = { pop: 1, progress: 0, queue: [] };
+  outpost.buildings = ['shipyard'];
+  const queued = queueOrders(game, 0, {
+    build: [
+      { system: home.id, kind: 'ship', key: 'scout' },
+      { system: home.id, kind: 'ship', key: 'corvette' },
+      { system: outpost.id, kind: 'ship', key: 'scout' },
+    ],
+  });
+  assert.equal(queued.pending.build.length, 2, 'one build at each colony');
+  assert.equal(queued.refused.length, 1, 'the second build at one colony is refused');
+  assert.match(queued.refused[0], new RegExp(`${home.name} has already acted`));
+  const pools = actionPools(game, 0);
+  assert.equal(pools.colonies[home.id].left, 0);
+  assert.equal(pools.colonies[outpost.id].left, 0, 'each colony spent its own point');
+  // Cancelling an existing item costs the colony's action too, so it cannot share the turn with a build.
+  home.colony.queue.push({ kind: 'ship', key: 'scout', label: 'Scout', cost: 20, ore: 6, progress: 0 });
+  const cancel = queueOrders(game, 0, { ...queued.pending, cancel: [{ system: home.id, index: 0 }] });
+  assert.equal(cancel.pending.cancel.length, 0, 'no colony action is left to cancel with');
+  assert.match(cancel.refused.join(' '), /Cancel:/);
+  const next = resolveTurn(game);
+  assert.equal(actionPools(next, 0).colonies[home.id].left, ACTION_POINTS.colony, 'the new turn refills the colony');
+});
+
+test('the empire acts once a turn: an era advance or a refit, never both', () => {
+  let game = seedGame();
+  const home = systemOf(game, game.seats[0].homeworld);
+  home.buildings.push('mine');
+  game.seats[0].stock.science = 1000;
+  const queued = queueOrders(game, 0, { advance: true, refit: [{ type: 'corvette' }, { type: 'scout' }] });
+  assert.equal(queued.pending.advance, true, 'the era advance took the empire’s action');
+  assert.equal(queued.pending.refit.length, 0, 'and no refit fits in the same turn');
+  assert.equal(queued.refused.length, 2, 'each refused refit says why');
+  assert.equal(actionPools(game, 0).empire.left, 0, 'the empire’s pool is spent');
+  game = resolveTurn(game);
+  assert.equal(game.seats[0].era, 1, 'the age advanced');
+  assert.equal(actionPools(game, 0).empire.left, ACTION_POINTS.empire, 'the new turn refills the empire’s pool');
+  game.seats[0].stock.science = 1000;
+  const refit = queueOrders(game, 0, { refit: [{ type: 'corvette' }] });
+  assert.equal(refit.pending.refit.length, 1, 'a refit alone is the empire’s one action');
+  assert.deepEqual(refit.refused, []);
+  game = resolveTurn(game);
+  assert.equal(tierFor(game, 0, 'corvette'), 1, 'and the turn fits it');
 });
 
 test('the eras are a ladder of cost, a main base and unlocked hulls', () => {

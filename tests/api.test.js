@@ -140,6 +140,37 @@ test('the colony ship lands, the main base is founded, and orders are kept until
   }
 });
 
+test('an order the action pools cannot pay for is refused, and the sheet keeps what it paid for', async () => {
+  const api = await start();
+  try {
+    const { json } = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 7 } });
+    const { id, token, state } = json;
+    const home = state.seats[0].homeworld;
+    const colony = state.fleets.find((fleet) => fleet.seat === 0);
+    await api.call(`/api/games/${id}/orders?seat=0`, {
+      method: 'POST', token, body: { orders: { colonize: [{ fleet: colony.id, system: home }] } },
+    });
+    const landed = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    assert.equal(landed.json.turn, 2, 'the landing founded the base');
+    assert.equal(typeof landed.json.state.actions?.colonies?.[home]?.left, 'number',
+      'the view carries the colony pool');
+
+    // Two builds at one colony in one sheet: the colony has one action, so one is laid down.
+    const queued = await api.call(`/api/games/${id}/orders?seat=0`, {
+      method: 'POST', token,
+      body: { orders: { build: [{ system: home, kind: 'ship', key: 'scout' }, { system: home, kind: 'ship', key: 'corvette' }] } },
+    });
+    assert.equal(queued.status, 200);
+    assert.equal(queued.json.state.pending[0].build.length, 1, 'the accepted build is on the sheet');
+    assert.equal(queued.json.refused.length, 1, 'the other is refused with a reason');
+    assert.match(queued.json.refused[0], /already acted this turn/);
+    assert.equal(queued.json.state.actions.colonies[home].left, 0, 'and the colony’s pool is spent');
+    assert.equal(queued.json.state.actions.empire.left, 1, 'the empire has not acted');
+  } finally {
+    await api.close();
+  }
+});
+
 test('ending a turn can be undone before the other captain is ready', async () => {
   const api = await start();
   try {

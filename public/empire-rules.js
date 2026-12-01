@@ -5,7 +5,9 @@
  * ladder of **eras** a captain advances through, asteroid belts that feed a metals economy
  * through miners and transports, fleets that fly between stars and jump the relay network,
  * and one turn resolution that runs production, industry, movement, combat and the rivals'
- * own decisions in a fixed order.
+ * own decisions in a fixed order. Every acting resource — each hull, each colony, the
+ * empire — pays for its orders out of **one pool of action points for the turn**
+ * (`ACTION_POINTS`), and all the captains' turns end before the next one begins.
  *
  * Nothing here touches the DOM, the network or a clock. The server calls `resolveTurn`
  * and the client calls `viewFor`; both are pure, so the tests can fly a whole war in
@@ -855,14 +857,134 @@ export function flyStations(state) {
     fleet.stationMove = null;
   }
 }
+/* ------------------------------------------------------- action economy -- */
+
+/**
+ * The turn's action economy (owner, 2026-12-01): every acting resource — **each hull, each
+ * colony, the empire** — keeps one pool of action points for the turn, and everything it does
+ * is paid from that same pool. A hull's course and its landing share the hull's points; a
+ * colony's build and a cancellation share the colony's; an era advance and a refit share the
+ * empire's. The pools refill when the turn ends, because resolving the turn clears the order
+ * sheet that spent them — and a turn ends only when every living captain has ended theirs.
+ */
+export const ACTION_POINTS = Object.freeze({ hull: 2, colony: 1, empire: 1 });
+
+/**
+ * Every order, the pool it draws from, and what it costs — the rule as a table. A course is
+ * paid once by every hull of the fleet, a landing by the colony ship that lands; the others
+ * are paid once by the colony or the empire they belong to.
+ */
+export const ACTION_COSTS = Object.freeze({
+  build: { label: 'Lay down', pool: 'colony', ap: 1 },
+  cancel: { label: 'Cancel', pool: 'colony', ap: 1 },
+  move: { label: 'Course', pool: 'hull', ap: 1 },
+  station: { label: 'Station course', pool: 'hull', ap: 1 },
+  colonize: { label: 'Land a colony', pool: 'hull', ap: 1 },
+  advance: { label: 'Advance the era', pool: 'empire', ap: 1 },
+  refit: { label: 'Refit', pool: 'empire', ap: 1 },
+});
+
+/** The empty order sheet: one shape for the server's `pending` and the page's copy. */
+export const blankPending = () => ({
+  build: [], move: [], colonize: [], advance: false, cancel: [], refit: [], station: [],
+});
+
+/** One key per hull of a fleet, stable for the turn: its own id when it carries one. */
+export const hullKey = (fleet, ship, index) => ship?.id ?? `${fleet.id}:${index}`;
+
+/**
+ * The pools a seat holds this turn, and what its order sheet has already spent from them.
+ * `viewFor` hands this to the page so every hull's, every colony's and the empire's remaining
+ * actions are printed rather than guessed; a pool that has spent its points shows zero left.
+ */
+export function actionPools(state, seatId, sheet = state.pending?.[seatId] ?? null) {
+  const hulls = {};
+  const colonies = {};
+  const empire = { left: ACTION_POINTS.empire, total: ACTION_POINTS.empire };
+  const fleetOf = (id) => (state.fleets ?? []).find((fleet) => fleet.id === id) ?? null;
+  for (const fleet of state.fleets ?? []) {
+    if (fleet.seat !== seatId) continue;
+    fleet.ships.forEach((ship, index) => {
+      hulls[hullKey(fleet, ship, index)] = {
+        fleet: fleet.id, index, type: ship.type, label: SHIPS[ship.type]?.label ?? ship.type,
+        left: ACTION_POINTS.hull, total: ACTION_POINTS.hull,
+      };
+    });
+  }
+  for (const system of state.systems ?? []) {
+    if (system.owner !== seatId || !system.colony) continue;
+    colonies[system.id] = {
+      system: system.id, label: system.name,
+      left: ACTION_POINTS.colony, total: ACTION_POINTS.colony,
+    };
+  }
+  const payHull = (key, ap) => {
+    const pool = hulls[key];
+    if (pool) pool.left = Math.max(0, pool.left - ap);
+  };
+  if (sheet) {
+    for (const build of sheet.build ?? []) {
+      const pool = colonies[build.system];
+      if (pool) pool.left = Math.max(0, pool.left - ACTION_COSTS.build.ap);
+    }
+    for (const cancel of sheet.cancel ?? []) {
+      const pool = colonies[cancel.system];
+      if (pool) pool.left = Math.max(0, pool.left - ACTION_COSTS.cancel.ap);
+    }
+    for (const kind of ['move', 'station']) {
+      for (const course of sheet[kind] ?? []) {
+        const fleet = fleetOf(course.fleet);
+        if (!fleet) continue;
+        fleet.ships.forEach((ship, index) => payHull(hullKey(fleet, ship, index), ACTION_COSTS[kind].ap));
+      }
+    }
+    for (const landing of sheet.colonize ?? []) {
+      const fleet = fleetOf(landing.fleet);
+      if (!fleet) continue;
+      const index = fleet.ships.findIndex((ship) => SHIPS[ship.type]?.colonizer);
+      if (index >= 0) payHull(hullKey(fleet, fleet.ships[index], index), ACTION_COSTS.colonize.ap);
+    }
+    if (sheet.advance) empire.left = Math.max(0, empire.left - ACTION_COSTS.advance.ap);
+    for (let index = 0; index < (sheet.refit ?? []).length; index += 1) {
+      empire.left = Math.max(0, empire.left - ACTION_COSTS.refit.ap);
+    }
+  }
+  return { points: ACTION_POINTS, hulls, colonies, empire };
+}
+
 /**
  * Queue a seat's orders. They are kept, not applied: the map only moves when the turn
  * ends, which is what makes this turn-based rather than a race.
+ *
+ * Every order is paid from its own resource's pool as the sheet is built; an order whose
+ * pool is already spent is left off the sheet and named in `refused`, so the console can
+ * tell the captain why the click did not take. A fleet is given one course a turn — a star
+ * course and a sector course together would be two bearings at once.
  */
 export function queueOrders(state, seatId, orders = {}) {
   const seat = seatOf(state, seatId);
   if (!seat?.alive) return { ok: false, why: 'No seat.' };
-  const pending = { build: [], move: [], colonize: [], advance: false, cancel: [], refit: [], station: [] };
+  const pending = blankPending();
+  const refused = [];
+  const spent = { hull: new Map(), colony: new Map(), empire: 0 };
+  const leftOf = (pool, key) => ACTION_POINTS[pool]
+    - (pool === 'empire' ? spent.empire : (spent[pool].get(key) ?? 0));
+  const pay = (pool, key, ap) => {
+    if (leftOf(pool, key) < ap) return false;
+    if (pool === 'empire') spent.empire += ap;
+    else spent[pool].set(key, (spent[pool].get(key) ?? 0) + ap);
+    return true;
+  };
+  const refuse = (kind, why) => refused.push(`${ACTION_COSTS[kind]?.label ?? kind}: ${why}`);
+  const labelOf = (fleet) => systemOf(state, fleet.system)?.name ?? 'the fleet';
+  const payFleet = (fleet, kind) => {
+    const hulls = fleet.ships.map((ship, index) => ({ ship, key: hullKey(fleet, ship, index) }));
+    const short = hulls.find((entry) => leftOf('hull', entry.key) < ACTION_COSTS[kind].ap);
+    if (short) return `${SHIPS[short.ship.type]?.label ?? 'A hull'} has no action left this turn.`;
+    for (const entry of hulls) pay('hull', entry.key, ACTION_COSTS[kind].ap);
+    return null;
+  };
+  const courses = new Set();
 
   for (const item of Array.isArray(orders.build) ? orders.build : []) {
     const system = systemOf(state, item?.system);
@@ -870,6 +992,10 @@ export function queueOrders(state, seatId, orders = {}) {
     const option = buildOptions(state, seatId, system.id).find((entry) => entry.kind === item.kind && entry.key === item.key);
     if (!option) continue;
     if (system.colony.queue.length >= 3) continue;
+    if (!pay('colony', system.id, ACTION_COSTS.build.ap)) {
+      refuse('build', `${system.name} has already acted this turn.`);
+      continue;
+    }
     pending.build.push({
       system: system.id, kind: option.kind, key: option.key, label: option.label,
       cost: option.cost, ore: option.ore ?? 0,
@@ -879,23 +1005,47 @@ export function queueOrders(state, seatId, orders = {}) {
     const index = Number(item?.index);
     const system = systemOf(state, item?.system);
     if (!system || system.owner !== seatId || !Number.isInteger(index) || index < 0) continue;
+    if (!pay('colony', system.id, ACTION_COSTS.cancel.ap)) {
+      refuse('cancel', `${system.name} has already acted this turn.`);
+      continue;
+    }
     pending.cancel.push({ system: system.id, index });
   }
   for (const order of Array.isArray(orders.move) ? orders.move : []) {
     if (orderProblem(state, seatId, order)) continue;
     const fleet = state.fleets.find((entry) => entry.id === order.fleet);
     const path = findPath(state, fleet.system, order.to);
+    if (!path) continue;
+    if (courses.has(fleet.id)) {
+      refuse('move', `the fleet at ${labelOf(fleet)} already has a course this turn.`);
+      continue;
+    }
+    const short = payFleet(fleet, 'move');
+    if (short) {
+      refuse('move', short);
+      continue;
+    }
+    courses.add(fleet.id);
     pending.move.push({ fleet: order.fleet, to: order.to, path: path.path, cost: path.cost, relay: path.relay });
   }
   for (const order of Array.isArray(orders.colonize) ? orders.colonize : []) {
     const fleet = state.fleets.find((entry) => entry.id === order?.fleet);
     if (!fleet || fleet.seat !== seatId) continue;
-    if (!fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer)) continue;
+    const index = fleet.ships.findIndex((ship) => SHIPS[ship.type]?.colonizer);
+    if (index < 0) continue;
     const here = systemOf(state, fleet.system);
     if (!here || here.owner !== null || !PLANET_TYPES[here.type]?.habit) continue;
+    const key = hullKey(fleet, fleet.ships[index], index);
+    if (!pay('hull', key, ACTION_COSTS.colonize.ap)) {
+      refuse('colonize', `${SHIPS[fleet.ships[index].type]?.label ?? 'The colony ship'} has no action left this turn.`);
+      continue;
+    }
     pending.colonize.push({ fleet: fleet.id, system: here.id });
   }
-  if (orders.advance && canAdvance(state, seatId).ok) pending.advance = true;
+  if (orders.advance && canAdvance(state, seatId).ok) {
+    if (!pay('empire', seat.id, ACTION_COSTS.advance.ap)) refuse('advance', 'the empire has already acted this turn.');
+    else pending.advance = true;
+  }
   // A refit is bought out of science, one step of one class's path at a time: the class has to
   // exist in the yard's reach (era) and the bank has to hold the price.
   for (const item of Array.isArray(orders.refit) ? orders.refit : []) {
@@ -905,15 +1055,31 @@ export function queueOrders(state, seatId, orders = {}) {
     if (problem) continue;
     const next = nextRefit(type, tierFor(state, seatId, type));
     if (!next) continue;
+    if (!pay('empire', seat.id, ACTION_COSTS.refit.ap)) {
+      refuse('refit', 'the empire has already acted this turn.');
+      continue;
+    }
     pending.refit.push({ type, index: next.index, cost: next.cost, label: next.label });
   }
   // A peacetime course: where the fleet should sit in this sector, in three dimensions.
   for (const item of Array.isArray(orders.station) ? orders.station : []) {
     if (stationProblem(state, seatId, item)) continue;
+    const fleet = state.fleets.find((entry) => entry.id === item.fleet);
+    if (!fleet) continue;
+    if (courses.has(fleet.id)) {
+      refuse('station', `the fleet at ${labelOf(fleet)} already has a course this turn.`);
+      continue;
+    }
+    const short = payFleet(fleet, 'station');
+    if (short) {
+      refuse('station', short);
+      continue;
+    }
+    courses.add(fleet.id);
     pending.station.push({ fleet: item.fleet, to: { x: Number(item.to.x), y: Number(item.to.y ?? 0), z: Number(item.to.z) } });
   }
   state.pending[seatId] = pending;
-  return { ok: true, pending };
+  return { ok: true, pending, refused };
 }
 
 export const hasOrders = (state, seatId) => Boolean(state.pending?.[seatId]);
@@ -1222,6 +1388,10 @@ function runIndustry(state) {
  * 5. battles in every system that holds two flags, with a colony's militia on the ground;
  * 6. the rivals make their own decisions for the next turn;
  * 7. victory is checked and the turn counter advances.
+ *
+ * The sheet is cleared for every seat on the way through, which is also what refills every
+ * action pool: a hull, a colony and the empire each start the new turn whole, and the turn
+ * only got here because every living human seat had ended theirs (`ready`).
  */
 export function resolveTurn(state, { aiFor = null } = {}) {
   const next = clone(state);
@@ -1232,7 +1402,7 @@ export function resolveTurn(state, { aiFor = null } = {}) {
     if (!seat.alive) continue;
     const orders = next.pending?.[seat.id];
     if (orders) applyOrders(next, seat.id, orders);
-    next.pending[seat.id] = { build: [], move: [], colonize: [], advance: false, cancel: [] };
+    next.pending[seat.id] = blankPending();
     next.ready[seat.id] = false;
   }
 
@@ -1529,6 +1699,9 @@ export function viewFor(state, seatId) {
       ? fleet
       : { id: fleet.id, seat: fleet.seat, system: fleet.system, move: fleet.move, ships: [], strength: fleetPower(fleet), hulls: fleet.ships.length })),
     pending: mine(state.pending?.[seatId] ? seatId : -1) ? { [seatId]: state.pending[seatId] } : {},
+    // The action pools of this seat's own resources, spent down by the sheet above: each
+    // hull, each colony and the empire has one pool a turn, and every order draws on it.
+    actions: actionPools(state, seatId),
     ready: Object.fromEntries(state.seats.map((seat) => [seat.id, Boolean(state.ready?.[seat.id])])),
     // A battle is the business of the two captains fighting it, and a WEGO round is secret
     // until both sides seal it: the rival's written orders never leave the server.

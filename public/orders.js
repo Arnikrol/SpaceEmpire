@@ -6,10 +6,9 @@
  * polling) that sheet is empty, and a copy that outlived it would send last turn's builds
  * again. `syncOrders` is the one way back from a server answer, so no caller can drift.
  */
+import { blankPending } from './empire-rules.js';
 
-export const blankOrders = () => ({
-  build: [], move: [], colonize: [], advance: false, cancel: [], refit: [], station: [],
-});
+export const blankOrders = () => blankPending();
 
 const copyRows = (rows) => (Array.isArray(rows) ? rows.map((row) => ({ ...row })) : []);
 
