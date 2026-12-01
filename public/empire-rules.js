@@ -793,6 +793,20 @@ export const stationTurns = (from, to) => {
 };
 
 /**
+ * The one bearing a **formation** wears: along the course while the fleet is under way,
+ * otherwise in toward the world it watches. The heading is taken from the fleet's own mark —
+ * its last station if it was parked, otherwise the ring berth it is drawn on — so every hull of
+ * a squadron points the same way, as the arena's fleets do, instead of each hull turning in
+ * toward its own berth and the formation reading as a scatter.
+ */
+export function formationYaw({ station = null, course = null, ring = null } = {}) {
+  const origin = station ?? ring ?? { x: 0, z: 0 };
+  const underWay = Boolean(course) && (Number(course.left) || 0) > 0;
+  const aim = underWay ? course.to : { x: 0, z: 0 };
+  return Math.atan2((Number(aim?.x) || 0) - (Number(origin.x) || 0), (Number(aim?.z) || 0) - (Number(origin.z) || 0));
+}
+
+/**
  * Fly every fleet that is under a station course one turn closer. A fleet is *at* its station
  * only when the course is finished; until then the console draws it gliding between the two.
  */

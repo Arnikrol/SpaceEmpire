@@ -835,3 +835,72 @@ same path for the console probe.
 the stage's exact centre (512, 201.5), an enemy contact in the Yila fight reframed the chosen
 Corvette and the asteroid miner together, and a fleet row pulled Zuba from (315, 196) to the
 map's centre (291.7, 202.2). `npm test` → **92 / 92**.
+
+## One heading for the formation, and the arena's moving flame (2026-12-01)
+
+*"all of the ships in formation should face the same direction you can see how they are
+positioned in battleships lets use the flame animation from battleships also"* — so the sector
+now dresses a whole fleet with **one** heading, and the engine flame is the Battleships arena's
+current, moving plume instead of its older painted sprite.
+
+**A fleet faces one way.** `sectorScene` turned every hull in toward the world from its *own*
+berth (`yaw: atan2(-x, -z)`), so a squadron's noses fanned out and read as a scatter. The
+heading is now the fleet's: `formationYaw` in `empire-rules.js` aims the formation along its
+course while a station move is under way — from the last station it left, or the ring berth it
+was drawn on when it has never been parked — and in toward the world when it is watching. Every
+hull is dressed with that one yaw, the way the arena's squadrons all point down one bearing.
+The never-parked case is the one that needed the ring berth: taking the destination as the
+origin made a zero-length course and turned the whole fleet north.
+
+**The flame is the arena's current shader.** `public/plume-styles.js` is
+`Battleships/starship-tactics/public/plume-styles.js` copied whole (the comments say where it
+came from and why): a fragment shader that paints the cone from the art's own UVs, with licks
+travelling aft on the clock, standing shock diamonds, a white-heart-to-sooty-tip ramp and
+additive blending under the bloom. `battle3d.js` keeps the arena's geometry, anchor and
+`plumeFor` throttle curve — length first, then girth, then light — and drives
+`uTime`/`uThrust` through `tickPlumeMaterial` every frame. Kerolox is the shipped look;
+`?plume=rs25` and `?plume=raptor` are the other engines, and `?plume=art` puts the painted
+Starfury texture back, still answering the same curve.
+
+Verified: `npm test` → **157 / 157**, including a new `formationYaw` case per rule (parked,
+never parked, under way from a station, under way from a ring berth). Live on the isolated 8093
+server, room `YEA9`: the Kepa sector drew both hulls of each fleet with one identical yaw
+(`f1` -1.571, `f3` 0.524). A course was then queued to (-150 000, 0, 100 000) and the turn
+resolved; on the next load both `f1` hulls wore the course bearing **-1.063 rad**, identical,
+instead of the old zero. The `plumes()` probe read every hull's flame as `procedural: true`;
+the shader's clock advanced between two reads (3.51 → 4.35 s); and a hull that throttled up
+from 0 to 0.45 went from a parked pilot flame (`opacity 0.549`, `drive 66.2`) to a burning one
+(`opacity 0.753`, `drive 143.1`), with **no console or page errors** — so the arena's moving
+flame is what the page draws.
+
+## One camera for the galaxy and the sector (2026-12-01)
+
+*"ujednolicmy kontrole kamery taką samą w mapie planety jak i galaktyki, wybierzmy tą z planety
+jako wzór golden source"* — the sector's camera is the golden source, and the galaxy map now
+wears it hand for hand.
+
+**The same settings, not a lookalike.** `map3d.js` matches `battle3d.js` line for line where
+the camera is configured: damping on at **0.09**, the wheel the only zoom and dollying
+**toward the pointer** at **1.8×** a notch, the same **0.94 π** polar stop, no orbit on the
+left or middle button (`LEFT: null, MIDDLE: null, RIGHT: ROTATE`), and the sector's touch map
+(one finger orbits, two dolly and rotate).
+
+**The same gestures.** The **right button orbits** and keeps the angle it is left at. The
+**middle button pans** the galaxy across the screen with the sector's own `worldPerPixel`
+arithmetic, and a **middle click** (or a **double click on bare space**) puts the whole galaxy
+back on the fitted shot — the opening bearing at 1.58 × the galaxy's radius. The **left button
+is the picking hand only**: it reads a world and never turns the camera. A right click is the
+camera's, so it no longer picks a world by accident.
+
+**Probes.** `map3d.js` returns `resetShot` and `view()` in the same shape as the sector's, and
+`window.__empire` gained `mapView()` and `mapReset()`, so the two cameras can be read side by
+side.
+
+Verified: `npm test` → **157 / 157**, including a new `camera.test.js` guard that reads both
+sources and fails if any of the shared camera lines differ. A live headless Edge session drove
+the real pointer on the 8099 server: a right drag kept target and distance and moved the eye;
+the wheel took the fitted 1 706 u shot to 1 095 u and slid the target toward the pointer; a
+middle drag moved the target and kept the 1 095 u distance; a middle click restored the fitted
+1 706 u shot at the origin; after zooming out to 3 120 u, a double click on bare sky restored
+1 706 u as well; and a right or middle click on a world opened nothing while a left click
+opened that world's sector (and Back to the galaxy returned to the map).

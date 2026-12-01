@@ -109,6 +109,12 @@ roads that pulse. Fleets are drawn where they are, with their remaining route ah
 them; the selected fleet's route to the selected star is a bright teal line with a ring on
 the target.
 
+The camera is a sector's camera, because a hand that has learned one view already knows the
+other: **right-drag orbits** and keeps the angle you leave it at, **middle-drag slides** the
+galaxy across the screen, the **wheel is the only zoom** and it dollies toward the pointer,
+and a **middle click** (or a double click on bare space) puts the whole galaxy back in frame.
+The left button only ever picks.
+
 ### Sectors and battles
 
 Clicking a planet opens its **sector** in three dimensions — the world itself, and every
@@ -200,6 +206,14 @@ and the crew's repair glows through the plating; and a hull that is lost tumbles
 its own meshes and burns down through four after-pops. Screen flash, camera shake and the
 bloom pulse are the arena's too. The log tells you what happened underneath —
 *"Scout fires Swarm rockets at Corvette — wide (80 %; it moved 19 off the aim)"*.
+
+The **engine flame is the arena's current one**, not a copy of its painted sprite: a fragment
+shader paints the cone from the art's own UVs, with licks travelling aft on the clock, standing
+shock diamonds and a temperature ramp from white heart to sooty tip, additive under the bloom.
+It answers the same `plumeFor` throttle curve as before — length first, then girth, then light
+— so a course reads the same whichever flame is worn. The blue kerolox plume is the shipped
+look; `?plume=rs25` and `?plume=raptor` are the hydrolox and methalox engines, and
+`?plume=art` puts the painted Starfury texture back.
 
 A colony fights too: its batteries are a hull of its own at the middle of the arena, and
 they cannot move. When one side has nothing left the fight is written back onto the map:
@@ -465,6 +479,7 @@ draws one per fleet.
 | `public/battle3d.js` | The 3D battle and sector view: the scene, the camera, the hull actors and the action choreography; draws and reports clicks, decides nothing. |
 | `public/vfx-combat.js` | The Battleships arena's pooled combat effects: beams, torpedoes, shield shells, sparks, smoke, explosions and shockwaves. |
 | `public/plume-art.js`, `public/plume-thrust.js` | The arena's engine-flame geometry and throttle curve; `public/art/` holds its four plume textures. |
+| `public/plume-styles.js` | The arena's animated plume shaders (`?plume=merlin` by default, `rs25`, `raptor`, or `art` for the painted sprites). |
 | `public/model-art.js` | Loads a `.glb` and normalises it to a target length. |
 | `public/game.js` | The console: order sheet, panels, API calls, invite link. |
 | `public/map3d.js` | The three.js star map; draws only what the state says. |

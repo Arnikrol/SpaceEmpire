@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  newGame, outOfRange, STATION_MAX, STATION_MIN, stationFloor, stationMark, stationProblem, worldRadiusOf,
+  formationYaw, newGame, outOfRange, STATION_MAX, STATION_MIN, stationFloor, stationMark, stationProblem, worldRadiusOf,
 } from '../public/empire-rules.js';
 
 test('a click where the captain points is nudged into the band a course may occupy', () => {
@@ -73,4 +73,16 @@ test('a course straight up or straight down is a legal course: space has three d
   for (const to of [{ x: 0, y: 40000, z: 0 }, { x: 0, y: -32000, z: 0 }, { x: 12000, y: 30000, z: 0 }]) {
     assert.equal(stationProblem(state, 0, { fleet: fleet.id, to }), null, `a mark at ${JSON.stringify(to)} flies`);
   }
+});
+
+test('a formation wears one heading: its course while under way, the world while it waits', () => {
+  // Parked on the +x side of the world: the whole fleet faces in toward it.
+  assert.equal(formationYaw({ station: { x: 1000, z: 0 } }), -Math.PI / 2);
+  // Never parked, drawn on the +z ring: the same rule, from the ring berth.
+  assert.equal(formationYaw({ ring: { x: 0, z: 1000 } }), Math.PI);
+  // Under way from the +x station to a +z mark: the heading is the course, not the world.
+  assert.equal(formationYaw({ station: { x: 1000, z: 0 }, course: { to: { x: 0, z: 1000 }, left: 2, total: 3 } }), -Math.PI / 4);
+  // A fleet that has never been parked still leaves from its ring berth, not from its own mark
+  // (which would read as a course of zero length and turn the fleet north).
+  assert.equal(formationYaw({ ring: { x: 0, z: 1000 }, course: { to: { x: 1000, z: 0 }, left: 1, total: 1 } }), (3 * Math.PI) / 4);
 });
