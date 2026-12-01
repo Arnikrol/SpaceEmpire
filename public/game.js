@@ -271,6 +271,22 @@ function saveBaseSpot(systemId, base) {
     .catch((error) => note(error.message, 'warn'));
 }
 
+/**
+ * What the planet scene needs besides the world record: its works, its army, and the hulls of any
+ * fleet overhead — the state, read as the ground sees it.
+ */
+function worldExtras(system) {
+  const state = game?.state;
+  return {
+    ground: system?.ground ?? [],
+    built: system?.buildings ?? [],
+    hostiles: (state?.fleets ?? [])
+      .filter((fleet) => fleet.system === system?.id && fleet.seat !== game.seat)
+      .map((fleet) => ({ seat: fleet.seat, ships: fleet.ships.map((ship) => ship.type) })),
+    bombarded: system?.bombarded ?? null,
+  };
+}
+
 function openPlanet(systemId = ui.selected) {
   const system = systemId ? systemOf(game?.state, systemId) : null;
   if (!system) return;
@@ -299,10 +315,12 @@ function openPlanet(systemId = ui.selected) {
       },
       onBaseClick: () => openBasePanel(),
       onGround: () => closeBasePanel(),
+      // No room is a refusal, not a silent miss: the hint says what already owns the ground.
+      onRefuse: (message) => { $('planet-hint').textContent = message; },
     });
   }
   const base = baseSpotOf(system);
-  planet.open(system, { seat: game.seat, base });
+  planet.open(system, { seat: game.seat, base, ...worldExtras(system) });
   // A spot from the room's record has no height of its own: the ground decides where the base stands.
   if (base) planet.seatBase?.(base);
   window.__planet = planet;
@@ -344,6 +362,8 @@ function refreshPlanetHud({ force = false } = {}) {
     ? (spot ? `main base · ${spot.x}, ${spot.z}` : 'main base · spot not set')
     : system.colony ? 'colony, no base' : colony ? 'colony ship in orbit' : 'no base';
   buildPalette();
+  // The world's own things follow the state: a mine finished, a tank fielded, a fleet arrived, a salvo.
+  planet?.sync?.(system, worldExtras(system));
   const key = planetHudKey(system);
   if (!force && key === ui.planetHudKey) return;
   ui.planetHudKey = key;

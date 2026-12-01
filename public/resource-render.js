@@ -345,6 +345,17 @@ function shipArt() {
   return group;
 }
 
+/**
+ * A fresh model of a structure or a ground unit at the studio's own scale — two units across its
+ * longest axis, standing on `y = 0` — for a caller that wants to stand it **in a scene** rather than
+ * photograph it. The planet map does: the palette's buildings and the ground army are these same
+ * shapes, so a tile and the thing it places cannot drift apart. The caller owns the geometry (safe to
+ * dispose) but not the materials, which the studio shares.
+ */
+export function studioModel(kind, key) {
+  return kind === 'unit' ? unitArt(key) : buildingArt(key);
+}
+
 /* ------------------------------------------------------------------ render -- */
 
 /**

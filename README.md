@@ -218,6 +218,17 @@ drawn three-quarters on still fills its tile. A picture is rendered once and kep
 `localStorage` under a versioned key (older versions pruned), so a rebuilt menu paints instantly; a
 browser without WebGL keeps the frames and the words.
 
+**The models are in the world, not only in the menus.** Every structure and ground unit the palette offers
+stands on the planet map as its downloaded art where `models/manifest.json` names a file — the cooling tower
+for the power plant, the chemical refinery for the water works, the mining facility for mine and steel, the
+freeport and ISF stations, the yard modules, and the army: the Abrams, the truck, the soldier and the B-2 —
+and as the studio's kit where it does not, so a lab is a lab and not a grey box. The colony's **own** works
+and army are laid out from the state in a ring around the capital (`layoutSociety`), a rival fleet is drawn
+overhead as its hulls (`layoutSky`), and a world under a salvo answers with tracers up at the hulls while the
+salvo comes down (`fireShot`/`stepShots`). Nothing stands inside anything else: every capital, structure,
+hull and unit claims a circle (`clashAt`), and a taken spot is refused with the name of what owns it
+(*"units with collision for buildings and vehicles"*, 2026-12-01).
+
 **A world with no base opens on its colony ship's menu.** The hull that settles a world is broken up
 into its base, so the surface is where that happens: the right-hand panel says what the hull becomes
 (60 alloys of work and 18 metals, straight out of `BUILDINGS.mainbase`), how many actions it has, and

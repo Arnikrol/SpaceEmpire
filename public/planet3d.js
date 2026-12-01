@@ -103,18 +103,11 @@ export const BASE_SIZE = 520 * BUILD_SCALE;
 export const BUILDING_SIZE = 230 * BUILD_SCALE;
 
 /**
- * How big the things that walk stand: a tank is a tenth of a building, a man a third of a tank. The
- * palette places them and a colony's own army stands on its ground in the same sizes; a hull parked
- * on the ground (the PLACE row's classes) is drawn at `HULL_GROUND`.
+ * A hull parked on the ground, and the depth of the ring the blockade sits on: a capital is 26 000
+ * across, so a hull overhead is drawn at `ORBIT_HULL` length, `ORBIT_HEIGHT` up — three capitals up,
+ * close enough to read from the ground, far enough that the world still looks like a world.
  */
-export const UNIT_SIZE = Object.freeze({ infantry: 900, car: 1_600, tank: 2_000, plane: 2_000 });
 export const HULL_GROUND = 5_000;
-
-/**
- * The blockade seen from the ground: a hull overhead is drawn at `ORBIT_HULL` length, on a ring
- * `ORBIT_HEIGHT` above the capital. A capital is 26 000 across, so the ring is three capitals up —
- * close enough to read, far enough that the ground still looks like a world.
- */
 const ORBIT_HULL = 9_000;
 const ORBIT_HEIGHT = 90_000;
 /** A ground unit is a vehicle on the map, not a monument: a tank reads at a fifth of a building. */
@@ -215,7 +208,7 @@ function groundColour(height, slope, out) {
   return out.copy(COLORS.snow);
 }
 
-export function createPlanetView({ canvas, container, onCount = null, onBase = null, onBaseClick = null, onGround = null, onLeave = null } = {}) {
+export function createPlanetView({ canvas, container, onCount = null, onBase = null, onBaseClick = null, onGround = null, onLeave = null, onRefuse = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, logarithmicDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x060a12, 1);
@@ -291,12 +284,38 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   const unitsGroup = new THREE.Group();
   const baseGroup = new THREE.Group();
   const buildingsGroup = new THREE.Group();
-  scene.add(ground, unitsGroup, buildingsGroup, baseGroup);
+  // The world's own things, not the editor's: what the colony has actually built and fielded, the
+  // hulls of a rival fleet overhead, and the tracers between them.
+  const societyGroup = new THREE.Group();
+  const skyGroup = new THREE.Group();
+  const shotsGroup = new THREE.Group();
+  scene.add(ground, unitsGroup, buildingsGroup, baseGroup, societyGroup, skyGroup, shotsGroup);
 
   /** Everything the ground's own ray can be tested against (the mesh and the sea). */
   const pickTargets = [];
   const units = [];
   const buildings = [];
+  /**
+   * Where nothing else may stand: every capital, structure and unit already on the ground. A
+   * footprint is a circle — the ground is a height field, not a mesh of walls — and it is what makes
+   * a tank refuse a spot a building already owns, and a mine refuse a spot a tank is parked on.
+   */
+  const footprints = [];
+  /** The colony's own works and army claim ground too, separately — the editor's list is not rebuilt. */
+  const colonyFootprints = [];
+  /** The colony's own works and army, and the rival fleet overhead — with the key they were laid out for. */
+  const society = { buildings: [], units: [], hostiles: 0, bombarded: null, key: '' };
+  /** Hulls in orbit: `{ mesh, angle, radius, colour }`. */
+  const sky = [];
+  /** Tracers in flight: `{ mesh, from, to, t, speed, spark }`. */
+  const shots = [];
+  /** Where the ground fires from — the colony's units and the capital itself. */
+  const defenders = [];
+  /** The manifest's ship slots, read once, so a parked hull or a hull overhead is the real art. */
+  let hullSlotsReady = null;
+  let fireTimer = 0;
+  /** The world last opened and what it was opened with, so a capital set down can re-ring the colony. */
+  let lastWorld = { system: null, extras: {} };
   /** Where the capital stands on this world, if the editor has put it somewhere. */
   const placed = { base: null };
   let terrain = null;
@@ -415,6 +434,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     // it keeps looking at a spot the hill has since grown over.
     const wasAt = base.clone();
     base.y = heightAt(base.x, base.z) + 4 * BUILD_SCALE;
+    if (placed.base) placed.base.y = Math.round(base.y);
     const moved = base.clone().sub(wasAt);
     if (moved.lengthSq() > 0) {
       camera.position.add(moved);
@@ -432,6 +452,16 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       group.position.y = heightAt(group.position.x, group.position.z) + 2 * BUILD_SCALE;
       entry.y = Math.round(group.position.y);
     });
+    // The colony's own works and army stand on the ground as drawn too, and so does the ring the
+    // blockade holds; the gunners are re-read, or a salvo would be answered from under the hill.
+    for (const group of societyGroup.children) {
+      group.position.y = heightAt(group.position.x, group.position.z) + 2 * BUILD_SCALE;
+    }
+    for (const hull of sky) {
+      hull.centre.copy(baseGroup.position);
+      hull.mesh.position.y = hull.centre.y + hull.height;
+    }
+    collectDefenders();
   }
 
   /** The opening framing: high three-quarters on the capital, a screenful of the world around it. */
@@ -523,29 +553,41 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     // A capital is set down once. From then on the world has a spot, and clicking it opens the base
     // menu instead of moving it — the owner's rule (2026-12-01).
     if (key === 'mainbase' && placed.base) return null;
+    const spot = footprintOf(key === 'mainbase' ? 'base' : 'building', key);
+    const clash = clashAt(point, spot.r);
+    if (clash) {
+      onRefuse?.(`No room: ${clash.what} already has that ground — ${BUILDINGS[key]?.label ?? key} needs its own.`);
+      return null;
+    }
     const y = Math.max(heightAt(point.x, point.z), point.y ?? 0);
     if (key === 'mainbase') {
       baseGroup.visible = true;
       baseGroup.position.set(point.x, y, point.z);
       placed.base = { key, x: Math.round(point.x), y: Math.round(y), z: Math.round(point.z) };
+      footprints.push({ x: point.x, z: point.z, r: spot.r, what: spot.what });
       onBase?.(placed.base);
+      // The colony's ring is drawn round the capital, so it moves with it.
+      if (lastWorld.system) layoutWorld(lastWorld.system, lastWorld.extras);
       return placed.base;
     }
     const slot = BUILDING_SLOTS[key];
     const group = new THREE.Group();
+    group.userData.type = key;
     group.position.set(point.x, y, point.z);
     buildingsGroup.add(group);
     const entry = { key, seat: owner, x: Math.round(point.x), y: Math.round(y), z: Math.round(point.z) };
     buildings.push(entry);
+    footprints.push({ x: point.x, z: point.z, r: spot.r, what: spot.what });
     if (slot) {
-      loadModel(slot).then((source) => {
+      if (!artCache.has(slot)) artCache.set(slot, loadModel(slot));
+      artCache.get(slot).then((source) => {
         if (!source) return;
         group.add(fitTerrain(source, BUILDING_SIZE));
       });
     } else {
-      const marker = new THREE.Mesh(new THREE.BoxGeometry(70 * BUILD_SCALE, 70 * BUILD_SCALE, 70 * BUILD_SCALE), new THREE.MeshStandardMaterial({ color: 0x9fb3c8, roughness: 0.7 }));
-      marker.position.y = 35;
-      group.add(marker);
+      // A structure with no downloaded file still gets a face: the studio's kit, the same shape its
+      // palette tile shows, so a lab is a lab and not a grey box.
+      group.add(kitBuilding(key));
     }
     onCount?.(units.length);
     return entry;
@@ -569,19 +611,297 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
 
   /**
    * The army's own art, when the manifest has a model for the unit: a tank stands on the ground as the
-   * tank the owner downloaded, and only a unit with no file keeps the coloured capsule. The model is
-   * dropped in once it has loaded (the same `loadModel` cache the buildings use) and sized to the same
-   * footprint a marker has, so a crowd of them still reads at map scale.
+   * tank the owner downloaded. A unit with no file still gets a face — the studio's kit, the same
+   * shapes the palette's tiles show — and only the moment before a model has loaded is a coloured
+   * capsule. It is sized to `UNIT_SIZE`, the footprint the map lays a crowd of them out at.
    */
   function dressUnit(group, type) {
+    group.add(unitMesh(group.userData.type ?? type, owner));
     const slot = GROUND_SLOTS[type];
-    if (!slot) return;
+    if (!slot) {
+      const kit = studioModel('unit', type);
+      kit.scale.setScalar(UNIT_SIZE / 2);
+      group.clear();
+      group.add(kit);
+      group.userData.procedural = true;
+      return;
+    }
     loadModel(slot).then((source) => {
       if (!source || group.userData.disposed) return;
       const model = fitTerrain(source, UNIT_SIZE, { axis: 'footprint' });
+      group.clear();
       group.add(model);
       group.userData.procedural = false;
     }).catch(() => {});
+  }
+
+  /** The manifest's ship slots, read once, so a hull parked on the ground or overhead is its own art. */
+  function shipSlots() {
+    if (!hullSlotsReady) {
+      hullSlotsReady = fetch('./models/manifest.json', { cache: 'no-store' })
+        .then((answer) => (answer.ok ? answer.json() : null))
+        .catch(() => null)
+        .then((table) => table?.ships ?? null);
+    }
+    return hullSlotsReady;
+  }
+
+  /** A hull class parked on the ground: its downloaded art at `HULL_GROUND`, or the class marker. */
+  function dressHull(group, type) {
+    group.add(unitMesh(type, owner));
+    shipSlots().then((slots) => {
+      const file = slots?.[type];
+      if (!file) return;
+      const slot = `models/${file}`;
+      if (!artCache.has(slot)) artCache.set(slot, loadModel(slot));
+      artCache.get(slot).then((source) => {
+        if (!source || group.userData.disposed) return;
+        group.clear();
+        group.add(fitModel(source, HULL_GROUND));
+        group.userData.procedural = false;
+      });
+    });
+  }
+
+  /** A structure with no downloaded file still gets a face: the studio's kit, at building size. */
+  function kitBuilding(key) {
+    const kit = studioModel('building', key);
+    kit.scale.setScalar(BUILDING_SIZE / 2);
+    return kit;
+  }
+
+  /** How much ground a thing claims, and the name to say when that ground is taken. */
+  function footprintOf(kind, key) {
+    if (kind === 'base') return { r: BASE_SIZE * 0.42, what: 'the capital' };
+    if (kind === 'building') return { r: BUILDING_SIZE * 0.52, what: BUILDINGS[key]?.label ?? key };
+    if (kind === 'unit') return { r: UNIT_SIZE * 0.55, what: GROUND[key]?.label ?? key };
+    return { r: HULL_GROUND * 0.45, what: key };
+  }
+
+  /**
+   * Is this spot clear? Every capital, structure, hull and unit already on the ground owns a circle,
+   * and two of them may not share it — the owner's rule (2026-12-01): *"units with collision for
+   * buildings and vehicles"*. A height field has no walls, so the circle **is** the collision.
+   */
+  function clashAt(point, radius) {
+    for (const other of [...footprints, ...colonyFootprints]) {
+      if (Math.hypot(point.x - other.x, point.z - other.z) < radius + other.r) return other;
+    }
+    return null;
+  }
+
+  /** Put a group on the ground at a point — standing on the surface, not sunk into it. */
+  function stand(group, point, yaw = 0) {
+    group.position.set(point.x, heightAt(point.x, point.z) + 2 * BUILD_SCALE, point.z);
+    group.rotation.y = yaw;
+    return group;
+  }
+
+  /** Empty a group and throw away only the kit's geometry: downloaded art is shared with the cache. */
+  function clearGroup(group) {
+    for (const child of [...group.children]) {
+      group.remove(child);
+      let owned = false;
+      child.traverse((node) => { if (node.userData?.procedural) owned = true; });
+      if (owned) child.traverse((node) => node.geometry?.dispose?.());
+    }
+  }
+
+  /**
+   * Stand the colony's own things on its ground: every work it has built in a ring around the
+   * capital, its ground army outside them. The owner's ask (2026-12-01): *"the whole society with the
+   * available models"* — what the colony has is what stands on the world, not only what the editor
+   * paints. Their circles go into the colony's footprints, so the palette cannot drop a mine on a
+   * tank either.
+   */
+  function layoutSociety(built = [], army = []) {
+    const centre = baseGroup.visible ? baseGroup.position : new THREE.Vector3(0, 0, 0);
+    const works = built.filter((key) => key !== 'mainbase' && BUILDINGS[key]);
+    works.forEach((key, index) => {
+      const angle = (index / Math.max(1, works.length)) * Math.PI * 2 + 0.4;
+      const radius = BASE_SIZE * 0.92;
+      const point = { x: centre.x + Math.cos(angle) * radius, z: centre.z + Math.sin(angle) * radius };
+      const group = new THREE.Group();
+      group.userData.type = key;
+      const slot = BUILDING_SLOTS[key];
+      if (slot) {
+        if (!artCache.has(slot)) artCache.set(slot, loadModel(slot));
+        artCache.get(slot).then((source) => {
+          if (source) group.add(fitTerrain(source, BUILDING_SIZE));
+        });
+      } else {
+        group.add(kitBuilding(key));
+      }
+      stand(group, point, -angle + Math.PI / 2);
+      societyGroup.add(group);
+      const spot = footprintOf('building', key);
+      colonyFootprints.push({ x: point.x, z: point.z, r: spot.r, what: spot.what });
+      society.buildings.push({ key, x: Math.round(point.x), z: Math.round(point.z) });
+    });
+    army.slice(0, 14).forEach((entry, index) => {
+      const key = entry?.key ?? entry;
+      if (!GROUND[key]) return;
+      const angle = (index / Math.max(1, army.length)) * Math.PI * 2 - Math.PI / 2;
+      const radius = BASE_SIZE * 1.3;
+      const point = { x: centre.x + Math.cos(angle) * radius, z: centre.z + Math.sin(angle) * radius };
+      const group = new THREE.Group();
+      group.userData.type = key;
+      dressUnit(group, key);
+      stand(group, point, -angle + Math.PI / 2);
+      societyGroup.add(group);
+      const spot = footprintOf('unit', key);
+      colonyFootprints.push({ x: point.x, z: point.z, r: spot.r, what: spot.what });
+      society.units.push({ key, x: Math.round(point.x), z: Math.round(point.z) });
+    });
+  }
+
+  /**
+   * Where the ground fires from: every fielded unit that can shoot, and the capital itself. Read off
+   * the scene each time it changes, so a ground that arrives later and lifts the colony carries the
+   * gunners with it.
+   */
+  function collectDefenders() {
+    defenders.length = 0;
+    for (const group of societyGroup.children) {
+      const key = group.userData.type;
+      if ((GROUND[key]?.attack ?? 0) > 0) defenders.push(group.position.clone().add(new THREE.Vector3(0, UNIT_SIZE * 0.5, 0)));
+    }
+    if (baseGroup.visible) defenders.push(baseGroup.position.clone().add(new THREE.Vector3(0, 4 * BUILD_SCALE, 0)));
+  }
+
+  /**
+   * A rival fleet overhead: one hull per ship, in a slow ring above the capital, so a captain standing
+   * on the ground can see who has come. The seats' own colours fly under them as a lamp.
+   */
+  function layoutSky(hostiles = [], bombarded = null) {
+    const centre = baseGroup.visible ? baseGroup.position : new THREE.Vector3(0, 0, 0);
+    const hulls = [];
+    for (const fleet of hostiles) {
+      for (const ship of fleet?.ships ?? []) hulls.push({ type: ship?.type ?? 'cruiser', seat: fleet.seat ?? 0 });
+    }
+    // A salvo recorded on the world with the fleet already gone still shows the hull that fired it.
+    if (!hulls.length && bombarded !== null && bombarded !== undefined) hulls.push({ type: 'cruiser', seat: bombarded });
+    const shown = hulls.slice(0, 8);
+    shown.forEach((hull, index) => {
+      const group = new THREE.Group();
+      group.userData.type = hull.type;
+      group.add(unitMesh(hull.type, hull.seat ?? 0));
+      shipSlots().then((slots) => {
+        const file = slots?.[hull.type];
+        if (!file) return;
+        const slot = `models/${file}`;
+        if (!artCache.has(slot)) artCache.set(slot, loadModel(slot));
+        artCache.get(slot).then((source) => {
+          if (!source || group.userData.disposed) return;
+          group.clear();
+          group.add(fitModel(source, ORBIT_HULL));
+          const tint = new THREE.Color(SEAT_COLOURS[(hull.seat ?? 0) % SEAT_COLOURS.length]);
+          const lamp = new THREE.Mesh(
+            new THREE.SphereGeometry(ORBIT_HULL * 0.06, 12, 10),
+            new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.9 }),
+          );
+          lamp.position.y = -ORBIT_HULL * 0.2;
+          group.add(lamp);
+        });
+      });
+      const angle = (index / Math.max(1, shown.length)) * Math.PI * 2;
+      const radius = ORBIT_HEIGHT * 0.55;
+      group.position.set(centre.x + Math.cos(angle) * radius, centre.y + ORBIT_HEIGHT, centre.z + Math.sin(angle) * radius);
+      group.rotation.y = -angle + Math.PI / 2;
+      skyGroup.add(group);
+      sky.push({ mesh: group, angle, radius, height: ORBIT_HEIGHT, centre: centre.clone() });
+      society.hostiles += 1;
+    });
+  }
+
+  /**
+   * A shot: a dart of light from a shooter to a target. The owner's ask (2026-12-01) was *"with arrows
+   * when they fight"* — a hit with no shot is a number changing somewhere off screen, and on a world
+   * the shot is what says who is firing at whom.
+   */
+  function fireShot(from, to, colour, speed = 200_000) {
+    if (shots.length >= 48) return null;
+    const material = new THREE.MeshBasicMaterial({
+      color: colour, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.ConeGeometry(260, 1_600, 6), material);
+    const heading = to.clone().sub(from);
+    const travel = Math.max(1, heading.length());
+    mesh.position.copy(from);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), heading.normalize());
+    shotsGroup.add(mesh);
+    shots.push({ mesh, material, from: from.clone(), to: to.clone(), t: 0, travel, speed });
+    return mesh;
+  }
+
+  /** The ground answers a bombardment: tracers up from the army, and the salvo coming down. */
+  function stepShots(delta) {
+    const bombarded = society.bombarded !== null && society.bombarded !== undefined;
+    fireTimer -= delta;
+    if (bombarded && fireTimer <= 0 && sky.length && defenders.length) {
+      fireTimer = 0.55;
+      const hull = sky[Math.floor(Math.random() * sky.length)];
+      const from = defenders[Math.floor(Math.random() * defenders.length)];
+      const at = hull.mesh.position;
+      fireShot(from, at, 0x7ef9d0);
+      fireShot(at, defenders[Math.floor(Math.random() * defenders.length)], 0xff8a5c, 160_000);
+    }
+    for (let index = shots.length - 1; index >= 0; index -= 1) {
+      const shot = shots[index];
+      shot.t = Math.min(1, shot.t + (shot.speed * delta) / shot.travel);
+      shot.mesh.position.lerpVectors(shot.from, shot.to, shot.t);
+      if (shot.t < 1) continue;
+      shotsGroup.remove(shot.mesh);
+      shot.mesh.geometry.dispose();
+      shot.material.dispose();
+      shots.splice(index, 1);
+    }
+  }
+
+  /** The blockade keeps its ring: a hull overhead drifts, it does not hang. */
+  function orbitSky(delta) {
+    for (const hull of sky) {
+      hull.angle += delta * 0.06;
+      hull.mesh.position.set(
+        hull.centre.x + Math.cos(hull.angle) * hull.radius,
+        hull.centre.y + hull.height,
+        hull.centre.z + Math.sin(hull.angle) * hull.radius,
+      );
+      hull.mesh.rotation.y = -hull.angle + Math.PI / 2;
+    }
+  }
+
+  /**
+   * Lay the world's own things out — its works, its army, who is overhead — once per change. The
+   * editor's own footprints are left alone; the colony's are cleared and re-stamped.
+   */
+  function layoutWorld(system, { ground: army = [], built = [], hostiles = [], bombarded = null } = {}) {
+    const key = JSON.stringify({
+      world: system?.id ?? null,
+      built,
+      army: army.map((entry) => entry?.key ?? entry),
+      hostiles: hostiles.map((fleet) => `${fleet.seat}:${(fleet.ships ?? []).map((ship) => ship?.type ?? ship).join(',')}`),
+      bombarded: bombarded ?? null,
+      base: placed.base ? `${placed.base.x},${placed.base.z}` : null,
+    });
+    if (key === society.key) return false;
+    society.key = key;
+    clearGroup(societyGroup);
+    clearGroup(skyGroup);
+    clearGroup(shotsGroup);
+    shots.length = 0;
+    society.buildings.length = 0;
+    society.units.length = 0;
+    society.hostiles = 0;
+    society.bombarded = bombarded ?? null;
+    defenders.length = 0;
+    colonyFootprints.length = 0;
+    sky.length = 0;
+    fireTimer = 0;
+    layoutSociety(built, army);
+    layoutSky(hostiles, bombarded ?? null);
+    collectDefenders();
+    return true;
   }
 
   /** The ground's height at a point on the map: a ray dropped from high above it. */
@@ -603,15 +923,29 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     return hit ? { x: hit.point.x, y: hit.point.y, z: hit.point.z } : null;
   }
 
-  /** Place a hull on the ground; `type` is a hull class, the seat is whose colours it wears. */
+  /** Place a hull or a ground unit on the map; the seat is whose colours the marker wears. */
   function place(type, point) {
     if (!point) return null;
-    const mesh = unitMesh(type, owner);
+    const isUnit = Boolean(GROUND[type]);
+    const spot = footprintOf(isUnit ? 'unit' : 'hull', type);
+    const clash = clashAt(point, spot.r);
+    if (clash) {
+      onRefuse?.(`No room: ${clash.what} is in the way — ${GROUND[type]?.label ?? type} needs clear ground.`);
+      return null;
+    }
+    const mesh = new THREE.Group();
+    mesh.userData.type = type;
     mesh.position.set(point.x, Math.max(point.y, 4 * BUILD_SCALE), point.z);
-    dressUnit(mesh, type);
+    if (isUnit) dressUnit(mesh, type);
+    else dressHull(mesh, type);
     unitsGroup.add(mesh);
     const unit = { type, seat: owner, x: Math.round(point.x), y: Math.round(point.y), z: Math.round(point.z) };
     mesh.userData.unit = unit;
+    // The circle this thing claims: the palette will not drop another on top of it, and `undo` takes
+    // it back with the mesh.
+    const footprint = { x: point.x, z: point.z, r: spot.r, what: spot.what };
+    mesh.userData.footprint = footprint;
+    footprints.push(footprint);
     units.push(unit);
     onCount?.(units.length);
     return unit;
@@ -668,7 +1002,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     if (open) {
       controls.update();
       if (water) water.material.opacity = 0.66 + Math.sin(clock.elapsedTime * 0.7) * 0.05;
-      for (const mesh of unitsGroup.children) mesh.rotation.y += delta * 0.35;
+      orbitSky(delta);
+      stepShots(delta);
       renderer.render(scene, camera);
     }
     requestAnimationFrame(frame);
@@ -677,18 +1012,22 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
 
   return {
     /** Show one world. `system` is the map's own record — its id seeds the ground. */
-    open(system, { seat = 0, base = null } = {}) {
+    open(system, { seat = 0, base = null, ground: army = [], built = [], hostiles = [], bombarded = null } = {}) {
       open = true;
       touched = false;
       owner = seat;
       armed = null;
       placed.base = base ? { ...base } : null;
+      lastWorld = { system, extras: { ground: army, built, hostiles, bombarded } };
       // A world's editor is its own: nothing placed on the last world follows us here.
       for (const group of [unitsGroup, buildingsGroup]) {
         for (const child of [...group.children]) group.remove(child);
       }
       units.length = 0;
       buildings.length = 0;
+      footprints.length = 0;
+      colonyFootprints.length = 0;
+      society.key = '';
       onCount?.(0);
       const seed = String(system?.id ?? 'world').split('').reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 7) + (Number(system?.size) || 1) * 13;
       buildGround(seed);
@@ -717,8 +1056,22 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
         });
       }
       resize();
+      // The capital's own circle, then everything the colony has on the ground and whoever is overhead.
+      if (baseGroup.visible) footprints.push({ x: baseGroup.position.x, z: baseGroup.position.z, r: BASE_SIZE * 0.42, what: 'the capital' });
+      layoutWorld(system, lastWorld.extras);
       openingShot();
       return { seed, base: placed.base };
+    },
+    /**
+     * Keep the world's own scene in step with the turn: a colony that raised a mine or fielded a tank
+     * shows it, a rival fleet arrives overhead — and a salvo already recorded on the world turns the
+     * ground's guns on. Called by the console after every render; it lays anything out only when
+     * something has actually changed.
+     */
+    sync(system, extras = {}) {
+      lastWorld = { system, extras: { ...lastWorld.extras, ...extras } };
+      if (open) layoutWorld(system, lastWorld.extras);
+      return Boolean(open);
     },
     close() {
       open = false;
@@ -751,10 +1104,32 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       if (!mesh) return null;
       unitsGroup.remove(mesh);
       units.pop();
+      // The circle goes with the mesh, or the ground it stood on would be lost to the next click.
+      const footprint = mesh.userData.footprint;
+      const index = footprint ? footprints.indexOf(footprint) : -1;
+      if (index >= 0) footprints.splice(index, 1);
       onCount?.(units.length);
       return mesh.userData.unit ?? null;
     },
     units: () => units.map((unit) => ({ ...unit })),
+    /**
+     * What the world's own scene holds, for a probe: the colony's works and army, whose hulls are
+     * overhead, whether a salvo is on the world, and the tracers in flight.
+     */
+    society: () => ({
+      buildings: society.buildings.map((entry) => ({ ...entry })),
+      units: society.units.map((entry) => ({ ...entry })),
+      hostiles: society.hostiles,
+      bombarded: society.bombarded,
+      defenders: defenders.length,
+      shots: shots.length,
+      footprints: footprints.length + colonyFootprints.length,
+      sky: sky.map((hull) => ({
+        x: Math.round(hull.mesh.position.x),
+        y: Math.round(hull.mesh.position.y),
+        z: Math.round(hull.mesh.position.z),
+      })),
+    }),
     /** The ground as drawn: which file is in use, and the box it occupies — for a probe. */
     ground() {
       if (!art) return { art: false, slot: null, box: null };
@@ -802,6 +1177,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       baseGroup.visible = true;
       baseGroup.position.set(spot.x, y, spot.z);
       placed.base = { key: 'mainbase', x: Math.round(spot.x), y: Math.round(y), z: Math.round(spot.z) };
+      // The colony's ring is drawn round the capital, so a base given its spot takes it along.
+      if (lastWorld.system) layoutWorld(lastWorld.system, lastWorld.extras);
       return placed.base;
     },
     resize,

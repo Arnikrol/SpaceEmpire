@@ -102,6 +102,33 @@ test('a menu offers a render of the resource, not only its name', () => {
   assert.match(css, /\.chip-btn\.tile\s*\{/, 'and a palette tile is the render first');
 });
 
+/**
+ * The owner's rule (2026-12-01): every model is really *in* the game — standing on the ground, with
+ * collision for buildings and vehicles, and with shots when the world fights.
+ */
+test('the world stands its own models, and nothing stands inside anything else', () => {
+  const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
+  const game = readFileSync(new URL('../public/game.js', import.meta.url), 'utf8');
+  // The colony's works and its army are laid out from the state — the whole society on the ground.
+  assert.match(planet, /function layoutSociety/, 'the colony is laid out on its own ground');
+  assert.match(planet, /function layoutSky/, 'a fleet overhead is drawn in the sky');
+  assert.match(planet, /bombarded/, 'and a salvo turns the ground’s guns on');
+  // Collision: a circle per thing, and a refusal that names whose ground it is.
+  assert.match(planet, /function clashAt/, 'every thing claims a footprint');
+  assert.match(planet, /No room:/, 'and a taken spot is refused out loud');
+  // Shots: tracers from the ground to the hulls and back.
+  assert.match(planet, /function fireShot/, 'the ground fires tracers');
+  assert.match(planet, /stepShots/, 'which travel and arrive');
+  // The downloaded art where it exists, and a face from the studio kit where it does not.
+  assert.match(planet, /GROUND_SLOTS/, 'the army’s own models');
+  assert.match(planet, /studioModel\('unit'/, 'a unit with no file still gets its face');
+  assert.match(planet, /studioModel\('building'/, 'and so does a structure');
+  // The console hands the world its own state, and keeps it in step after every turn.
+  assert.match(game, /function worldExtras/, 'the state is read as the ground sees it');
+  assert.match(game, /planet\?\.sync\?\.\(system, worldExtras\(system\)\)/, 'and synced after every render');
+  assert.match(game, /onRefuse/, 'a refusal is shown in the planet hint');
+});
+
 test('a downloaded ground takes over the planet map, and its absence falls back', () => {
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
   const manifest = JSON.parse(readFileSync(new URL('../public/models/manifest.json', import.meta.url), 'utf8'));

@@ -1209,3 +1209,51 @@ and the imported hulls keep their class's existing `nose` correction, which was 
 so a Star Trek hull may need a 90°/180° fix in the asset editor. The binaries are **git-ignored** (`models/ships/*.glb`,
 `stations/`, `ground/`, `props/`, the imported planets and twelve terrains): 3.5 GB has no business in git, so the
 manifest and code are committed and the art lives on this machine.
+
+## The models are in the world (2026-12-01)
+
+The owner's rule: *"all added models and units have to be really tested in the game, embedded in 3-D space on
+the planet — units with collision for buildings and vehicles, with shots when they fight, the whole society
+with the available models"*. The palette's pictures were only the menu; this puts the same things **on the
+ground**.
+
+**Real art, everywhere.** A structure or a unit placed on the planet is its downloaded model when
+`models/manifest.json` names a file — the cooling tower, the refinery, the mining facility, the freeport and
+ISF stations, the yard modules, the Abrams, the truck, the soldier, the B-2 — and a hull parked on the ground
+is its class's ship art. A thing with no file (the lab, the reactor, the habitat) gets the studio's own kit
+(`studioModel`) at the size the palette draws it, so there is no grey box left on the map. Placing a hull or a
+unit used to leave the coloured capsule on top of the model; the model now replaces it (`group.clear()`).
+
+**The colony is on its own ground.** `layoutSociety` lays the state out: every work in `system.buildings`
+stands in a ring around the capital, every unit in `system.ground` outside them, each on the terrain and facing
+the base — the whole society, not only what the editor painted. A rival fleet at the system is drawn overhead
+as its hulls (`layoutSky`, a slow ring 90 000 units up, each hull under a lamp in its seat's colour), and the
+scene is re-laid out only when the state changes (`layoutWorld` keys on the world, the works, the army, the
+fleets and the salvo; the console calls `planet.sync(system, worldExtras(system))` after every render).
+
+**Collision.** Every capital, structure, hull and unit claims a circle (`clashAt`), and the palette refuses a
+taken spot out loud — *"No room: the capital already has that ground — Alloy mine needs its own."* — instead of
+silently stacking. The base's own circle moves with it, `undo` takes a unit's circle with the mesh, and a
+downloaded ground that arrives later re-seats the colony, its gunners and the blockade ring (`reseat`).
+
+**Shots.** A world marked with a salvo (`system.bombarded`) answers it: `fireShot` sends a dart of light from a
+fielded unit up at a hull and one down from the hull at the ground, every 0.55 s, `stepShots` flies them and
+they arrive as a flash — *"with arrows when they fight"*. The gunners are read off the scene, so a hill that
+grows later moves the fire with it.
+
+**Verified live** (room `WGQL`, world Lyra, 1400×900): all **8 palette buildings** and all **4 ground units**
+placed, plus a scout and a titan parked on the ground — 13 model files fetched
+(`ground/m1a2-abrams.glb`, `ground/polish-soldier.glb`, `ground/ural-4320-soviet-army-truck.glb`,
+`ground/northrop-grumman-b-2-spirit-stealth-bomber.glb`, the refinery, cooling tower, mining facility, freeport,
+ISF, yard modules, mainbase, `ships/light-fighter-spaceship-free.glb`, `ships/capital-ship-mnemnosyne-low-poly.glb`)
+with **no console error**; a colony of 5 works + 4 units laid out at 22 032…33 800 units from the capital with
+`defenders: 5`; a rival fleet of two hulls overhead at `y = 336 611`; and a salvo firing **1–4 tracers** in
+flight at every sample. Collision refused a tank placed on the colony's tank and a mine placed on the capital,
+with the hint naming the owner. `npm test` → **193/193** (one new UI test: the scene, the collision, the shots
+and the console wiring).
+
+**Not verified / not done** — the shots are a *visual* answer to a salvo; damage still resolves on the server,
+and a unit does not walk, so collision is placement-only. The colony ring is a ring: works are not placed at
+hand-picked spots on the ground, and two worlds show the same layout. The imported grounds are dark under the
+planet's sun on some worlds (Lyra's island reads grey), which is the terrain fit's own problem, not the units'.
+
