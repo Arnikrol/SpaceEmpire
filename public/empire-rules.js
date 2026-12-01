@@ -63,11 +63,15 @@ export const COMBAT_HULLS = Object.freeze([
 export const isCombatHull = (type) => COMBAT_HULLS.includes(type);
 
 /**
- * Surface structures. The **shipyard** is the space base's yard: no hull leaves a world
- * without one, and a homeworld always has one. Mine, reactor, lab and habitat pay their
- * alloy price over the queue's turns and their metals when they come online.
+ * Surface structures. The **main base** is not built: a colony ship founds it, and it is the
+ * only place an era is advanced (the owner, 2026-12-01: *"at the start we only have a colony
+ * ship — with it you can build a base on the planet; for now only the main base, where we can
+ * advance to the next era"*). The **shipyard** is the base's yard: no hull leaves a world
+ * without one. Mine, reactor, lab and habitat pay their alloy price over the queue's turns
+ * and their metals when they come online.
  */
 export const BUILDINGS = Object.freeze({
+  mainbase: { label: 'Main base', cost: 0, ore: 0, desc: 'The seat’s capital: eras are advanced here.' },
   mine: { label: 'Alloy mine', cost: 45, ore: 6, yields: { alloys: 2 }, desc: '+2 alloys a turn here.' },
   reactor: { label: 'Fusion reactor', cost: 40, ore: 6, yields: { energy: 2 }, desc: '+2 energy a turn here.' },
   lab: { label: 'Research lab', cost: 55, ore: 8, yields: { science: 2 }, desc: '+2 science a turn here.' },
@@ -77,41 +81,36 @@ export const BUILDINGS = Object.freeze({
 
 /**
  * The era ladder — the game's ages, printed on the console as
- * `Settlement → Industry → Dominion → Ascendancy`. An advance costs science, needs a
- * base of colonies, and pays a multiplier the whole empire feels.
+ * `Settlement → Industry → Dominion → Ascendancy`. An advance is made **at the main base**
+ * and costs science: the owner asked for the base to be the one door to the next age, so the
+ * milestones are measured against it alone (2026-12-01).
  */
 export const ERAS = Object.freeze([
   {
     key: 'settlement', name: 'Settlement', cost: 0, colonies: 0,
-    mul: { energy: 1, alloys: 1, science: 1 }, blurb: 'One world, one yard: scouts, corvettes, miners, transports and research hulls.',
+    mul: { energy: 1, alloys: 1, science: 1 }, blurb: 'One base, one yard: sensors, hulls and the first holdings.',
   },
   {
-    key: 'industry', name: 'Industry', cost: 120, colonies: 1,
-    // An age is not bought with science alone: the owner asked for milestones — a yard, a
-    // station, hulls in space — so a captain cannot skip the industry that names the age.
+    key: 'industry', name: 'Industry', cost: 120, colonies: 0,
     milestones: [
+      { kind: 'building', key: 'mainbase', n: 1, label: 'main base' },
       { kind: 'building', key: 'mine', n: 1, label: 'alloy mine' },
-      { kind: 'building', key: 'lab', n: 1, label: 'research lab' },
-      { kind: 'hull', key: 'combat', n: 3, label: 'combat hulls' },
     ],
     mul: { energy: 1, alloys: 1.25, science: 1 }, blurb: 'Alloy output +25 %; cruisers and new shipyards unlocked.',
   },
   {
-    key: 'dominion', name: 'Dominion', cost: 320, colonies: 3,
+    key: 'dominion', name: 'Dominion', cost: 320, colonies: 0,
     milestones: [
       { kind: 'building', key: 'shipyard', n: 1, label: 'dockyard' },
       { kind: 'building', key: 'habitat', n: 1, label: 'orbital station' },
-      { kind: 'hull', key: 'capital', n: 1, label: 'capital hull' },
     ],
     mul: { energy: 1.25, alloys: 1.25, science: 1 }, blurb: 'Energy +25 %; dreadnoughts unlocked.',
   },
   {
-    key: 'ascendancy', name: 'Ascendancy', cost: 700, colonies: 5,
+    key: 'ascendancy', name: 'Ascendancy', cost: 700, colonies: 0,
     milestones: [
       { kind: 'building', key: 'habitat', n: 2, label: 'orbital stations' },
       { kind: 'building', key: 'lab', n: 2, label: 'research labs' },
-      { kind: 'hull', key: 'capital', n: 2, label: 'capital hulls' },
-      { kind: 'hull', key: 'combat', n: 6, label: 'combat hulls' },
     ],
     mul: { energy: 1.25, alloys: 1.25, science: 1.5 }, blurb: 'Science +50 %; titans unlocked. Victory is the last civilization standing.',
   },
@@ -120,9 +119,10 @@ export const ERAS = Object.freeze([
 /** Capital hulls are the ones a Dominion is named for: anything from the cruiser up. */
 const CAPITAL_HULLS = Object.freeze(['cruiser', 'frigate', 'carrier', 'battleship', 'dreadnought', 'titan']);
 
-/** How many of a milestone's `kind`/`key` the seat actually holds. */
+/** How many of a milestone's `kind`/`key` the seat actually holds, counted at its main base. */
 function milestoneCount(state, seatId, milestone) {
-  const owned = state.systems.filter((system) => system.owner === seatId);
+  const base = mainBaseOf(state, seatId);
+  const owned = base ? [base] : [];
   if (milestone.kind === 'building') {
     return owned.reduce((sum, system) => sum + (system.buildings ?? []).filter((key) => key === milestone.key).length, 0);
   }
@@ -358,34 +358,14 @@ export function newGame({ seed = 1, seats = ['Captain', 'Rival'], count = 26, hu
     const home = state.systems.find((system) => system.home === seat.id);
     if (!home) continue;
     seat.homeworld = home.id;
-    home.owner = seat.id;
-    // The homeworld is the main space base, and its yard is the first shipyard.
-    home.buildings = ['shipyard'];
-    home.colony = { pop: 4, progress: 0, queue: [] };
-    state.fleets.push({
-      id: `f${state.nextFleet++}`,
-      seat: seat.id,
-      system: home.id,
-      ships: [{ type: 'corvette', hp: SHIPS.corvette.hull }, { type: 'scout', hp: SHIPS.scout.hull }],
-      move: null,
-    });
+    // **One colony ship.** The owner's opening (2026-12-01): every captain starts with a single
+    // colony ship and nothing else; the world it lands on is where the main base is founded and
+    // where eras are advanced. Until then the homeworld is unclaimed ground with a berth in orbit.
     state.fleets.push({
       id: `f${state.nextFleet++}`,
       seat: seat.id,
       system: home.id,
       ships: [{ type: 'colony', hp: SHIPS.colony.hull }],
-      move: null,
-    });
-    // A mining rig and a transport: the belt feeds the yard only through a hull that can
-    // land ore there, so the first logistics loop is already afloat.
-    state.fleets.push({
-      id: `f${state.nextFleet++}`,
-      seat: seat.id,
-      system: home.id,
-      ships: [
-        { type: 'miner', hp: SHIPS.miner.hull, cargo: 0 },
-        { type: 'transport', hp: SHIPS.transport.hull, cargo: 0 },
-      ],
       move: null,
     });
   }
@@ -404,7 +384,20 @@ export const matchupLine = (seats) => `Turn 1 — ${seats.map((seat) => seat.nam
  */
 export function migrateState(state) {
   if (!state?.systems?.length) return state;
-  if ((state.version ?? 1) >= 2) return state;
+  if ((state.version ?? 1) >= 3) return state;
+  if ((state.version ?? 1) >= 2) {
+    // v3 — the main base. A save from before it holds colonies with a homeworld yard; give each
+    // seat's oldest world the `mainbase` the era ladder now asks for, so an old game keeps playing.
+    for (const seat of state.seats ?? []) {
+      if (state.systems.some((system) => system.owner === seat.id && (system.buildings ?? []).includes('mainbase'))) continue;
+      const base = state.systems.find((system) => system.owner === seat.id && system.home === seat.id)
+        ?? state.systems.find((system) => system.owner === seat.id && system.colony);
+      if (!base) continue;
+      base.buildings = ['mainbase', ...(base.buildings ?? [])];
+    }
+    state.version = 3;
+    return state;
+  }
   const rng = makeRng((Number(state.seed) || 1) * 7919 + 13);
   for (const system of state.systems) {
     if (!Number.isFinite(system.belt)) system.belt = system.home != null ? 3 : rng.int(4);
@@ -450,10 +443,18 @@ export const fleetsAt = (state, systemId) => state.fleets.filter((fleet) => flee
 export const fleetPower = (fleet) => fleet.ships.reduce((sum, ship) => sum + (SHIPS[ship.type]?.attack ?? 0), 0);
 
 /**
- * A yard is what turns a colony into a shipbuilder. A homeworld is the seat's main space
- * base and always has one; elsewhere a **Shipyard** has to be built (Industry era).
+ * A yard is what turns a world into a shipbuilder. The **main base** carries the only yard a
+ * captain is given — it is founded by a colony ship, and eras are advanced there. A second
+ * world has to build a **Shipyard** (Industry era) before hulls can be laid down on it.
  */
-export const hasShipyard = (system) => Boolean(system && (system.home != null || (system.buildings ?? []).includes('shipyard')));
+export const hasShipyard = (system) => Boolean(system
+  && ((system.buildings ?? []).includes('mainbase') || system.home != null || (system.buildings ?? []).includes('shipyard')));
+
+/** True when this world holds a seat's main base — the one door to the next era. */
+export const hasMainBase = (system) => Boolean(system && (system.buildings ?? []).includes('mainbase'));
+
+/** The seat's main base, or null before its colony ship has landed. */
+export const mainBaseOf = (state, seatId) => state?.systems?.find((system) => system.owner === seatId && hasMainBase(system)) ?? null;
 
 /** How rich the star's asteroid belt is: 0 (none) to 3 (a rock stream worth a fleet). */
 export const beltOf = (system) => Math.max(0, Math.min(5, system?.belt ?? 0));
@@ -523,7 +524,10 @@ export function seatYields(state, seatId) {
   return { gross, upkeep, net: { energy: gross.energy - upkeep, alloys: gross.alloys, science: gross.science } };
 }
 
-/** What a seat may put in a colony's queue right now, with its price in alloys and ore. */
+/**
+ * What a seat may put in a colony's queue right now, with its price in alloys and ore. The
+ * main base is not in the list: it is founded by a colony ship, not bought.
+ */
 export function buildOptions(state, seatId, systemId) {
   const seat = seatOf(state, seatId);
   const system = systemOf(state, systemId);
@@ -536,6 +540,7 @@ export function buildOptions(state, seatId, systemId) {
     out.push({ kind: 'ship', key, label: ship.label, cost: ship.cost, ore: ship.ore ?? 0, era: ship.era ?? 0, desc: ship.desc });
   }
   for (const [key, building] of Object.entries(BUILDINGS)) {
+    if (key === 'mainbase') continue;
     if ((building.era ?? 0) > seat.era) continue;
     if ((system.buildings ?? []).includes(key)) continue;
     out.push({ kind: 'building', key, label: building.label, cost: building.cost, ore: building.ore ?? 0, era: building.era ?? 0, desc: building.desc });
@@ -543,20 +548,24 @@ export function buildOptions(state, seatId, systemId) {
   return out;
 }
 
-/** True when the science bank, the colony base and the era's milestones allow the next era. */
+/**
+ * True when the seat has a main base, the science bank and the era's milestones allow the next
+ * era. The base is the **only** door: a captain with no base has nowhere to advance from
+ * (the owner, 2026-12-01), and the milestones are counted on that base's own world.
+ */
 export function canAdvance(state, seatId) {
   const seat = seatOf(state, seatId);
   if (!seat || !seat.alive) return { ok: false, why: 'No seat.' };
   const next = ERAS[seat.era + 1];
   if (!next) return { ok: false, why: 'Already at the last era.' };
-  const colonies = state.systems.filter((system) => system.owner === seatId).length;
-  if (colonies < next.colonies) return { ok: false, why: `${next.name} needs ${next.colonies} colonies — you hold ${colonies}.` };
+  const base = mainBaseOf(state, seatId);
+  if (!base) return { ok: false, why: 'No main base — land the colony ship on a world first.' };
   if (seat.stock.science < next.cost) return { ok: false, why: `${next.name} needs ${next.cost} science — the bank holds ${seat.stock.science}.` };
   const missing = eraMilestones(state, seatId).find((milestone) => !milestone.ok);
   if (missing) {
-    return { ok: false, why: `${next.name} needs ${missing.label} — ${missing.have} of ${missing.want} built.` };
+    return { ok: false, why: `${next.name} needs ${missing.label} at the main base — ${missing.have} of ${missing.want} built.` };
   }
-  return { ok: true, next };
+  return { ok: true, next, base };
 }
 
 /* --------------------------------------------------------------- movement -- */
@@ -959,8 +968,11 @@ export function applyOrders(state, seatId, orders) {
     if (shipIndex < 0) continue;
     fleet.ships.splice(shipIndex, 1);
     system.owner = seatId;
-    system.colony = { pop: 1, progress: 0, queue: [] };
-    say(state, seatId, `${system.name} is settled — a colony ship is spent and a world answers.`);
+    // The colony ship lands and the **main base** is founded on that world: the seat's capital,
+    // its yard, and the one place an era is advanced from.
+    system.colony = { pop: 2, progress: 0, queue: [] };
+    system.buildings = [...new Set([...(system.buildings ?? []), 'mainbase'])];
+    say(state, seatId, `${system.name} is settled — the main base is founded and a colony ship is spent.`);
     if (!fleet.ships.length) state.fleets = state.fleets.filter((entry) => entry.id !== fleet.id);
   }
 }
@@ -1334,15 +1346,20 @@ export function resolveTurn(state, { aiFor = null } = {}) {
 /* --------------------------------------------------------------- victory -- */
 
 /**
- * A seat is out when it holds **no world at all** — one lost homeworld is a bad turn, not the
- * end of a civilization. Hulls in the void are not a civilization either: a captain with ships
- * and nowhere to land them has already lost.
+ * A seat is out when it holds **no world at all** *and* has no colony ship left to found one:
+ * one lost homeworld is a bad turn, not the end, and a captain still holding a colony ship in
+ * orbit has a base ahead of them. Hulls in the void are not a civilization either — a captain
+ * with ships and no way to land them is already lost.
  */
 export function eliminateDone(state) {
   for (const seat of state.seats) {
     if (!seat.alive) continue;
     const held = state.systems.filter((system) => system.owner === seat.id).length;
     if (held > 0) continue;
+    const canStillLand = state.fleets
+      .filter((fleet) => fleet.seat === seat.id)
+      .some((fleet) => fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer));
+    if (canStillLand) continue;
     seat.alive = false;
     say(state, seat.id, `${seat.name}'s last world is gone — the civilization is ended.`);
   }
@@ -1381,6 +1398,25 @@ export function aiOrders(state, seatId, rng = makeRng(1)) {
   if (!seat?.alive) return null;
   const orders = { build: [], move: [], colonize: [], advance: false, cancel: [] };
   const mine = state.systems.filter((system) => system.owner === seatId && system.colony);
+  // Before there is a world there is a colony ship: it lands on ground that can hold a base.
+  // (The opening is one colony ship, so a rival that skipped this would never have a base.)
+  for (const fleet of state.fleets.filter((entry) => entry.seat === seatId && !entry.move)) {
+    const here = systemOf(state, fleet.system);
+    if (!here) continue;
+    // A fleet that *carries* a colony ship lands it — the order spends that one hull and the rest
+    // of the fleet stays in orbit, so a hauler that was laid down alongside it is no objection.
+    if (!fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer)) continue;
+    if (here.owner === null && PLANET_TYPES[here.type]?.habit) {
+      orders.colonize.push({ fleet: fleet.id, system: here.id });
+      continue;
+    }
+    const empty = state.systems
+      .filter((system) => system.owner === null && PLANET_TYPES[system.type]?.habit && system.id !== here.id)
+      .map((system) => ({ system, path: findPath(state, here.id, system.id) }))
+      .filter((entry) => entry.path)
+      .sort((a, b) => a.path.cost - b.path.cost || a.system.size - b.system.size);
+    if (empty[0]) orders.move.push({ fleet: fleet.id, to: empty[0].system.id });
+  }
   if (!mine.length) return orders;
   if (canAdvance(state, seatId).ok) orders.advance = true;
 
@@ -1410,22 +1446,9 @@ export function aiOrders(state, seatId, rng = makeRng(1)) {
   for (const fleet of state.fleets.filter((entry) => entry.seat === seatId && !entry.move)) {
     const here = systemOf(state, fleet.system);
     if (!here) continue;
-    const colonizer = fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer);
-    if (colonizer) {
-      if (here.owner === null && PLANET_TYPES[here.type]?.habit) {
-        orders.colonize.push({ fleet: fleet.id, system: here.id });
-        continue;
-      }
-      const empty = state.systems
-        .filter((system) => system.owner === null && PLANET_TYPES[system.type]?.habit && system.id !== here.id)
-        .map((system) => ({ system, path: findPath(state, here.id, system.id) }))
-        .filter((entry) => entry.path)
-        .sort((a, b) => a.path.cost - b.path.cost || a.system.size - b.system.size);
-      if (empty[0]) orders.move.push({ fleet: fleet.id, to: empty[0].system.id });
-      continue;
-    }
-    if (!fleetPower(fleet)) continue;
-    // A mining rig, a hauler or a lab is a working hull, not a warship: it stays on
+    // A colony ship was already spoken for above (it lands, or flies to ground that can hold it).
+    if (fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer)) continue;
+    if (!fleetPower(fleet)) continue;    // A mining rig, a hauler or a lab is a working hull, not a warship: it stays on
     // station, because sending the belt's only transport to raid a star stops the yard.
     if (fleet.ships.some((ship) => SHIPS[ship.type]?.hold
       || SHIPS[ship.type]?.capacity

@@ -70,7 +70,13 @@ test('a game is created with a seat, a token and a map nobody else may act on', 
     assert.ok(token.length >= 20, 'a token is not guessable');
     assert.equal(state.systems.length, 26);
     assert.equal(state.seats.length, 2);
-    assert.ok(state.systems.some((system) => system.id === state.seats[0].homeworld && system.owner === 0));
+    // The opening (2026-12-01): one colony ship per seat, over its own unclaimed world. The main
+    // base exists only once that hull lands.
+    assert.equal(state.fleets.filter((fleet) => fleet.seat === seat).length, 1, 'one fleet');
+    assert.deepEqual(state.fleets[0].ships.map((ship) => ship.type), ['colony'], 'one colony ship');
+    const home = state.systems.find((system) => system.id === state.seats[0].homeworld);
+    assert.equal(home.owner, null, 'the homeworld waits for the landing');
+    assert.equal(home.colony ?? null, null, 'no base stands yet');
 
     // The file is on disk, so a restart resumes rather than forgets.
     const files = readdirSync(api.dir).filter((name) => name.endsWith('.json'));
@@ -88,13 +94,29 @@ test('a game is created with a seat, a token and a map nobody else may act on', 
   }
 });
 
-test('orders are kept until the turn ends, and only then does the map move', async () => {
+test('the colony ship lands, the main base is founded, and orders are kept until the turn ends', async () => {
   const api = await start();
   try {
     const { json } = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 7 } });
     const { id, token, state } = json;
     const home = state.seats[0].homeworld;
+    const colony = state.fleets.find((fleet) => fleet.seat === 0);
 
+    // 1 — the landing. Until the turn is ended the world is untouched.
+    const landing = await api.call(`/api/games/${id}/orders?seat=0`, {
+      method: 'POST', token, body: { orders: { colonize: [{ fleet: colony.id, system: home }] } },
+    });
+    assert.equal(landing.status, 200);
+    assert.equal(landing.json.state.pending[0].colonize.length, 1, 'the landing is on the sheet');
+    assert.equal(landing.json.state.systems.find((s) => s.id === home).owner, null, 'and not yet played');
+    const landed = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
+    assert.equal(landed.json.resolved, true, 'one human seat: ending the turn resolves it');
+    assert.equal(landed.json.turn, 2);
+    const base = landed.json.state.systems.find((s) => s.id === home);
+    assert.equal(base.owner, 0, 'the world is claimed');
+    assert.ok(base.buildings.includes('mainbase'), 'and the main base stands on it');
+
+    // 2 — a build is kept, not applied.
     const queued = await api.call(`/api/games/${id}/orders?seat=0`, {
       method: 'POST', token, body: { orders: { build: [{ system: home, kind: 'ship', key: 'colony' }] } },
     });
@@ -103,15 +125,15 @@ test('orders are kept until the turn ends, and only then does the map move', asy
     assert.equal(queued.json.state.systems.find((s) => s.id === home).colony.queue.length, 0, 'the yard has not started');
 
     const ended = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
-    assert.equal(ended.json.resolved, true, 'one human seat: ending the turn resolves it');
-    assert.equal(ended.json.turn, 2);
+    assert.equal(ended.json.resolved, true);
+    assert.equal(ended.json.turn, 3);
     const yard = ended.json.state.systems.find((s) => s.id === home).colony.queue;
     assert.equal(yard.length, 1, 'and now the yard is working on it');
 
     // The next turn begins free: ending it again is a new order sheet, not a bug.
     const next = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
     assert.equal(next.json.resolved, true);
-    assert.equal(next.json.turn, 3);
+    assert.equal(next.json.turn, 4);
   } finally {
     await api.close();
   }
@@ -232,12 +254,16 @@ test('a meeting with a captain becomes a battle they play by hand, not a dice ro
   try {
     const { json } = await api.call('/api/games', { method: 'POST', body: { name: 'Arkad', rivals: 1, seed: 21 } });
     const { id, token } = json;
-    // Put the starting war fleet over the rival homeworld, the way six turns of travel would.
+    // Reach into the save the way a long match would: both bases founded, and a war fleet over
+    // the rival's homeworld (the opening only hands out a colony ship).
     const game = api.store.get(id);
     const rivalHome = game.state.systems.find((system) => system.home === 1);
-    const fleet = game.state.fleets.find((entry) => entry.seat === 0 && entry.ships.some((ship) => ship.type === 'corvette'));
-    fleet.system = rivalHome.id;
-    fleet.move = null;
+    for (const home of [game.state.systems.find((system) => system.home === 0), rivalHome]) {
+      home.owner = home.home;
+      home.colony = { pop: 4, progress: 0, queue: [] };
+      home.buildings = ['mainbase'];
+    }
+    game.state.fleets.push({ id: 'raid', seat: 0, system: rivalHome.id, ships: [{ type: 'corvette', hp: 24 }], move: null });
     api.store.put(game);
 
     const ended = await api.call(`/api/games/${id}/end-turn?seat=0`, { method: 'POST', token, body: {} });
@@ -281,8 +307,10 @@ test('a meeting with a captain becomes a battle they play by hand, not a dice ro
     // after it, and the table came back to seat 0.
     assert.equal(resolved.upNow, resolved.seats[0], 'the turn came back round the table');
     assert.equal(resolved.frames.length, BATTLE.ticksPerRound, 'and left a timeline to replay');
-    assert.ok(resolved.ships.find((ship) => ship.id === shooter.id).velocity.z !== 0
-      || resolved.ships.find((ship) => ship.id === shooter.id).z !== shooter.z, 'the hull is moving now');
+    const moved = resolved.ships.find((ship) => ship.id === shooter.id);
+    const speed = Math.hypot(moved.velocity.x, moved.velocity.y, moved.velocity.z);
+    assert.ok(speed > 0 || moved.x !== shooter.x || moved.z !== shooter.z,
+      `the hull is moving now (speed ${Math.round(speed)} u/s)`);
 
     // A second round: seal it empty and let the round play out. It may finish the fight, in
     // which case the server still hands back the round that decided it so it can be watched.

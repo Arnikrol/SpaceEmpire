@@ -23,7 +23,50 @@ import {
  * with.
  */
 
-const seedGame = (seed = 7, seats = ['Me', 'Rival']) => newGame({ seed, seats, human: [true, false] });
+/**
+ * Found the main base, the way a captain does: the seat's colony ship lands on its homeworld.
+ * The opening rule is **one colony ship and no base** (the owner, 2026-12-01), so a test that is
+ * about the economy, the yard or the eras starts *after* that one order has been played.
+ */
+const foundBases = (state) => {
+  for (const seat of state.seats) {
+    const fleet = state.fleets.find((fleet) => fleet.seat === seat.id
+      && fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer));
+    if (!fleet) continue;
+    applyOrders(state, seat.id, { colonize: [{ fleet: fleet.id, system: fleet.system }] });
+  }
+  return state;
+};
+
+/**
+ * A game that is **past the opening**: each seat has landed its colony ship and founded its main
+ * base, and the yards have been given the hulls the older rules handed out for free (a scout and a
+ * corvette in the line, a miner and a hauler in the belt) so the tests below are about the economy,
+ * the yard, the eras and the guns rather than about the first order of the game.
+ */
+const seedGame = (seed = 7, seats = ['Me', 'Rival'], { arm = true } = {}) => {
+  const game = foundBases(newGame({ seed, seats, human: [true, false] }));
+  if (arm) {
+    for (const seat of game.seats) {
+      const base = game.systems.find((system) => system.home === seat.id);
+      game.fleets.push({
+        id: `w${seat.id}`,
+        seat: seat.id,
+        system: base.id,
+        ships: [{ type: 'corvette', hp: SHIPS.corvette.hull }, { type: 'scout', hp: SHIPS.scout.hull }],
+        move: null,
+      });
+      game.fleets.push({
+        id: `k${seat.id}`,
+        seat: seat.id,
+        system: base.id,
+        ships: [{ type: 'miner', hp: SHIPS.miner.hull, cargo: 0 }, { type: 'transport', hp: SHIPS.transport.hull, cargo: 0 }],
+        move: null,
+      });
+    }
+  }
+  return game;
+};
 
 test('the galaxy leaves air between its worlds — a fifth more, at the same price in turns', () => {
   // The owner (2026-12-01): *"the galaxy map should have planets 20 % more far apart"*. The ball
@@ -99,9 +142,68 @@ test('homeworlds open far apart, so no captain starts inside another’s reach',
     for (const home of homes) {
       assert.equal(home.type, 'terran');
       assert.equal(home.size, 5);
-      assert.ok(home.colony?.pop > 0, 'a homeworld starts settled');
+      // The owner's opening (2026-12-01): the world is *unclaimed* until the colony ship lands.
+      assert.equal(home.owner, null, 'a homeworld starts unclaimed');
+      assert.equal(home.colony ?? null, null, 'no base stands before the colony ship lands');
     }
   }
+});
+
+test('a new empire is one colony ship and nothing else', () => {
+  const game = newGame({ seed: 9, seats: ['Me', 'Rival'], human: [true, false] });
+  for (const seat of game.seats) {
+    const mine = game.fleets.filter((fleet) => fleet.seat === seat.id);
+    assert.equal(mine.length, 1, 'one fleet');
+    assert.deepEqual(mine[0].ships.map((ship) => ship.type), ['colony'], 'one colony ship, nothing else');
+    assert.equal(mine[0].system, seat.homeworld, 'it opens in orbit of the seat’s own world');
+  }
+  // Nowhere to advance from yet: the base has to be founded first.
+  assert.match(canAdvance(game, 0).why, /No main base/);
+});
+
+test('the colony ship founds the main base, and that base is the door to the next era', () => {
+  const game = newGame({ seed: 9, seats: ['Me', 'Rival'], human: [true, false] });
+  const fleet = game.fleets.find((entry) => entry.seat === 0);
+  const world = systemOf(game, fleet.system);
+  const queued = queueOrders(game, 0, { colonize: [{ fleet: fleet.id, system: world.id }] });
+  assert.equal(queued.ok, true);
+  assert.equal(queued.pending.colonize.length, 1, 'the landing is a legal order');
+  applyOrders(game, 0, queued.pending);
+  assert.equal(world.owner, 0, 'the world is claimed');
+  assert.ok(world.buildings.includes('mainbase'), 'the main base stands on it');
+  assert.ok(hasShipyard(world), 'and its yard can lay hulls down');
+  assert.equal(game.fleets.filter((entry) => entry.seat === 0).length, 0, 'the colony ship is spent');
+  // The science bank is short, but the *base* is no longer the objection.
+  game.seats[0].stock.science = 0;
+  assert.match(canAdvance(game, 0).why, /science/);
+  game.seats[0].stock.science = 400;
+  const check = canAdvance(game, 0);
+  assert.equal(check.ok, false, 'Industry still wants its milestones');
+  assert.match(check.why, /main base/);
+});
+
+test('an old save gains the main base the era ladder now asks for', () => {
+  // A v2 save: a settled homeworld with a yard and no `mainbase` (the building did not exist yet).
+  const game = newGame({ seed: 5, seats: ['A', 'B'], human: [true, false] });
+  const home = systemOf(game, game.seats[0].homeworld);
+  home.owner = 0;
+  home.colony = { pop: 4, progress: 0, queue: [] };
+  home.buildings = ['shipyard'];
+  game.version = 2;
+  migrateState(game);
+  assert.equal(game.version, 3, 'the save is stamped with the new version');
+  assert.ok(home.buildings.includes('mainbase'), 'and the base stands where the yard already was');
+  assert.equal(canAdvance(game, 0).why.includes('No main base'), false, 'the era ladder can see it');
+});
+
+test('a seat holding only a colony ship is not out of the game', () => {
+  const game = newGame({ seed: 5, seats: ['A', 'B'], human: [true, false] });
+  // Nobody has landed yet: both seats hold no world, and both still have their colony ship.
+  assert.equal(victoryCheck(game), null, 'a game cannot be won before it is played');
+  assert.equal(game.seats.every((seat) => seat.alive), true, 'and nobody is eliminated');
+  // Spend the rival's colony ship without giving it a world: now it is out of the game.
+  game.fleets = game.fleets.filter((fleet) => fleet.seat !== 1);
+  assert.equal(victoryCheck(game), 0, 'no world and no colony ship is a lost civilization');
 });
 
 test('a colony produces by its world and its people, and the era multiplies it', () => {
@@ -157,28 +259,24 @@ test('a building is built once, and a second one is not on offer', () => {
   assert.equal(options.some((option) => option.key === 'mine'), false, 'a built structure is not offered twice');
 });
 
-test('the eras are a ladder of cost, colonies and unlocked hulls', () => {
+test('the eras are a ladder of cost, a main base and unlocked hulls', () => {
   let game = seedGame();
   assert.deepEqual(canAdvance(game, 0).ok, false, 'no science, no age');
   assert.match(canAdvance(game, 0).why, /needs 120 science/);
   assert.equal(buildOptions(game, 0, game.seats[0].homeworld).some((o) => o.key === 'cruiser'), false,
     'a cruiser is not on offer in the first age');
 
-  // The bank filled by playing, not by magic: give it science and a second colony.
+  // The bank filled by playing, not by magic: give it the science the age asks for.
   game.seats[0].stock.science = ERAS[1].cost;
-  const other = game.systems.find((system) => system.owner === null && PLANET_TYPES[system.type].habit);
-  other.owner = 0;
-  other.colony = { pop: 1, progress: 0, queue: [] };
-  assert.deepEqual(canAdvance(game, 0).ok, false, 'science and a colony are not enough: the age wants its works');
-  assert.match(canAdvance(game, 0).why, /needs alloy mine — 0 of 1 built/);
-  // Build the works the age is named for, and keep three combat hulls in space.
-  const home = game.systems.find((system) => system.id === game.seats[0].homeworld);
-  home.buildings.push('mine', 'lab');
-  const fighting = game.fleets.find((fleet) => fleet.seat === 0 && !fleet.ships.some((ship) => ship.type === 'colony'));
-  fighting.ships.push({ type: 'corvette', hp: SHIPS.corvette.hull }, { type: 'corvette', hp: SHIPS.corvette.hull });
+  assert.deepEqual(canAdvance(game, 0).ok, false, 'science and a base are not enough: the age wants its works');
+  assert.match(canAdvance(game, 0).why, /needs alloy mine at the main base — 0 of 1 built/);
+  // Build the work the age is named for. The milestones are counted **at the main base**: a
+  // second world's mine does not stand in for the capital's.
+  const home = systemOf(game, game.seats[0].homeworld);
+  home.buildings.push('mine');
   const checklist = eraMilestones(game, 0);
-  assert.equal(checklist.length, 3, 'three milestones stand between Settlement and Industry');
-  assert.equal(checklist.every((milestone) => milestone.ok), true, 'a mine, a lab and three combat hulls');
+  assert.equal(checklist.length, 2, 'a main base and a mine stand between Settlement and Industry');
+  assert.equal(checklist.every((milestone) => milestone.ok), true, 'both are there');
   assert.deepEqual(canAdvance(game, 0).ok, true);
   queueOrders(game, 0, { advance: true });
   game = resolveTurn(game);
@@ -244,7 +342,9 @@ test('every rival makes legal orders for itself', () => {
   game.seats[1].human = false;
   game.seats[2].human = false;
   const rng = { next: () => 0.3 };
-  for (let turn = 0; turn < 3; turn += 1) {
+  // The opening is one colony ship, so a rival that wants a second world has to build the
+  // hull for it first: give it enough turns to lay one down, fly it out and land it.
+  for (let turn = 0; turn < 20; turn += 1) {
     const orders = aiOrders(game, 1, rng);
     assert.ok(orders, 'a rival always has a plan');
     assert.equal(orders.advance && !canAdvance(game, 1).ok, false, 'it only buys an era it can afford');

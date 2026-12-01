@@ -22,3 +22,33 @@ test('a dialog sits above the battle overlay it may be opened over', () => {
   assert.ok(dialog > zIndexOf('.battle.fullscreen'), 'a dialog covers a full-screen battle');
   assert.ok(dialog > zIndexOf('.battle-top'), 'including the battle toolbar');
 });
+
+/**
+ * The captain's interface is the hulls and the world, not a menu of everything (the owner,
+ * 2026-12-01: *"remove the current menu, leave only the individual menu for each unit; if they are in
+ * swarm mode we give orders to the whole fleet; we see each ship's life"*).
+ */
+test('one inspector carries the hulls, and the old side menus are gone', () => {
+  for (const gone of ['era-panel', 'ship-classes', 'fleets', 'fleet-actions', 'rivals', 'build-options', 'queue']) {
+    assert.equal(html.includes(`id="${gone}"`), false, `the ${gone} panel is gone`);
+  }
+  for (const kept of ['inspector', 'insp-hulls', 'insp-world', 'insp-title']) {
+    assert.ok(html.includes(`id="${kept}"`), `the inspector has ${kept}`);
+  }
+  // Every hull of the fleet is drawn as a card with its hull pool: the "life" the owner asked for.
+  const game = readFileSync(new URL('../public/game.js', import.meta.url), 'utf8');
+  assert.match(game, /function hullRow\(/, 'a hull reads as one card');
+  assert.match(game, /hull-bar/, 'with a bar for the hull pool left');
+  assert.match(game, /A swarm: every order below is given to all of them/, 'and a swarm says whose orders they are');
+});
+
+test('the planet is its own 3D map, with an editor palette', () => {
+  const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
+  assert.match(planet, /TERRAIN = Object\.freeze\(\{ size: 6_000, cells: 200/, 'a strategy-map-sized ground');
+  assert.match(planet, /function heightField/, 'a seeded height field');
+  assert.match(planet, /createPlanetView/, 'the view the console opens');
+  assert.match(planet, /function place\(type, point\)/, 'the editor places a hull on the ground');
+  for (const id of ['planet-view', 'planet-canvas', 'planet-palette', 'planet-count']) {
+    assert.ok(html.includes(`id="${id}"`), `the planet view has ${id}`);
+  }
+});

@@ -459,7 +459,13 @@ test('a side with no hull left loses the round at once, not eight quiet rounds l
 
 test('a fought battle is written back onto the map: hulls lost, and the world if it fell', () => {
   const game = newGame({ seed: 7, seats: ['A', 'B'], human: [true] });
+  // The opening hands every seat one colony ship; a match that has reached its first battle has
+  // long since spent them, and a seat with a colony ship in orbit is not out (see `eliminateDone`).
+  game.fleets = game.fleets.filter((fleet) => fleet.seat !== 1);
   const target = game.systems.find((system) => system.home === 1);
+  target.owner = 1;
+  target.colony = { pop: 4, progress: 0, queue: [] };
+  target.buildings = ['mainbase'];
   game.fleets.push({ id: 'fX', seat: 0, system: target.id, ships: [{ type: 'corvette', hp: 24 }, { type: 'scout', hp: 12 }], move: null });
   // The battle carries the hulls that fought: the write-back matches survivors to them by type,
   // so anything else parked in the system (a miner, a transport) is not touched.
@@ -476,9 +482,12 @@ test('a fought battle is written back onto the map: hulls lost, and the world if
 test('a meeting between a captain and a rival is left for the captain to fight', () => {
   const game = newGame({ seed: 7, seats: ['A', 'B'], human: [true, false] });
   const rivalHome = game.systems.find((system) => system.home === 1);
-  const attacker = game.fleets.find((fleet) => fleet.seat === 0 && fleet.ships.some((ship) => ship.type === 'corvette'));
-  attacker.system = rivalHome.id;
-  attacker.move = null;
+  // The rival has landed its colony ship and holds the world; the captain brings a warship over.
+  rivalHome.owner = 1;
+  rivalHome.colony = { pop: 2, progress: 0, queue: [] };
+  rivalHome.buildings = ['mainbase'];
+  game.fleets.push({ id: 'raid', seat: 0, system: rivalHome.id, ships: [{ type: 'corvette', hp: 24 }], move: null });
+  const attacker = game.fleets.find((fleet) => fleet.id === 'raid');
   const next = resolveTurn(game);
   assert.equal(next.encounters.length, 1, 'the contact is queued as a battle');
   assert.equal(next.encounters[0].system, rivalHome.id);

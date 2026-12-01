@@ -34,17 +34,6 @@
   </header>
 
   <main>
-    <aside id="left" class="panel">
-      <h2>System</h2>
-      <div id="system-name" class="title">Nothing selected</div>
-      <div id="system-meta" class="meta"></div>
-      <div id="system-yields" class="yields"></div>
-      <div id="system-actions" class="actions"></div>
-      <h2>Colony queue</h2>
-      <ol id="queue" class="queue"></ol>
-      <div id="build-options" class="options"></div>
-    </aside>
-
     <div id="viewport">
       <canvas id="map"></canvas>
       <div id="hint">Right-drag to orbit · middle-drag to pan · wheel to zoom · click a planet for its sector · pick a fleet, then a star, to fly it</div>
@@ -138,26 +127,34 @@
       </div>
     </div>
 
-    <aside id="right" class="panel">
-      <h2>Eras</h2>
-      <div id="era-panel" class="erapanel"></div>
-      <button id="advance" class="primary" type="button">Advance era</button>
-      <p id="advance-note" class="note"></p>
-
-      <h2>Ship classes</h2>
-      <div id="ship-classes" class="classes"></div>
-
-      <h2>Fleets here</h2>
-      <div id="fleets" class="fleets"></div>
-      <div id="fleet-actions" class="actions"></div>
-
-      <h2>Rivals</h2>
-      <div id="rivals" class="rivals"></div>
-
+    <aside id="inspector" class="panel">
+      <h2 id="insp-title">Hulls</h2>
+      <div id="insp-sub" class="meta">Click a hull, or drag a box over several.</div>
+      <div id="insp-hulls" class="hulls"></div>
+      <div id="insp-world" class="world"></div>
       <h2>Orders this turn</h2>
       <div id="orders" class="orders"></div>
     </aside>
   </main>
+
+  <!-- The planet itself: a 3D terrain the size of a strategy map, with the base on it and an
+       editor palette that places units. It is the close look at a world the sector cannot give:
+       the sector is space around the world, this is the ground it is fought over. -->
+  <div id="planet-view" class="battle hidden">
+    <div id="planet-stage">
+      <canvas id="planet-canvas"></canvas>
+      <div class="battle-top">
+        <div class="bcell kind"><label>PLANET</label><b id="planet-name">—</b></div>
+        <div class="bcell"><label>BASE</label><b id="planet-base">—</b></div>
+        <div class="bcell"><label>UNITS</label><b id="planet-count">0</b></div>
+        <div class="spacer"></div>
+        <button id="planet-erase" class="ghost" type="button">Remove last</button>
+        <button id="planet-close" class="ghost" type="button">Back to galaxy</button>
+      </div>
+      <div id="planet-palette" class="planet-palette" aria-label="Unit palette"></div>
+      <div id="planet-hint" class="planet-hint">Pick a unit, then click the ground to place it.</div>
+    </div>
+  </div>
 
   <footer id="bottom">
     <div id="log" class="log"></div>

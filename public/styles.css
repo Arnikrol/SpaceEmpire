@@ -100,8 +100,87 @@ main { position: relative; min-height: 0; overflow: hidden; }
 }
 #left { left: 0; }
 #right { right: 0; border-right: 0; border-left: 1px solid var(--line); }
+/* One panel now: the units and the world they are over (the owner, 2026-12-01 — the old menu of
+   eras, classes, fleets and rivals is gone). */
+#inspector { right: 0; border-right: 0; border-left: 1px solid var(--line); }
+body.panels-away #left,
+body.panels-away #right,
+body.panels-away #inspector { transform: translateX(101%); }
 body.panels-away #left { transform: translateX(-101%); }
-body.panels-away #right { transform: translateX(101%); }
+
+/* One hull's card: its pool as a bar, its name and what it carries. */
+.hull {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 7px 9px;
+  text-align: left;
+  background: rgba(18, 27, 44, 0.9);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.hull:hover { border-color: var(--teal); }
+.hull.chosen { border-color: var(--teal); box-shadow: inset 0 0 0 1px rgba(79, 209, 197, 0.35); }
+.hull.wreck { opacity: 0.5; }
+.hull-name { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.hull-note { grid-column: 1 / -1; font-size: 10px; color: var(--dim); }
+.hull-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: #16233a; overflow: hidden; }
+.hull-bar i { display: block; height: 100%; background: var(--teal); }
+.hull-bar i.mid { background: #ecc94b; }
+.hull-bar i.low { background: #f56565; }
+.hull-orders { display: grid; gap: 6px; margin: 10px 0 16px; }
+.hull-orders button { width: 100%; }
+.base-card { margin-top: 10px; }
+.base-card h3 { margin: 6px 0 4px; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--teal); }
+.base-card h4 { margin: 10px 0 4px; font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); }
+.dim { color: var(--dim); }
+
+/* The planet map: the same glass over the ground, with the palette down one side. */
+#planet-view { position: fixed; inset: 0; top: 56px; z-index: 30; }
+#planet-stage { position: relative; height: 100%; }
+#planet-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+.planet-palette {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 60%;
+  padding: 8px 10px;
+  background: rgba(8, 13, 23, 0.86);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  backdrop-filter: blur(8px);
+}
+.planet-palette .chip { font-size: 9px; letter-spacing: 0.2em; color: var(--dim); align-self: center; }
+.chip-btn {
+  padding: 5px 9px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  background: #16233a;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.chip-btn.on { background: var(--teal); border-color: var(--teal); color: #04121a; font-weight: 700; }
+.planet-hint {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  max-width: 40%;
+  padding: 7px 10px;
+  font-size: 11px;
+  color: var(--ink);
+  background: rgba(8, 13, 23, 0.86);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
 
 .panel h2 {
   margin: 16px 0 8px;
