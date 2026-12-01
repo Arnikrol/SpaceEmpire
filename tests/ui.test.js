@@ -165,6 +165,8 @@ test('the wheel switches maps: the far stop leaves the planet, the near stop ope
   assert.match(battle, /const pixels = discPixels\(\{ radius, away, fov: camera\.fov, height \}\)/, 'the world is projected as the disc it draws');
   assert.match(battle, /disc\.share >= WORLD_SHARE/, 'and the door opens at six tenths of the screen');
   assert.match(battle, /const closing = disc\.away < worldAway;/, 'a lens that is not closing in opens nothing');
+  assert.match(battle, /const inside = !\(away > radius\);/, 'and an eye inside the world is not a dive');
+  assert.match(battle, /!disc\.inside && disc\.share >= WORLD_SHARE/, 'the door wants the world drawn, closing, and over six tenths');
   assert.doesNotMatch(battle, /distance <= controls\.minDistance \+ 1\) onZoomIn\(\)/, 'a near stop is no longer the door');
   assert.match(game, /battleView\?\.backOffWorld\(\);/, 'coming out of the surface steps the eye back out of the world');
   assert.match(battle, /if \(battle\?\.kind === 'battle'\) return;/, 'a fight is not on the chain: the wheel never leaves it');

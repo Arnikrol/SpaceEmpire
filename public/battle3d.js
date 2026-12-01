@@ -424,14 +424,17 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     const world = battle?.world ?? null;
     const width = container.clientWidth || 0;
     const height = container.clientHeight || 0;
-    if (!world || width < 2 || height < 2) return { share: 0, away: Infinity };
+    if (!world || width < 2 || height < 2) return { share: 0, away: Infinity, inside: false };
     const radius = Number(world.radius) || 120 * SECTOR_SCALE;
     worldAt.set(0, Number(world.y) || 0, 0);
     const away = camera.position.distanceTo(worldAt);
+    // An eye inside the world sees no world at all — a scene's first frames open on the camera's
+    // default seat, which is well inside a 22 000-unit planet, and that is not a dive.
+    const inside = !(away > radius);
     // `updateMatrixWorld` refreshes the inverse too, and the frame has not been rendered yet.
     camera.updateMatrixWorld();
     worldEye.copy(worldAt).applyMatrix4(camera.matrixWorldInverse);
-    if (worldEye.z >= 0) return { share: 0, away };
+    if (inside || worldEye.z >= 0) return { share: 0, away, inside };
     const pixels = discPixels({ radius, away, fov: camera.fov, height });
     worldAt.project(camera);
     const share = discShare({
@@ -441,7 +444,7 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
       width,
       height,
     });
-    return { share, away };
+    return { share, away, inside };
   }
 
   /**
@@ -2895,7 +2898,7 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     const disc = worldDisc();
     const closing = disc.away < worldAway;
     worldAway = disc.away;
-    if (battle?.kind !== 'battle' && closing && disc.share >= WORLD_SHARE && now - doorAt > 400) {
+    if (battle?.kind !== 'battle' && closing && !disc.inside && disc.share >= WORLD_SHARE && now - doorAt > 400) {
       doorAt = now;
       onZoomIn?.();
     }

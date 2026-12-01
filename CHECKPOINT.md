@@ -1011,3 +1011,17 @@ on the next notch, with the eye at **52 704 = 2.4 R** and share **0.325**; back 
 area and halving when it hangs off the edge, the eye-inside and no-world cases, and the stand-off
 leaving the door armed. `tests/ui.test.js` now pins the wiring (the import, the disc projection, the
 share test, the closing guard) and that a near stop is no longer the door. `npm test` → **187 / 187**.
+
+## The door's blind spot: a world the eye is inside (2026-12-01)
+
+Found by running the newest build, not by reading it: a fresh room opened the planet map by itself a
+moment after the sector appeared. A sector scene opens with the camera on its default seat
+(`420, 520, 760`), which is **inside** a 21 960-unit world; damping then drifts the eye a hair further
+in, and `discPixels` answers `Infinity` from inside a sphere — so the share read **1.0** and `closing`
+read true, and the door opened on a planet that was not being drawn at all.
+
+The rule now carries the distinction: `worldDisc()` reports `inside` (`!(away > radius)`) with a share of
+zero, and the door wants `!disc.inside`. A dive from outside is untouched, and the sector holds still
+until a captain actually dives: in a live room the sector sat at share 0.002 / away 752 886 with the
+planet closed across eight samples, and the same room's dive still opened the surface at share 0.605
+(away 42 237 → 37 808; 0.499 on the notch before).
