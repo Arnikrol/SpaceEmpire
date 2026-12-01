@@ -92,6 +92,7 @@
   <h1>space empire · terrains <span class="chip tool">dev tool</span></h1>
   <p class="hint">Not part of the game: a workbench for checking every ground the planet map can draw,
     and for the numbers that fit it. <b>←</b> and <b>→</b> step through them.</p>
+  <p class="hint"><a class="ghost" href="map-editor.html" target="_blank" rel="noopener">Map editor →</a></p>
   <p class="hint">Every number is what the planet map applies: <b>scale</b> multiplies the fit
     (1 = as fitted), <b>yaw</b> and <b>pitch</b> are degrees, <b>lift</b> is map units.</p>
   <div class="row">
@@ -804,7 +805,16 @@ boot().catch((error) => {
   $('load-state').textContent = 'boot failed';
 });
 
-window.__terrainEditor = { state, selectEntry, checkAll, frameCamera, camera, orbit, scene };
+/**
+ * How high the ground is at a point of the map, and which piece is on top there — the probe for
+ * checking a seam by hand: `heightAt(0, 0)` walks down the middle of a two-piece map.
+ */
+function heightAt(x, z) {
+  const ray = new THREE.Raycaster(new THREE.Vector3(x, 1e7, z), new THREE.Vector3(0, -1, 0));
+  return ray.intersectObject(groundGroup, true)
+    .map((hit) => ({ y: Math.round(hit.point.y), hit: hit.object.parent?.name || hit.object.name }));
+}
+window.__terrainEditor = { state, selectEntry, checkAll, frameCamera, camera, orbit, scene, heightAt };
 </script>
 </body>
 </html>

@@ -190,3 +190,45 @@ test('the workbench is a map editor: a landmass is copied, placed, turned and mi
   assert.match(overrides, /row\.pieces = pieces;/, 'a row can carry the layout');
   assert.match(app, /row\.pieces = pieces;/, 'and a save keeps it');
 });
+
+test('the map editor is our own, in Tiled\u2019s shape, and it paints layers', () => {
+  const page = readFileSync(new URL('../public/map-editor.html', import.meta.url), 'utf8');
+  // Tiled's own file shape, so a map made here opens in Tiled and one made in Tiled opens here.
+  assert.match(page, /type: 'map'/, 'a map says it is a map');
+  assert.match(page, /orientation: 'orthogonal'/, 'in Tiled\u2019s orthogonal orientation');
+  assert.match(page, /tiledversion: '1\.12\.2'/, 'written against the version on this machine');
+  assert.match(page, /type: 'tilelayer'/, 'a layer is a tilelayer');
+  assert.match(page, /nextlayerid: state\.layers\.length \+ 1/, 'Tiled\u2019s own bookkeeping');
+  assert.match(page, /name: 'terrains'/, 'one tileset');
+  assert.match(page, /name: 'terrain', type: 'string'/, 'each tile says which terrain it is');
+  assert.match(page, /name: 'height', type: 'int'/, 'and how high it stands');
+  // The tools Tiled puts on its bar: stamp, block, fill, erase, pick, and panning.
+  for (const tool of ['stamp', 'rect', 'fill', 'erase', 'pick', 'pan']) {
+    assert.ok(page.includes(`id="tool-${tool}"`), `the editor has a ${tool} tool`);
+    assert.match(page, new RegExp(`if \\(key === '\\w'\\) setTool\\('${tool}'\\)`), `${tool} has a key`);
+  }
+  // Layers behave like layers: add, move, hide, lock, clear, delete, and a count of painted cells.
+  for (const id of ['layer-add', 'layer-up', 'layer-down', 'layer-clear', 'layer-delete']) {
+    assert.ok(page.includes(`id="${id}"`), `the layers panel has ${id}`);
+  }
+  assert.match(page, /row\.visible = !row\.visible;/, 'a layer can be hidden');
+  assert.match(page, /row\.locked = !row\.locked;/, 'and locked against painting');
+  assert.match(page, /const painted = \(row\) => row\.data\.reduce/, 'a layer counts its own cells');
+  // A cell is a gid and 0 is empty, the numbering Tiled uses.
+  assert.match(page, /gid > 0 && gid <= PALETTE\.length/, 'a gid past the palette is not a tile');
+  assert.match(page, /data\[i\] = Number\.isFinite\(gid\) && gid > 0/, 'and reading a map empties it');
+  // Undo, redo, and the file: save to the game, download as .tmj, import one back.
+  assert.match(page, /function undo\(\)/, 'the editor can undo');
+  assert.match(page, /function redo\(\)/, 'and redo');
+  assert.match(page, /\/api\/dev\/map',/, 'a map is saved through the dev endpoint');
+  assert.match(page, /\.tmj`/, 'and downloaded as one');
+  assert.match(page, /state\.drag = \{ kind: 'rect'/, 'the block tool drags a rectangle');
+  assert.match(page, /window\.__mapEditor = \{/, 'with a probe on the console');
+});
+
+test('the planet map links to both dev tools', () => {
+  const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(page, /href="terrain-editor\.html"/, 'the terrain workbench');
+  assert.match(page, /href="map-editor\.html"/, 'and the map editor');
+});
+

@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>SPACE EMPIRE — map editor</title>
+  <!--
+    Our own map editor, laid out the way Tiled is: a tool bar across the top, the layers down the left,
+    the tileset down the right, the map itself in the middle, and a status line under it.
+
+    It writes **Tiled's own JSON** (`type: "map"`, `orientation: "orthogonal"`, one tileset whose tiles
+    carry their terrain as a property, and one `tilelayer` per layer), so a map made here opens in Tiled
+    1.12 unchanged and a map made in Tiled opens here. A cell is a gid: 0 is empty, `n` is the (n−1)th
+    tile of the palette — the same numbering Tiled uses.
+
+    No build step and no dependencies: canvas 2D, plain DOM.
+  -->
+  <style>
+    :root {
+      --ink: #cfe3f5;
+      --dim: #7f93a8;
+      --line: #24405c;
+      --panel: #0d1725;
+      --paper: #060c14;
+      --accent: #5fe3d0;
+      --warn: #ffb15c;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: grid;
+      grid-template-columns: 216px minmax(0, 1fr) 216px;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      grid-template-areas: "head head head" "layers stage tiles" "foot foot foot";
+      background: var(--paper);
+      color: var(--ink);
+      font: 13px/1.45 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+      overflow: hidden;
+    }
+    header {
+      grid-area: head; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--panel);
+    }
+    h1 { margin: 0 10px 0 0; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; }
+    h1 span { color: var(--dim); font-size: 10px; letter-spacing: 0.08em; display: block; }
+    button, input[type="text"], select {
+      font: inherit; color: var(--ink); background: #12202f; border: 1px solid var(--line);
+      border-radius: 6px; padding: 4px 9px;
+    }
+    button { cursor: pointer; white-space: nowrap; }
+    button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: #17313f; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    input[type="text"] { width: 130px; }
+    .spacer { flex: 1 1 auto; }
+    .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+    aside { background: var(--panel); overflow: auto; }
+    aside.left { grid-area: layers; border-right: 1px solid var(--line); }
+    aside.right { grid-area: tiles; border-left: 1px solid var(--line); }
+    h2 {
+      margin: 0; padding: 7px 10px; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
+      color: var(--dim); border-bottom: 1px solid var(--line);
+    }
+    ul { list-style: none; margin: 0; padding: 0; }
+    #layer-list li {
+      display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid #142334;
+      cursor: pointer;
+    }
+    #layer-list li[aria-selected="true"] { background: #17313f; }
+    #layer-list li .eye, #layer-list li .lock { width: 20px; text-align: center; opacity: 0.55; }
+    #layer-list li[data-visible="true"] .eye { opacity: 1; }
+    #layer-list li[data-locked="true"] .lock { opacity: 1; color: var(--warn); }
+    #layer-list li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #layer-list li .cells { color: var(--dim); font-size: 11px; }
+    .row { display: flex; gap: 4px; padding: 8px; }
+    .row > button { flex: 1; }
+    #tile-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px; }
+    #tile-list button {
+      position: relative; aspect-ratio: 1; padding: 0; border-radius: 6px; overflow: hidden;
+      border: 2px solid transparent;
+    }
+    #tile-list button[aria-pressed="true"] { border-color: var(--accent); }
+    #tile-list button canvas { width: 100%; height: 100%; display: block; }
+    #tile-list button b {
+      position: absolute; left: 3px; bottom: 2px; font-size: 9px; font-weight: 500;
+      text-shadow: 0 1px 2px #000; color: #fff; letter-spacing: 0.02em;
+    }
+    #tile-card { padding: 8px 10px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px; }
+    #tile-card b { color: var(--ink); display: block; font-size: 12px; letter-spacing: 0.04em; }
+    main { grid-area: stage; position: relative; overflow: hidden; background: #0a121c; }
+    #stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+    #stage.panning { cursor: grabbing; }
+    #hint {
+      position: absolute; left: 10px; top: 10px; padding: 4px 8px; border-radius: 6px;
+      background: #0b1622cc; border: 1px solid var(--line); color: var(--dim); font-size: 11px;
+      pointer-events: none;
+    }
+    footer {
+      grid-area: foot; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel); font-size: 11px;
+      color: var(--dim);
+    }
+    footer b { color: var(--ink); font-weight: 500; }
+    #toast { color: var(--accent); min-width: 12ch; }
+    #toast.bad { color: var(--warn); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>space empire · map editor<span>our own, in Tiled's shape</span></h1>
+    <button id="tool-stamp" aria-pressed="true" title="Stamp — paint with the pen (B)">Stamp</button>
+    <button id="tool-rect" title="Rectangle — drag to fill a block (R)">Rect</button>
+    <button id="tool-fill" title="Fill — flood the touching cells of the same tile (G)">Fill</button>
+    <button id="tool-erase" title="Erase — paint empty (E)">Erase</button>
+    <button id="tool-pick" title="Pick — take the tile under the pointer (I)">Pick</button>
+    <button id="tool-pan" title="Pan — drag the map (H, or hold space)">Pan</button>
+    <span class="sep"></span>
+    <label for="brush">brush</label>
+    <input id="brush" type="range" min="1" max="8" step="1" value="1" style="width:80px" />
+    <output id="brush-out">1</output>
+    <span class="sep"></span>
+    <button id="zoom-out" title="Zoom out">−</button>
+    <button id="zoom-in" title="Zoom in">+</button>
+    <button id="fit" title="Fit the map in the window (F)">Fit</button>
+    <span class="spacer"></span>
+    <label for="map-name">map</label>
+    <input id="map-name" type="text" value="first-map" spellcheck="false" />
+    <button id="save" title="Write it into the game (POST /api/dev/map)">Save to game</button>
+    <button id="open" title="Load a map the game already has">Open…</button>
+    <button id="download" title="Download Tiled's own JSON — it opens in Tiled 1.12">Download .tmj</button>
+    <button id="import" title="Read a .tmj/.json from disk">Import…</button>
+    <input id="file" type="file" accept=".tmj,.json,application/json" hidden />
+    <span class="sep"></span>
+    <button id="new" title="Start again: a fresh map the same size">New</button>
+  </header>
+
+  <aside class="left">
+    <h2>layers</h2>
+    <ul id="layer-list"></ul>
+    <div class="row">
+      <button id="layer-add" title="Add a layer above the picked one">+ layer</button>
+      <button id="layer-up" title="Move the picked layer up">↑</button>
+      <button id="layer-down" title="Move it down">↓</button>
+    </div>
+    <div class="row">
+      <button id="layer-clear" title="Empty every cell of the picked layer">Clear layer</button>
+      <button id="layer-delete" title="Delete the picked layer">Delete</button>
+    </div>
+  </aside>
+
+  <main>
+    <canvas id="stage"></canvas>
+    <div id="hint">stamp · drag to pan with space or the middle button · wheel zooms</div>
+  </main>
+
+  <aside class="right">
+    <h2>tileset</h2>
+    <div id="tile-list"></div>
+    <div id="tile-card"><b>—</b>pick a tile</div>
+    <div class="row">
+      <button id="grid" aria-pressed="true" title="Show the tile grid (Ctrl+G)">grid</button>
+      <button id="undo" title="Undo (Ctrl+Z)">undo</button>
+      <button id="redo" title="Redo (Ctrl+Shift+Z)">redo</button>
+    </div>
+  </aside>
+
+  <footer>
+    <span>cell <b id="read-cell">–</b></span>
+    <span>zoom <b id="read-zoom">100%</b></span>
+    <span>tool <b id="read-tool">stamp</b></span>
+    <span>layer <b id="read-layer">ground</b></span>
+    <span>size <b id="read-size">48 × 48</b></span>
+    <span>painted <b id="read-painted">0</b></span>
+    <span class="spacer" style="flex:1"></span>
+    <span id="toast">ready</span>
+  </footer>
+
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+    const canvas = $('stage');
+    const ctx = canvas.getContext('2d');
+
+    /**
+     * The palette. Each tile is a terrain with a colour and a step of relief (0 is water, 9 is a peak),
+     * which is all a map needs to be drawn here and all the planet map needs to know what the ground is.
+     * The tiles are painted by `paintTile`, so the editor needs no tileset image and no build step.
+     */
+    const PALETTE = Object.freeze([
+      { terrain: 'plains', colour: '#6f8f4a', height: 1 },
+      { terrain: 'grass', colour: '#4e7a35', height: 1 },
+      { terrain: 'sand', colour: '#c9ae6a', height: 1 },
+      { terrain: 'rock', colour: '#7a7d82', height: 3 },
+      { terrain: 'mountain', colour: '#55585e', height: 6 },
+      { terrain: 'water', colour: '#2f5f8f', height: 0 },
+      { terrain: 'ice', colour: '#a9c6d8', height: 2 },
+      { terrain: 'lava', colour: '#a3411f', height: 2 },
+      { terrain: 'ash', colour: '#4a4038', height: 1 },
+      { terrain: 'road', colour: '#9a8f7a', height: 1 },
+    ]);
+
+    const TOOLS = ['stamp', 'rect', 'fill', 'erase', 'pick', 'pan'];
+    const WIDTH = 48;
+    const HEIGHT = 48;
+    const TILE = 32;
+    const STORE = 'space-empire.map-editor';
+
+    const state = {
+      name: 'first-map',
+      width: WIDTH,
+      height: HEIGHT,
+      tilewidth: TILE,
+      tileheight: TILE,
+      layers: [],
+      active: 0,
+      tool: 'stamp',
+      tile: 1,
+      brush: 1,
+      grid: true,
+      camera: { x: 0, y: 0, scale: 1 },
+      cursor: null,
+      drag: null,
+      history: [],
+      future: [],
+      dirty: false,
+    };
+
+    const blankLayer = (name) => ({
+      name, visible: true, locked: false, data: new Array(state.width * state.height).fill(0),
+    });
+
+    const layer = () => state.layers[state.active];
+    const painted = (row) => row.data.reduce((sum, gid) => sum + (gid ? 1 : 0), 0);
+
+    /** Which tile is under a cell: the topmost visible layer that has one. */
+    function topTileAt(cx, cy) {
+      for (let i = state.layers.length - 1; i >= 0; i -= 1) {
+        const gid = state.layers[i].data[cy * state.width + cx];
+        if (gid) return gid;
+      }
+      return 0;
+    }
+
+    // ---------------------------------------------------------------- painting the tiles themselves
+
+    /** A tile drawn into a square: its colour, its relief as a light bevel, and a mark that says which. */
+    function paintTile(target, tile, size) {
+      const gid = Math.max(1, Math.min(PALETTE.length, Number(tile) || 1));
+      const entry = PALETTE[gid - 1];
+      target.fillStyle = entry.colour;
+      target.fillRect(0, 0, size, size);
+      const lift = entry.height / 9;
+      if (lift > 0) {
+        target.fillStyle = `rgba(255,255,255,${0.05 + lift * 0.22})`;
+        target.fillRect(0, 0, size, Math.max(1, size * 0.14));
+        target.fillStyle = `rgba(0,0,0,${0.05 + lift * 0.18})`;
+        target.fillRect(0, size * 0.86, size, size * 0.14);
+      }
+      // A glyph per tile, so two tiles of similar colour are still told apart at any zoom.
+      target.strokeStyle = 'rgba(0,0,0,0.28)';
+      target.lineWidth = Math.max(1, size / 22);
+      target.beginPath();
+      const mid = size / 2;
+      if (entry.terrain === 'water') {
+        for (let i = 1; i <= 2; i += 1) {
+          target.moveTo(size * 0.15, size * (0.3 + i * 0.2));
+          target.quadraticCurveTo(mid, size * (0.2 + i * 0.2), size * 0.85, size * (0.3 + i * 0.2));
+        }
+      } else if (entry.terrain === 'mountain' || entry.terrain === 'rock') {
+        target.moveTo(size * 0.2, size * 0.78);
+        target.lineTo(size * 0.5, size * 0.26 + (entry.terrain === 'rock' ? size * 0.14 : 0));
+        target.lineTo(size * 0.8, size * 0.78);
+      } else if (entry.terrain === 'road') {
+        target.moveTo(size * 0.5, 0);
+        target.lineTo(size * 0.5, size);
+      } else if (entry.terrain === 'sand') {
+        target.moveTo(size * 0.2, size * 0.55);
+        target.quadraticCurveTo(size * 0.5, size * 0.35, size * 0.8, size * 0.55);
+      } else if (entry.terrain === 'lava') {
+        target.moveTo(size * 0.25, size * 0.2);
+        target.lineTo(size * 0.45, size * 0.55);
+        target.lineTo(size * 0.3, size * 0.8);
+        target.moveTo(size * 0.6, size * 0.25);
+        target.lineTo(size * 0.72, size * 0.6);
+      } else if (entry.terrain === 'ice') {
+        target.moveTo(size * 0.5, size * 0.2);
+        target.lineTo(size * 0.5, size * 0.8);
+        target.moveTo(size * 0.25, size * 0.5);
+        target.lineTo(size * 0.75, size * 0.5);
+      }
+      target.stroke();
+    }
+
+    // ---------------------------------------------------------------- the view
+
+    const view = () => ({
+      cell: TILE * state.camera.scale,
+      left: state.camera.x, top: state.camera.y,
+      width: canvas.clientWidth,
+      height: canvas.clientHeight,
+    });
+
+    function fit() {
+      const { width, height } = view();
+      const mapW = state.width * TILE;
+      const mapH = state.height * TILE;
+      const scale = Math.min((width - 40) / mapW, (height - 40) / mapH);
+      state.camera.scale = Math.max(0.1, Math.min(4, scale));
+      state.camera.x = (width - mapW * state.camera.scale) / 2;
+      state.camera.y = (height - mapH * state.camera.scale) / 2;
+      draw();
+    }
+
+    function cellAt(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const { cell, left, top } = view();
+      const x = Math.floor((clientX - rect.left - left) / cell);
+      const y = Math.floor((clientY - rect.top - top) / cell);
+      if (x < 0 || y < 0 || x >= state.width || y >= state.height) return null;
+      return { x, y };
+    }
+
+    function draw() {
+      const ratio = window.devicePixelRatio || 1;
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+      }
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      const { cell, left, top } = view();
+      const mapW = state.width * cell;
+      const mapH = state.height * cell;
+      // The sheet under the map, so the map's own edge is visible against the void.
+      ctx.fillStyle = '#0a121c';
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = '#0e1a26';
+      ctx.fillRect(left - 4, top - 4, mapW + 8, mapH + 8);
+
+      for (const row of state.layers) {
+        if (!row.visible) continue;
+        for (let y = 0; y < state.height; y += 1) {
+          for (let x = 0; x < state.width; x += 1) {
+            const gid = row.data[y * state.width + x];
+            if (!gid) continue;
+            const px = left + x * cell;
+            const py = top + y * cell;
+            if (px + cell < 0 || py + cell < 0 || px > width || py > height) continue;
+            ctx.fillStyle = PALETTE[Math.min(PALETTE.length, gid) - 1].colour;
+            ctx.fillRect(px, py, Math.ceil(cell), Math.ceil(cell));
+            // Past a certain zoom the tile's height band is drawn, which is what makes a relief read.
+            const lift = PALETTE[Math.min(PALETTE.length, gid) - 1].height / 9;
+            if (cell >= 12 && lift > 0) {
+              ctx.fillStyle = `rgba(255,255,255,${0.04 + lift * 0.16})`;
+              ctx.fillRect(px, py, Math.ceil(cell), Math.max(1, cell * 0.12));
+              ctx.fillStyle = `rgba(0,0,0,${0.05 + lift * 0.14})`;
+              ctx.fillRect(px, py + cell * 0.86, Math.ceil(cell), Math.max(1, cell * 0.14));
+            }
+          }
+        }
+      }
+
+      if (state.grid && cell >= 8) {
+        ctx.strokeStyle = 'rgba(95,227,208,0.13)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 0; x <= state.width; x += 1) {
+          ctx.moveTo(Math.round(left + x * cell) + 0.5, top);
+          ctx.lineTo(Math.round(left + x * cell) + 0.5, top + mapH);
+        }
+        for (let y = 0; y <= state.height; y += 1) {
+          ctx.moveTo(left, Math.round(top + y * cell) + 0.5);
+          ctx.lineTo(left + mapW, Math.round(top + y * cell) + 0.5);
+        }
+        ctx.stroke();
+        if (cell >= 24) {
+          // Every eighth line is heavier, the way Tiled's grid has its own rhythm.
+          ctx.strokeStyle = 'rgba(95,227,208,0.3)';
+          ctx.beginPath();
+          for (let x = 0; x <= state.width; x += 8) {
+            ctx.moveTo(Math.round(left + x * cell) + 0.5, top);
+            ctx.lineTo(Math.round(left + x * cell) + 0.5, top + mapH);
+          }
+          for (let y = 0; y <= state.height; y += 8) {
+            ctx.moveTo(left, Math.round(top + y * cell) + 0.5);
+            ctx.lineTo(left + mapW, Math.round(top + y * cell) + 0.5);
+          }
+          ctx.stroke();
+        }
+      }
+
+      ctx.strokeStyle = 'rgba(95,227,208,0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(left - 0.5, top - 0.5, mapW + 1, mapH + 1);
+
+      // The brush's own footprint, and the rectangle being dragged.
+      const brush = state.brush;
+      const mark = (cx, cy, fill) => {
+        const half = Math.floor((brush - 1) / 2);
+        const x0 = left + (cx - half) * cell;
+        const y0 = top + (cy - half) * cell;
+        const size = cell * brush;
+        ctx.fillStyle = fill;
+        ctx.fillRect(x0, y0, size, size);
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x0 + 0.5, y0 + 0.5, size - 1, size - 1);
+      };
+      if (state.drag?.kind === 'rect' && state.drag.to) {
+        const { from, to } = state.drag;
+        const x0 = left + Math.min(from.x, to.x) * cell;
+        const y0 = top + Math.min(from.y, to.y) * cell;
+        const w = (Math.abs(to.x - from.x) + 1) * cell;
+        const h = (Math.abs(to.y - from.y) + 1) * cell;
+        ctx.fillStyle = 'rgba(95,227,208,0.28)';
+        ctx.fillRect(x0, y0, w, h);
+        ctx.strokeStyle = 'rgba(95,227,208,0.9)';
+        ctx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
+      } else if (state.cursor && state.tool !== 'pan') {
+        mark(state.cursor.x, state.cursor.y, state.tool === 'erase' ? 'rgba(255,177,92,0.3)' : 'rgba(95,227,208,0.28)');
+      }
+    }
+
+    // ---------------------------------------------------------------- editing
+
+    function push() {
+      state.history.push(state.layers.map((row) => ({ ...row, data: row.data.slice() })));
+      if (state.history.length > 60) state.history.shift();
+      state.future.length = 0;
+      state.dirty = true;
+      paintHistory();
+    }
+
+    function put(cx, cy, gid) {
+      const row = layer();
+      if (!row || row.locked) return false;
+      const half = Math.floor((state.brush - 1) / 2);
+      let touched = false;
+      for (let y = cy - half; y < cy - half + state.brush; y += 1) {
+        for (let x = cx - half; x < cx - half + state.brush; x += 1) {
+          if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+          const at = y * state.width + x;
+          if (row.data[at] === gid) continue;
+          row.data[at] = gid;
+          touched = true;
+        }
+      }
+      return touched;
+    }
+
+    function fillAt(cx, cy, gid) {
+      const row = layer();
+      if (!row || row.locked || cx < 0 || cy < 0 || cx >= state.width || cy >= state.height) return false;
+      const from = row.data[cy * state.width + cx];
+      if (from === gid) return false;
+      const stack = [[cx, cy]];
+      while (stack.length) {
+        const [x, y] = stack.pop();
+        if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+        const at = y * state.width + x;
+        if (row.data[at] !== from) continue;
+        row.data[at] = gid;
+        stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+      }
+      return true;
+    }
+
+    function rectFill(from, to, gid) {
+      const row = layer();
+      if (!row || row.locked) return false;
+      const x0 = Math.min(from.x, to.x);
+      const x1 = Math.max(from.x, to.x);
+      const y0 = Math.min(from.y, to.y);
+      const y1 = Math.max(from.y, to.y);
+      let touched = false;
+      for (let y = y0; y <= y1; y += 1) {
+        for (let x = x0; x <= x1; x += 1) {
+          if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+          const at = y * state.width + x;
+          if (row.data[at] === gid) continue;
+          row.data[at] = gid;
+          touched = true;
+        }
+      }
+      return touched;
+    }
+
+    function undo() {
+      const back = state.history.pop();
+      if (!back) return toast('nothing to undo');
+      state.future.push(state.layers.map((row) => ({ ...row, data: row.data.slice() })));
+      state.layers = back;
+      state.active = Math.min(state.active, state.layers.length - 1);
+      paintLayers(); paintHistory(); draw(); save();
+    }
+
+    function redo() {
+      const next = state.future.pop();
+      if (!next) return toast('nothing to redo');
+      state.history.push(state.layers.map((row) => ({ ...row, data: row.data.slice() })));
+      state.layers = next;
+      state.active = Math.min(state.active, state.layers.length - 1);
+      paintLayers(); paintHistory(); draw(); save();
+    }
+
+    // ---------------------------------------------------------------- the Tiled-shaped file
+
+    /** The map as Tiled writes it: one tileset whose tiles say what they are, one layer per layer. */
+    function serialize() {
+      return {
+        type: 'map',
+        version: '1.10',
+        tiledversion: '1.12.2',
+        class: '',
+        orientation: 'orthogonal',
+        renderorder: 'right-down',
+        infinite: false,
+        width: state.width,
+        height: state.height,
+        tilewidth: state.tilewidth,
+        tileheight: state.tileheight,
+        nextlayerid: state.layers.length + 1,
+        nextobjectid: 1,
+        properties: [{ name: 'game', type: 'string', value: 'space-empire' }],
+        tilesets: [{
+          firstgid: 1,
+          name: 'terrains',
+          tilewidth: state.tilewidth,
+          tileheight: state.tileheight,
+          tilecount: PALETTE.length,
+          columns: PALETTE.length,
+          margin: 0,
+          spacing: 0,
+          tiles: PALETTE.map((entry, index) => ({
+            id: index,
+            properties: [
+              { name: 'terrain', type: 'string', value: entry.terrain },
+              { name: 'colour', type: 'string', value: entry.colour },
+              { name: 'height', type: 'int', value: entry.height },
+            ],
+          })),
+        }],
+        layers: state.layers.map((row, index) => ({
+          id: index + 1,
+          name: row.name,
+          type: 'tilelayer',
+          visible: row.visible,
+          opacity: 1,
+          width: state.width,
+          height: state.height,
+          data: row.data.slice(),
+        })),
+      };
+    }
+
+    /** Read a map back in — ours or Tiled's, they are the same file. */
+    function deserialize(raw) {
+      if (!raw || raw.type !== 'map') throw new Error('that is not a Tiled map');
+      const width = Math.round(Number(raw.width));
+      const height = Math.round(Number(raw.height));
+      if (!(width > 0 && height > 0 && width <= 512 && height <= 512)) throw new Error('the map has no usable size');
+      const layers = (Array.isArray(raw.layers) ? raw.layers : [])
+        .filter((row) => row && row.type === 'tilelayer')
+        .map((row, index) => {
+          const data = new Array(width * height).fill(0);
+          for (let i = 0; i < data.length; i += 1) {
+            const gid = Math.round(Number(row.data?.[i]));
+            data[i] = Number.isFinite(gid) && gid > 0 && gid <= PALETTE.length ? gid : 0;
+          }
+          return { name: String(row.name ?? `layer ${index + 1}`).slice(0, 40), visible: row.visible !== false, locked: Boolean(row.locked), data };
+        });
+      if (!layers.length) layers.push({ name: 'ground', visible: true, locked: false, data: new Array(width * height).fill(0) });
+      state.width = width;
+      state.height = height;
+      state.tilewidth = Math.max(4, Math.round(Number(raw.tilewidth) || TILE));
+      state.tileheight = Math.max(4, Math.round(Number(raw.tileheight) || state.tilewidth));
+      state.layers = layers;
+      state.active = 0;
+      state.history.length = 0;
+      state.future.length = 0;
+      state.dirty = false;
+    }
+
+    // ---------------------------------------------------------------- the panels
+
+    function paintLayers() {
+      const list = $('layer-list');
+      list.textContent = '';
+      state.layers.forEach((row, index) => {
+        const item = document.createElement('li');
+        item.dataset.visible = String(row.visible);
+        item.dataset.locked = String(row.locked);
+        item.setAttribute('aria-selected', String(index === state.active));
+        const eye = document.createElement('span');
+        eye.className = 'eye';
+        eye.textContent = row.visible ? '◉' : '○';
+        eye.title = 'Show or hide this layer';
+        eye.addEventListener('click', (event) => {
+          event.stopPropagation();
+          row.visible = !row.visible;
+          paintLayers(); draw(); save();
+        });
+        const lock = document.createElement('span');
+        lock.className = 'lock';
+        lock.textContent = row.locked ? '⊘' : '·';
+        lock.title = 'Lock this layer against painting';
+        lock.addEventListener('click', (event) => {
+          event.stopPropagation();
+          row.locked = !row.locked;
+          paintLayers();
+        });
+        const name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = row.name;
+        name.title = 'Double-click to rename';
+        name.addEventListener('dblclick', (event) => {
+          event.stopPropagation();
+          const next = window.prompt('Layer name', row.name);
+          if (next) { row.name = next.slice(0, 40); paintLayers(); save(); }
+        });
+        const cells = document.createElement('span');
+        cells.className = 'cells';
+        cells.textContent = String(painted(row));
+        item.append(eye, lock, name, cells);
+        item.addEventListener('click', () => { state.active = index; paintLayers(); paintFooter(); });
+        list.append(item);
+      });
+      paintFooter();
+    }
+
+    function paintTiles() {
+      const list = $('tile-list');
+      list.textContent = '';
+      PALETTE.forEach((entry, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.title = `${entry.terrain} · height ${entry.height}`;
+        button.setAttribute('aria-pressed', String(state.tile === index + 1));
+        button.dataset.tile = String(index + 1);
+        const swatch = document.createElement('canvas');
+        swatch.width = 64;
+        swatch.height = 64;
+        paintTile(swatch.getContext('2d'), index + 1, 64);
+        const label = document.createElement('b');
+        label.textContent = entry.terrain.slice(0, 7);
+        button.append(swatch, label);
+        button.addEventListener('click', () => {
+          state.tile = index + 1;
+          setTool('stamp');
+          paintTiles();
+          paintTileCard();
+        });
+        list.append(button);
+      });
+    }
+
+    function paintTileCard() {
+      const entry = PALETTE[Math.max(0, Math.min(PALETTE.length, state.tile) - 1)];
+      $('tile-card').innerHTML = `<b>${entry.terrain}</b>gid ${state.tile} · colour ${entry.colour} · height ${entry.height}`;
+    }
+
+    function paintHistory() {
+      $('undo').disabled = !state.history.length;
+      $('redo').disabled = !state.future.length;
+      draw();
+    }
+
+    function paintFooter() {
+      $('read-zoom').textContent = `${Math.round(state.camera.scale * 100)}%`;
+      $('read-tool').textContent = state.tool;
+      $('read-layer').textContent = layer()?.name ?? '–';
+      $('read-size').textContent = `${state.width} × ${state.height}`;
+      $('read-painted').textContent = String(layer() ? painted(layer()) : 0);
+      for (const tool of TOOLS) $(`tool-${tool}`).setAttribute('aria-pressed', String(state.tool === tool));
+    }
+
+    let toastTimer = 0;
+    function toast(message, bad = false) {
+      const node = $('toast');
+      node.textContent = message;
+      node.classList.toggle('bad', bad);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { node.textContent = state.dirty ? 'unsaved' : 'ready'; node.classList.remove('bad'); }, 3200);
+    }
+
+    // ---------------------------------------------------------------- the pointer
+
+    function setTool(tool) {
+      if (!TOOLS.includes(tool)) return;
+      state.tool = tool;
+      canvas.classList.toggle('panning', tool === 'pan');
+      paintFooter();
+    }
+
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+    canvas.addEventListener('pointerdown', (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      const cell = cellAt(event.clientX, event.clientY);
+      const panning = state.tool === 'pan' || event.button === 1 || spaceDown;
+      const gid = state.tool === 'erase' || event.button === 2 ? 0 : state.tile;
+      if (panning) {
+        state.drag = { kind: 'pan', at: { x: event.clientX, y: event.clientY }, from: { ...state.camera } };
+        canvas.classList.add('panning');
+        return;
+      }
+      if (!cell) return;
+      if (state.tool === 'pick') {
+        const gidTop = topTileAt(cell.x, cell.y);
+        if (gidTop) { state.tile = gidTop; paintTiles(); paintTileCard(); toast(`picked ${PALETTE[gidTop - 1].terrain}`); }
+        return;
+      }
+      if (state.tool === 'fill') {
+        push();
+        if (fillAt(cell.x, cell.y, gid)) { draw(); paintLayers(); save(); } else { state.history.pop(); paintHistory(); }
+        return;
+      }
+      if (state.tool === 'rect') {
+        state.drag = { kind: 'rect', from: cell, to: cell };
+        draw();
+        return;
+      }
+      push();
+      if (!put(cell.x, cell.y, gid)) state.history.pop();
+      state.drag = { kind: 'paint', gid };
+      paintHistory(); paintLayers(); save();
+    });
+
+    canvas.addEventListener('pointermove', (event) => {
+      const cell = cellAt(event.clientX, event.clientY);
+      state.cursor = cell;
+      $('read-cell').textContent = cell ? `${cell.x}, ${cell.y}` : '–';
+      const drag = state.drag;
+      if (drag?.kind === 'pan') {
+        state.camera.x = drag.from.x + (event.clientX - drag.at.x);
+        state.camera.y = drag.from.y + (event.clientY - drag.at.y);
+        draw();
+        return;
+      }
+      if (!cell) { draw(); return; }
+      if (drag?.kind === 'paint') {
+        if (put(cell.x, cell.y, drag.gid)) { paintLayers(); draw(); }
+        return;
+      }
+      if (drag?.kind === 'rect') {
+        drag.to = cell;
+        draw();
+        return;
+      }
+      draw();
+    });
+
+    const endDrag = (event) => {
+      const drag = state.drag;
+      state.drag = null;
+      canvas.classList.remove('panning');
+      if (drag?.kind === 'rect' && drag.to) {
+        push();
+        const gid = state.tool === 'erase' ? 0 : state.tile;
+        if (rectFill(drag.from, drag.to, gid)) { paintLayers(); save(); }
+        else state.history.pop();
+        paintHistory();
+      } else {
+        draw();
+      }
+      if (event?.pointerId !== undefined) canvas.releasePointerCapture?.(event.pointerId);
+    };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+
+    canvas.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const at = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      const before = state.camera.scale;
+      const next = Math.max(0.1, Math.min(4, before * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
+      if (next === before) return;
+      // Zoom about the pointer, the way a map editor should.
+      state.camera.x = at.x - ((at.x - state.camera.x) / before) * next;
+      state.camera.y = at.y - ((at.y - state.camera.y) / before) * next;
+      state.camera.scale = next;
+      paintFooter();
+      draw();
+    }, { passive: false });
+
+    let spaceDown = false;
+    window.addEventListener('keydown', (event) => {
+      const typing = event.target instanceof HTMLInputElement;
+      if (event.code === 'Space' && !typing) { spaceDown = true; canvas.classList.add('panning'); event.preventDefault(); }
+      if (typing) return;
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey && key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
+      if (event.ctrlKey && key === 'y') { event.preventDefault(); redo(); return; }
+      if (event.ctrlKey && key === 's') { event.preventDefault(); save(); return; }
+      if (event.ctrlKey && key === 'g') { event.preventDefault(); toggleGrid(); return; }
+      if (key === 'b') setTool('stamp');
+      if (key === 'r') setTool('rect');
+      if (key === 'g') setTool('fill');
+      if (key === 'e') setTool('erase');
+      if (key === 'i') setTool('pick');
+      if (key === 'h') setTool('pan');
+      if (key === 'f') fit();
+      if (key === '[') { state.brush = Math.max(1, state.brush - 1); $('brush').value = String(state.brush); $('brush-out').textContent = String(state.brush); draw(); }
+      if (key === ']') { state.brush = Math.min(8, state.brush + 1); $('brush').value = String(state.brush); $('brush-out').textContent = String(state.brush); draw(); }
+      const digit = Number(key);
+      if (digit >= 1 && digit <= 9) { state.tile = digit; paintTiles(); paintTileCard(); }
+    });
+    window.addEventListener('keyup', (event) => {
+      if (event.code === 'Space') { spaceDown = false; if (state.tool !== 'pan') canvas.classList.remove('panning'); }
+    });
+
+    // ---------------------------------------------------------------- the buttons
+
+    function toggleGrid() {
+      state.grid = !state.grid;
+      $('grid').setAttribute('aria-pressed', String(state.grid));
+      draw();
+    }
+
+    $('grid').addEventListener('click', toggleGrid);
+    for (const tool of TOOLS) $(`tool-${tool}`).addEventListener('click', () => setTool(tool));
+    $('brush').addEventListener('input', (event) => {
+      state.brush = Number(event.target.value);
+      $('brush-out').textContent = String(state.brush);
+      draw();
+    });
+    $('zoom-in').addEventListener('click', () => { state.camera.scale = Math.min(4, state.camera.scale * 1.25); paintFooter(); draw(); });
+    $('zoom-out').addEventListener('click', () => { state.camera.scale = Math.max(0.1, state.camera.scale / 1.25); paintFooter(); draw(); });
+    $('fit').addEventListener('click', fit);
+    $('undo').addEventListener('click', undo);
+    $('redo').addEventListener('click', redo);
+
+    $('layer-add').addEventListener('click', () => {
+      state.layers.splice(state.active + 1, 0, blankLayer(`layer ${state.layers.length + 1}`));
+      state.active += 1;
+      paintLayers(); draw(); save();
+    });
+    $('layer-up').addEventListener('click', () => {
+      if (state.active <= 0) return;
+      const [row] = state.layers.splice(state.active, 1);
+      state.layers.splice(state.active - 1, 0, row);
+      state.active -= 1;
+      paintLayers(); draw(); save();
+    });
+    $('layer-down').addEventListener('click', () => {
+      if (state.active >= state.layers.length - 1) return;
+      const [row] = state.layers.splice(state.active, 1);
+      state.layers.splice(state.active + 1, 0, row);
+      state.active += 1;
+      paintLayers(); draw(); save();
+    });
+    $('layer-clear').addEventListener('click', () => {
+      push();
+      layer().data.fill(0);
+      paintLayers(); paintHistory(); save();
+    });
+    $('layer-delete').addEventListener('click', () => {
+      if (state.layers.length <= 1) return toast('a map needs at least one layer', true);
+      push();
+      state.layers.splice(state.active, 1);
+      state.active = Math.max(0, state.active - 1);
+      paintLayers(); paintHistory(); save();
+    });
+
+    $('new').addEventListener('click', () => {
+      if (state.dirty && !window.confirm('Throw away the unsaved map?')) return;
+      state.layers = [blankLayer('ground')];
+      state.active = 0;
+      state.history.length = 0;
+      state.future.length = 0;
+      state.dirty = false;
+      paintLayers(); paintHistory(); fit(); save();
+      toast('new map');
+    });
+
+    $('download').addEventListener('click', download);
+
+    $('import').addEventListener('click', () => $('file').click());
+    $('file').addEventListener('change', async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        deserialize(JSON.parse(await file.text()));
+        paintLayers(); paintTiles(); paintTileCard(); paintHistory(); fit(); save();
+        toast(`imported ${file.name}`);
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        event.target.value = '';
+      }
+    });
+    $('open').addEventListener('click', async () => {
+      try {
+        const listed = await fetch('/api/dev/maps').then((res) => res.json());
+        const names = listed?.maps ?? [];
+        if (!names.length) return toast('no saved maps yet', true);
+        const name = window.prompt(`Which map?  ${names.join(', ')}`, names[0]);
+        if (!name) return;
+        const answer = await fetch(`/api/dev/map?name=${encodeURIComponent(name)}`).then((res) => res.json());
+        if (!answer?.ok) throw new Error(answer?.error ?? 'could not read that map');
+        deserialize(answer.map);
+        $('map-name').value = answer.name;
+        paintLayers(); paintTiles(); paintTileCard(); paintHistory(); fit(); save();
+        toast(`opened ${answer.name}`);
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
+
+    // ---------------------------------------------------------------- what the game hears
+
+    async function save() {
+      try {
+        localStorage.setItem(STORE, JSON.stringify({ name: state.name, map: serialize() }));
+        state.dirty = false;
+      } catch { /* a full disk is not worth stopping for */ }
+    }
+
+    async function saveToGame() {
+      const name = ($('map-name').value || 'map').trim();
+      const map = serialize();
+      try {
+        const answer = await fetch('/api/dev/map', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name, map }),
+        }).then((res) => res.json());
+        if (!answer?.ok) throw new Error(answer?.error ?? 'the game refused the map');
+        state.name = answer.name;
+        toast(`saved ${answer.file}`);
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+
+    function download() {
+      const blob = new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `${($('map-name').value || 'map').trim()}.tmj`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    }
+
+    // `Save to game` is the button; `save` (localStorage) is what every stroke does quietly.
+    $('save').addEventListener('click', saveToGame);
+    $('map-name').addEventListener('input', () => { state.name = $('map-name').value.trim() || 'map'; });
+
+    // ---------------------------------------------------------------- first paint
+
+    function restore() {
+      try {
+        const raw = localStorage.getItem(STORE);
+        if (!raw) return false;
+        const stored = JSON.parse(raw);
+        if (!stored?.map) return false;
+        deserialize(stored.map);
+        if (stored.name) { state.name = stored.name; $('map-name').value = stored.name; }
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    if (!restore()) state.layers = [blankLayer('ground')];
+    state.active = Math.min(state.active, state.layers.length - 1);
+    paintLayers();
+    paintTiles();
+    paintTileCard();
+    paintFooter();
+    // The stage has no size until the browser has laid the grid out, so the first real measurement is
+    // what fits the map: `fit()` on a zero-width canvas would only ever clamp to the smallest zoom.
+    let laidOut = false;
+    new ResizeObserver(() => {
+      if (!laidOut && canvas.clientWidth > 0) {
+        laidOut = true;
+        fit();
+        paintFooter();
+      }
+      draw();
+    }).observe(canvas);
+    fit();
+    paintFooter();
+    paintHistory();
+
+    /** The console's handle on the editor, and the tests' — the same idea as `__terrainEditor`. */
+    window.__mapEditor = {
+      state,
+      palette: PALETTE,
+      setTool,
+      put,
+      fillAt,
+      rectFill,
+      undo,
+      redo,
+      serialize,
+      deserialize,
+      cellAt,
+      fit,
+      draw,
+      save: saveToGame,
+      camera: () => state.camera,
+      /** Paint, fill or block a layer the way a gesture would, history and all — for a probe or a test. */
+      paint(x, y, gid = state.tile) {
+        push();
+        const touched = put(x, y, gid);
+        if (!touched) state.history.pop();
+        paintHistory(); paintLayers();
+        return touched;
+      },
+      fill(x, y, gid = state.tile) {
+        push();
+        const touched = fillAt(x, y, gid);
+        if (!touched) state.history.pop();
+        paintHistory(); paintLayers();
+        return touched;
+      },
+      rect(from, to, gid = state.tile) {
+        push();
+        const touched = rectFill(from, to, gid);
+        if (!touched) state.history.pop();
+        paintHistory(); paintLayers();
+        return touched;
+      },
+    };
+  </script>
+</body>
+</html>

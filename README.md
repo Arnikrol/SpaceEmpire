@@ -143,6 +143,19 @@ numbers (`scale`, `yaw`, `pitch`, `lift`, `fit by`), and one authored as a wide 
 `tile z` — copies side by side, mirrored so the ground meets; saved to `models/terrain-overrides.json`
 (loopback only), and the planet map applies that table as it loads.
 
+`Maps` next to it opens **our own map editor** (`map-editor.html`, also a dev page) — laid out the
+way Tiled is, and speaking Tiled's file format. A map is a grid of cells (48 × 48 by default), each
+cell a gid into a palette of ten terrains, each terrain a colour and a step of relief; a map is a
+stack of **layers**, each with its own visibility and lock, and the tools are Tiled's: **Stamp**
+(paint, with a brush from 1 to 8), **Rect** (drag a block), **Fill** (flood the touching cells),
+**Erase**, **Pick** and **Pan**, plus undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`), zoom about the pointer,
+keyboard shortcuts (`B R G E I H`, `F` to fit, `[` `]` for the brush, `1`–`9` for tiles). It writes
+`public/models/maps/<name>.json` through `POST /api/dev/map` (loopback only), reads any of them back,
+downloads a `.tmj` that opens in **Tiled 1.12** unchanged, and imports one — the two editors are
+interchangeable, because the file is `type: "map"`, `orientation: "orthogonal"`, one tileset whose
+tiles carry `terrain`/`colour`/`height`, and one `tilelayer` per layer. `first-map.json` is the
+example that ships with it.
+
 ### Sectors and battles
 
 Clicking a planet opens its **sector** in three dimensions — the world itself, and every

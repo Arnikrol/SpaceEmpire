@@ -374,3 +374,48 @@ test('the terrain workbench has a table it can save to, on this machine only', a
     rmSync(publicDir, { recursive: true, force: true });
   }
 });
+
+test('the map editor saves a Tiled map into the game, on this machine only', async () => {
+  const publicDir = mkdtempSync(path.join(tmpdir(), 'space-empire-public-'));
+  mkdirSync(path.join(publicDir, 'models'), { recursive: true });
+  const api = await start({ publicDir });
+  try {
+    assert.deepEqual((await api.call('/api/dev/maps')).json, { ok: true, maps: [] }, 'no maps yet');
+
+    const tiles = [{ id: 0, properties: [{ name: 'terrain', type: 'string', value: 'plains' }, { name: 'colour', type: 'string', value: '#6f8f4a' }] }];
+    const map = {
+      type: 'map', orientation: 'orthogonal', width: 4, height: 3, tilewidth: 32, tileheight: 32,
+      tilesets: [{ firstgid: 1, name: 'terrains', tiles }],
+      layers: [{ name: 'ground', type: 'tilelayer', data: [1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 99] }],
+      junk: 'dropped',
+    };
+    const saved = await api.call('/api/dev/map', { method: 'POST', body: { name: 'First Map!!', map } });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.name, 'first-map', 'the name is made file-safe');
+    assert.equal(saved.json.cells, 12);
+
+    const file = path.join(publicDir, 'models', 'maps', 'first-map.json');
+    const stored = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(stored.type, 'map', 'the file is Tiled JSON');
+    assert.equal(stored.orientation, 'orthogonal');
+    assert.equal(stored.layers[0].type, 'tilelayer');
+    assert.equal(stored.layers[0].data.length, 12, 'every cell is written');
+    assert.equal(stored.layers[0].data[11], 0, 'a gid past the palette is emptied, not kept');
+    assert.equal(stored.junk, undefined, 'unknown fields are dropped');
+    assert.equal(stored.tilesets[0].tiles[0].properties[0].value, 'plains', 'a tile says what it is');
+
+    assert.deepEqual((await api.call('/api/dev/maps')).json.maps, ['first-map']);
+    const back = await api.call('/api/dev/map?name=first-map');
+    assert.equal(back.status, 200);
+    assert.equal(back.json.map.width, 4);
+    assert.equal(back.json.map.layers[0].name, 'ground');
+
+    const bad = await api.call('/api/dev/map', { method: 'POST', body: { name: 'bad', map: { width: 0, height: 0 } } });
+    assert.equal(bad.status, 400, 'a map with no size is refused');
+    const missing = await api.call('/api/dev/map?name=nope');
+    assert.equal(missing.status, 404);
+  } finally {
+    await api.close();
+    rmSync(publicDir, { recursive: true, force: true });
+  }
+});
