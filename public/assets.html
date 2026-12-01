@@ -155,7 +155,7 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     import { fitModel, fitTerrain, loadModel } from './model-art.js';
-    import { TERRAIN, MAP_GROWTH } from './planet3d.js';
+    import { TERRAIN, BASE_SIZE } from './planet3d.js';
     import {
       MAP_RELIEF, fitOptions, loadTerrainOverrides, normalizeOverride, overrideFor,
     } from './terrain-overrides.js';
@@ -317,7 +317,7 @@
         return fitTerrain(source, TERRAIN.size, options);
       }
       if (row.group === 'buildings') {
-        return fitTerrain(source, 520 * MAP_GROWTH, { pitchDeg: -90 + view.pitch, yaw: (view.yaw * Math.PI) / 180, scale: view.scale, lift: view.lift });
+        return fitTerrain(source, BASE_SIZE, { pitchDeg: -90 + view.pitch, yaw: (view.yaw * Math.PI) / 180, scale: view.scale, lift: view.lift });
       }
       const art = fitModel(source, SHIP_LENGTH * view.scale);
       if (art) art.rotation.y = ((view.yaw + view.nose) * Math.PI) / 180;

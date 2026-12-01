@@ -184,7 +184,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { applyGroundDetail, fitTerrain, loadModel } from './model-art.js';
-import { TERRAIN, MAP_GROWTH } from './planet3d.js';
+import { TERRAIN, MAP_GROWTH, BASE_SIZE, BUILD_SCALE } from './planet3d.js';
 import {
   MAP_RELIEF, fitOptions, loadTerrainOverrides, normalizeOverride, overrideFor,
 } from './terrain-overrides.js';
@@ -262,7 +262,7 @@ function buildMarkers(capitalSource) {
     child.traverse?.((node) => { node.geometry?.dispose?.(); node.material?.dispose?.(); });
   }
   if (capitalSource) {
-    const ring = fitTerrain(capitalSource, 520 * MAP_GROWTH, { pitchDeg: -90 });
+    const ring = fitTerrain(capitalSource, BASE_SIZE, { pitchDeg: -90 });
     ring.position.set(MARKER_SPOTS[0].x, 0, MARKER_SPOTS[0].z);
     ring.userData.spot = MARKER_SPOTS[0];
     markerGroup.add(ring);
@@ -270,7 +270,7 @@ function buildMarkers(capitalSource) {
   const tints = [0x5fe3d0, 0x9fb3c8, 0xffb15c];
   for (const [index, tint] of tints.entries()) {
     const marker = new THREE.Mesh(
-      new THREE.CapsuleGeometry(26 * MAP_GROWTH, 64 * MAP_GROWTH, 4, 8),
+      new THREE.CapsuleGeometry(26 * BUILD_SCALE, 64 * BUILD_SCALE, 4, 8),
       new THREE.MeshStandardMaterial({ color: tint, emissive: tint, emissiveIntensity: 0.18, roughness: 0.55 }),
     );
     const spot = MARKER_SPOTS[index + 1];

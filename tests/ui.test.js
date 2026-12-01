@@ -51,9 +51,18 @@ test('the planet is its own 3D map, with an editor palette', () => {
   assert.match(planet, /TERRAIN = Object\.freeze\(\{ size: 6_000_000, cells: 400/, 'a strategy-map-sized ground, twenty times the fifty-times one');
   assert.match(planet, /relief: 780_000/, 'the relief scales with the map, so the topography is stretched, not flattened');
   assert.match(planet, /export const MAP_GROWTH = 1_000/, 'a thousand: fifty from the first pass, twenty from the second');
-  assert.match(planet, /const BASE_SIZE = 520 \* MAP_GROWTH/, 'and the base grows with the world, so the map reads the same at its new size');
+  // The owner's rule (2026-12-01): *"odetnij rozmiar bazy od map groths żadne budynki niepowinny być z tym
+  // powiązane"* — the world grows, what stands on it does not, or the room between towns never changes.
+  assert.match(planet, /export const BUILD_SCALE = 50/, 'the things on the ground keep the size they had before the last growth');
+  assert.match(planet, /export const BASE_SIZE = 520 \* BUILD_SCALE/, 'the capital is measured in build units, not in map growth');
+  assert.match(planet, /export const BUILDING_SIZE = 230 \* BUILD_SCALE/, 'and so is every other building');
+  assert.doesNotMatch(planet, /(BASE_SIZE|BUILDING_SIZE) = \d+ \* MAP_GROWTH/, 'no building is tied to the map growth');
+  assert.doesNotMatch(planet, /Geometry\([^)]*MAP_GROWTH/, 'no mesh standing on the ground is measured in map units');
+  assert.match(planet, /controls\.minDistance = 300;/, 'the eye may come down to a 26 000-unit capital');
+  assert.match(planet, /controls\.addEventListener\('end'/, 'and the orbit point steps back onto the ground when a zoom ends');
   assert.match(planet, /const OPEN_REACH = SCALE \* 0\.98/, 'the opening shot keeps the first pass framing, in the bigger units');
   assert.match(planet, /logarithmicDepthBuffer: true/, 'a six-million-unit ground needs the logarithmic depth buffer');
+  assert.match(planet, /PerspectiveCamera\(48, 1, 100, 40_000_000\)/, 'the near plane is inside the closest the eye may come (300)');
   assert.match(planet, /300_000 \/ SCALE/, 'and a fog density that scales the other way, or the horizon vanishes');
   assert.match(overrides, /export const MAP_RELIEF = 1;/, 'the ground is not squashed: the topography is retained');
   assert.match(planet, /function heightField/, 'a seeded height field');

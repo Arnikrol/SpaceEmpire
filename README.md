@@ -125,10 +125,15 @@ picks by its own id) with a seeded height field as the floor when there is no fi
 squashed twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs.
 `Open the planet map` sits on the **Main base** card of the inspector.
 
-Everything that stands on the ground is written as a multiple of `MAP_GROWTH` — a thousand now, fifty
-times twenty — so the base, the buildings, the hull markers and the camera's own distances keep the
-same share of the map as before. The mesh keeps four hundred cells a side, so the twenty-times map is
-the same number of triangles as the ten-times one: the same country with more room between towns.
+Everything that is the **world** is written as a multiple of `MAP_GROWTH` — a thousand now, fifty times
+twenty — so its relief, its sea plane, its grid and the camera's reach keep the same share of the map as
+before. What stands **on** the world is written as a multiple of `BUILD_SCALE` (fifty) instead: the owner's
+rule (*"odetnij rozmiar bazy od map groths żadne budynki niepowinny być z tym powiązane"*), because a capital
+that grows with the map keeps 8.7% of it forever and a bigger planet then buys the player no more room. Pinned
+at 26 000 units across, a base stands on a 6 000 000-unit world with four hundred times the room around it, and
+the camera can come down to 300 units to look at it. The mesh keeps four hundred cells a side, so the
+twenty-times map is the same number of triangles as the ten-times one: the same country with more room between
+towns.
 
 The capital's spot is chosen **once**: the palette's BUILD row arms it, a click on the ground
 sets it down, and after that the chip is disabled and neither a click nor a call can move it

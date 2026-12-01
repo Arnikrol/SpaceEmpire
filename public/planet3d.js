@@ -39,10 +39,10 @@ const BUILDING_SLOTS = Object.freeze({
  * surface map 20 times current size in game and editor"*) — so it is **6 000 000 across**, four hundred
  * times the first pass.
  *
- * Everything the map carries grew with it by the same factor (`MAP_GROWTH` below): its relief, the capital,
- * a building, a hull marker and the camera's own distances. That is the point — the owner's next word was
- * *"i want you to retain the topography of the map just scale it"*, so the world is the same world measured
- * in bigger units, not a flat one.
+ * Everything the map carries grew with it by the same factor (`MAP_GROWTH` below): its relief, the sea plane, the
+ * grid and the camera's reach. That is the point — the owner's next word was *"i want you to retain the topography
+ * of the map just scale it"*, so the world is the same world measured in bigger units, not a flat one. What stands
+ * **on** it grew by its own factor and then stopped (`BUILD_SCALE`), so the bigger world is room for more towns.
  *
  * The mesh keeps `cells: 400`, so the twenty-times map is the same number of triangles as before: the whole
  * noise field is stretched, which is exactly "the same country, twenty times the room between towns".
@@ -53,10 +53,27 @@ const SCALE = TERRAIN.size;
 const CELLS = TERRAIN.cells;
 
 /**
- * A thousand: fifty from the first pass, twenty from the second. Every size, offset and light distance that
- * stands on the ground is written as a multiple of it, so the map can grow again in one line.
+ * A thousand: fifty from the first pass, twenty from the second. Every **size of the world** is written as a
+ * multiple of it — its relief, the height of the sea plane and the grid, the camera's reach — so the map can grow
+ * again in one line.
+ *
+ * What stands *on* the world does not use it. The owner's rule (2026-12-01): *"odetnij rozmiar bazy od map groths
+ * żadne budynki niepowinny być z tym powiązane"*.
  */
 export const MAP_GROWTH = 1_000;
+
+/**
+ * The unit the things standing on the ground are measured in — **fifty**, the size they had on the 300 000-unit
+ * world, before the last twenty-times growth. It is deliberately not `MAP_GROWTH`: while a capital grew with the
+ * map it kept 8.7% of the world whatever the world was, so a bigger planet was a bigger capital and the room
+ * between towns never changed. Pinned here, a base stays 26 000 units across on a 6 000 000-unit planet — four
+ * hundred times the room it used to have — which is what a bigger map is for.
+ */
+export const BUILD_SCALE = 50;
+
+/** How big a capital's footprint is on the ground, and how big any other building's is. */
+export const BASE_SIZE = 520 * BUILD_SCALE;
+export const BUILDING_SIZE = 230 * BUILD_SCALE;
 
 /**
  * How far the opening shot reaches, in map units — the same framing the first pass had on its 6 000
@@ -162,7 +179,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   // A fog tuned for a 300 000-unit map would be invisible on a 6 000 000-unit one: the density scales with
   // the map's own size, so the horizon reads the same as it always did.
   scene.fog = new THREE.FogExp2(0x0a1424, 0.0000012 * (300_000 / SCALE));
-  const camera = new THREE.PerspectiveCamera(48, 1, 1_000, 40_000_000);
+  // The near plane has to be smaller than the closest the eye may come to the ground (300 units), or the capital it
+  // flies down to is clipped away; the logarithmic depth buffer is what makes 100 → 40 000 000 safe.
+  const camera = new THREE.PerspectiveCamera(48, 1, 100, 40_000_000);
 
   /**
    * The sector's camera, worn here too (golden source): right drag orbits, middle drag slides the
@@ -173,12 +192,34 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   controls.dampingFactor = 0.09;
   controls.zoomToCursor = true;
   controls.zoomSpeed = 1.8;
-  controls.minDistance = 300 * (MAP_GROWTH / 50);
+  // The near stop is measured against a capital, not against the map: a base is 26 000 units across, so the eye
+  // has to be able to come down to a few hundred and still see it.
+  controls.minDistance = 300;
+  // The far stop is the world's, so the opening shot still frames the whole planet.
   controls.maxDistance = 400_000 * (MAP_GROWTH / 50);
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
   controls.addEventListener('start', () => { touched = true; });
+  /**
+   * The wheel dollies toward the pointer, and over a six-million-unit world the point it orbits drifts off the
+   * ground as the eye comes down — after forty notches the eye was 37 000 units *inside* the hill and the capital
+   * it aimed at was out of frame. At the end of a wheel gesture the orbit point steps back onto the ground under
+   * it, which is where the captain meant to look. One raycast per gesture, never per frame.
+   */
+  let zooming = false;
+  canvas.addEventListener('wheel', () => { zooming = true; }, { passive: true });
+  canvas.addEventListener('pointerdown', () => { zooming = false; });
+  controls.addEventListener('end', () => {
+    if (!zooming) return;
+    zooming = false;
+    const lift = heightAt(controls.target.x, controls.target.z) - controls.target.y;
+    if (Math.abs(lift) > 1_000) {
+      controls.target.y += lift;
+      camera.position.y += lift;
+      controls.update();
+    }
+  });
 
   scene.add(new THREE.AmbientLight(0x93a7c4, 1.15));
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.3);
@@ -197,10 +238,6 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   const baseGroup = new THREE.Group();
   const buildingsGroup = new THREE.Group();
   scene.add(ground, unitsGroup, buildingsGroup, baseGroup);
-
-  /** How big a base's footprint is on the ground, and how big a later building's is. */
-  const BASE_SIZE = 520 * MAP_GROWTH;
-  const BUILDING_SIZE = 230 * MAP_GROWTH;
 
   /** Everything the ground's own ray can be tested against (the mesh and the sea). */
   const pickTargets = [];
@@ -320,17 +357,25 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   /** Everything standing on the world takes its height from whichever ground is drawn now. */
   function reseat() {
     const base = baseGroup.position;
-    base.y = heightAt(base.x, base.z) + 4 * MAP_GROWTH;
+    // A ground that arrives after the map opened moves the capital; the eye that is orbiting it moves with it, or
+    // it keeps looking at a spot the hill has since grown over.
+    const wasAt = base.clone();
+    base.y = heightAt(base.x, base.z) + 4 * BUILD_SCALE;
+    const moved = base.clone().sub(wasAt);
+    if (moved.lengthSq() > 0) {
+      camera.position.add(moved);
+      controls.target.add(moved);
+    }
     units.forEach((unit, index) => {
       const mesh = unitsGroup.children[index];
       if (!mesh) return;
-      mesh.position.y = heightAt(mesh.position.x, mesh.position.z) + 4 * MAP_GROWTH;
+      mesh.position.y = heightAt(mesh.position.x, mesh.position.z) + 4 * BUILD_SCALE;
       unit.y = Math.round(mesh.position.y);
     });
     buildings.forEach((entry, index) => {
       const group = buildingsGroup.children[index];
       if (!group) return;
-      group.position.y = heightAt(group.position.x, group.position.z) + 2 * MAP_GROWTH;
+      group.position.y = heightAt(group.position.x, group.position.z) + 2 * BUILD_SCALE;
       entry.y = Math.round(group.position.y);
     });
   }
@@ -384,15 +429,15 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       child.material?.dispose?.();
     }
     const tint = new THREE.Color(SEAT_COLOURS[seat % SEAT_COLOURS.length]);
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(150 * MAP_GROWTH, 170 * MAP_GROWTH, 16 * MAP_GROWTH, 8), new THREE.MeshStandardMaterial({ color: 0x2b3444, roughness: 0.8 }));
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(150 * BUILD_SCALE, 170 * BUILD_SCALE, 16 * BUILD_SCALE, 8), new THREE.MeshStandardMaterial({ color: 0x2b3444, roughness: 0.8 }));
     pad.position.set(0, 8, 0);
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(70 * MAP_GROWTH, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: tint, emissive: tint.clone().multiplyScalar(0.25), roughness: 0.5 }));
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(70 * BUILD_SCALE, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: tint, emissive: tint.clone().multiplyScalar(0.25), roughness: 0.5 }));
     dome.position.set(0, 16, 0);
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(22 * MAP_GROWTH, 34 * MAP_GROWTH, 150 * MAP_GROWTH, 8), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.6 }));
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(22 * BUILD_SCALE, 34 * BUILD_SCALE, 150 * BUILD_SCALE, 8), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.6 }));
     tower.position.set(-70, 75, 60);
-    const mast = new THREE.Mesh(new THREE.ConeGeometry(16 * MAP_GROWTH, 60 * MAP_GROWTH, 6), new THREE.MeshStandardMaterial({ color: tint, emissive: tint.clone().multiplyScalar(0.4) }));
+    const mast = new THREE.Mesh(new THREE.ConeGeometry(16 * BUILD_SCALE, 60 * BUILD_SCALE, 6), new THREE.MeshStandardMaterial({ color: tint, emissive: tint.clone().multiplyScalar(0.4) }));
     mast.position.set(-70, 180, 60);
-    const light = new THREE.PointLight(tint.getHex(), 2.2, 900 * MAP_GROWTH);
+    const light = new THREE.PointLight(tint.getHex(), 2.2, 900 * BUILD_SCALE);
     light.position.set(0, 200, 0);
     baseGroup.add(pad, dome, tower, mast, light);
     baseGroup.position.set(0, 30, 0);
@@ -444,7 +489,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
         group.add(fitTerrain(source, BUILDING_SIZE));
       });
     } else {
-      const marker = new THREE.Mesh(new THREE.BoxGeometry(70 * MAP_GROWTH, 70 * MAP_GROWTH, 70 * MAP_GROWTH), new THREE.MeshStandardMaterial({ color: 0x9fb3c8, roughness: 0.7 }));
+      const marker = new THREE.Mesh(new THREE.BoxGeometry(70 * BUILD_SCALE, 70 * BUILD_SCALE, 70 * BUILD_SCALE), new THREE.MeshStandardMaterial({ color: 0x9fb3c8, roughness: 0.7 }));
       marker.position.y = 35;
       group.add(marker);
     }
@@ -456,11 +501,11 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   function unitMesh(type, seat = 0) {
     const group = new THREE.Group();
     const tint = new THREE.Color(SEAT_COLOURS[seat % SEAT_COLOURS.length]);
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(26 * MAP_GROWTH, 64 * MAP_GROWTH, 4, 8), new THREE.MeshStandardMaterial({ color: tint, emissive: tint.clone().multiplyScalar(0.2), roughness: 0.55 }));
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(26 * BUILD_SCALE, 64 * BUILD_SCALE, 4, 8), new THREE.MeshStandardMaterial({ color: tint, emissive: tint.clone().multiplyScalar(0.2), roughness: 0.55 }));
     body.position.y = 58;
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(9 * MAP_GROWTH, 40 * MAP_GROWTH, 66 * MAP_GROWTH), new THREE.MeshStandardMaterial({ color: 0xdbe4f0, roughness: 0.5 }));
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(9 * BUILD_SCALE, 40 * BUILD_SCALE, 66 * BUILD_SCALE), new THREE.MeshStandardMaterial({ color: 0xdbe4f0, roughness: 0.5 }));
     fin.position.y = 66;
-    const shade = new THREE.Mesh(new THREE.CircleGeometry(34 * MAP_GROWTH, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
+    const shade = new THREE.Mesh(new THREE.CircleGeometry(34 * BUILD_SCALE, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
     shade.rotation.x = -Math.PI / 2;
     shade.position.y = 1.5;
     group.add(body, fin, shade);
@@ -491,7 +536,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   function place(type, point) {
     if (!point) return null;
     const mesh = unitMesh(type, owner);
-    mesh.position.set(point.x, Math.max(point.y, 4 * MAP_GROWTH), point.z);
+    mesh.position.set(point.x, Math.max(point.y, 4 * BUILD_SCALE), point.z);
     unitsGroup.add(mesh);
     const unit = { type, seat: owner, x: Math.round(point.x), y: Math.round(point.y), z: Math.round(point.z) };
     mesh.userData.unit = unit;
@@ -587,7 +632,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       // The capital: where the editor last put it, else the shelf in the middle of the map. Either
       // way it stands *on* the ground, not inside it.
       const home = placed.base ?? { x: 0, z: 0 };
-      baseGroup.position.set(home.x ?? 0, heightAt(home.x ?? 0, home.z ?? 0) + 4 * MAP_GROWTH, home.z ?? 0);
+      baseGroup.position.set(home.x ?? 0, heightAt(home.x ?? 0, home.z ?? 0) + 4 * BUILD_SCALE, home.z ?? 0);
       // The downloaded structure, if the owner has dropped one in: `models/buildings/mainbase.glb`.
       const slot = BUILDING_SLOTS.mainbase;
       if (slot) {
@@ -620,7 +665,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     get baseLocked() { return Boolean(placed.base); },
     addUnit(type, point = null) {
       const spot = point ?? { x: (Math.random() - 0.5) * SCALE * 0.35, y: 40, z: (Math.random() - 0.5) * SCALE * 0.35 };
-      const ground = point ? { ...point, y: heightAt(point.x, point.z) + 4 * MAP_GROWTH } : { ...spot, y: heightAt(spot.x, spot.z) + 4 * MAP_GROWTH };
+      const ground = point ? { ...point, y: heightAt(point.x, point.z) + 4 * BUILD_SCALE } : { ...spot, y: heightAt(spot.x, spot.z) + 4 * BUILD_SCALE };
       return place(type, ground);
     },
     /** Stand the capital (or a later building) at a point — the editor's click. */
@@ -651,6 +696,18 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       };
     },
     groundPoint,
+    /** The capital's own footprint in world units — for a probe: the world grew, the capital did not. */
+    baseBox() {
+      if (!baseGroup.visible || !baseGroup.children.length) return null;
+      const box = new THREE.Box3().setFromObject(baseGroup);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      return {
+        min: box.min.toArray().map((value) => Math.round(value)),
+        max: box.max.toArray().map((value) => Math.round(value)),
+        size: size.toArray().map((value) => Math.round(value)),
+      };
+    },
     /** Is the capital under this pixel? For the click that opens its menu. */
     baseUnder,
     /** Where the eye is — the same reading the other two views give. */
@@ -676,4 +733,3 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
 }
 
 export { PLANET_TYPES };
-
