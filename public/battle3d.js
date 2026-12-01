@@ -753,6 +753,14 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
    * ever name two of them — so the third is the drag.
    */
   let courseAim = null;
+  /**
+   * How far above the fleet's own plane the course is aimed, in units. A mouse ray names two
+   * coordinates; this is the third one the captain holds in his hand — Shift+wheel, PageUp/PageDown,
+   * or a vertical drag all move it, and every click afterwards flies to that height.
+   */
+  let courseLift = 0;
+  /** The pointer's last place on the canvas, so the wheel can re-aim without a move. */
+  let lastPointer = null;
   /** The sector's static collision bodies, rebuilt only when the terrain itself changes. */
   let bodiesCache = [];
   let bodiesKey = '';
@@ -909,6 +917,19 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     courseKey = '';
     courseGroup.visible = false;
     courseFoot.visible = false;
+  }
+
+  /** How far the held altitude may go: the mark still has to be a point in the sector. */
+  function clampLift(value) {
+    const limit = BATTLE.arenaRadius * 0.9;
+    return Math.max(-limit, Math.min(limit, Math.round(value)));
+  }
+
+  /** Aim again from where the pointer last was — what the height handle needs after a change. */
+  function reaim() {
+    if (!battle || battle.kind !== 'sector' || !lastPointer || !marked.size) return;
+    const spot = rawPoint(lastPointer);
+    if (spot) onCoursePoint?.(spot, { aiming: true });
   }
   const models = new Map(); // hull type -> loaded scene
   const planetMeshes = new Map(); // planet type -> meshes from the manifest's planet file
@@ -1823,25 +1844,33 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY);
     const hitPoint = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(plane, hitPoint)) return null;
-    const held = clampArenaPoint(hitPoint);
+    const held = clampArenaPoint({ x: hitPoint.x, y: planeY + courseLift, z: hitPoint.z });
     return { x: Math.round(held.x), y: Math.round(held.y), z: Math.round(held.z) };
+  }
+
+  /** Where the ray meets the fleet's own plane — the two dimensions a mouse can name. */
+  function planePoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const ship = battle?.ships?.find((entry) => entry.id === selectedShip) ?? null;
+    const planeY = ship ? (Number(ship.y) || 0) : 0;
+    const hitPoint = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY), hitPoint)) return null;
+    return { x: Math.round(hitPoint.x), y: planeY, z: Math.round(hitPoint.z) };
   }
 
   /**
    * The same ray, without the arena's own clamp: the course indicator has to be able to point
    * *past* the rim, or "out of range" could never be drawn. The plane is the marked hull's own,
-   * so the dots end exactly where the click will lay the course.
+   * and the course's held altitude is added to it, so the dots end exactly where the click will
+   * lay the course.
    */
   function rawPoint(event) {
-    const rect = canvas.getBoundingClientRect();
-    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointer, camera);
-    const ship = battle?.ships.find((entry) => entry.id === selectedShip) ?? null;
-    const planeY = ship ? (Number(ship.y) || 0) : 0;
-    const hitPoint = new THREE.Vector3();
-    if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY), hitPoint)) return null;
-    return { x: Math.round(hitPoint.x), y: planeY, z: Math.round(hitPoint.z) };
+    const base = planePoint(event);
+    if (!base) return null;
+    return { x: base.x, y: base.y + courseLift, z: base.z };
   }
 
   /**
@@ -1935,7 +1964,7 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
           lastY: event.clientY,
           live: false,
           base: spot,
-          rise: 0,
+          rise: courseLift,
           mark: spot,
         };
         canvas.setPointerCapture?.(event.pointerId);
@@ -2042,6 +2071,7 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   }
   /** Hover is the preview: where a click would send a hull, and what it would cost. */
   canvas.addEventListener('pointermove', (event) => {
+    lastPointer = { clientX: event.clientX, clientY: event.clientY };
     // The aim owns the pointer: the drag's vertical travel lifts or drops the mark, and the
     // console is told the point in three dimensions on every step.
     if (courseAim && event.pointerId === courseAim.pointerId) {
@@ -2055,8 +2085,8 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
         if (courseAim.live) {
           const dy = event.clientY - courseAim.lastY;
           courseAim.lastY = event.clientY;
-          courseAim.rise -= dy * worldPerPixel();
-          const base = rawPoint(event);
+          courseAim.rise = clampLift(courseAim.rise - dy * worldPerPixel());
+          const base = planePoint(event) ?? courseAim.base;
           if (base) courseAim.base = base;
           if (courseAim.base) {
             courseAim.mark = {
@@ -2177,6 +2207,20 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     if (point) showMovePreview(ship, point, battle.ap?.[ship.seat] ?? 0, armed.kind);
     else hidePreview();
   });
+  /**
+   * The height handle. A ray through a flat pane can only name two coordinates, so the third one is
+   * held here: **Shift+wheel** raises or lowers the course while hulls are marked, and the pointer's
+   * next click flies to that altitude. Plain wheel is still the zoom — the modifier is the whole
+   * difference, and it is taken in the capture phase so the camera never sees it.
+   */
+  canvas.addEventListener('wheel', (event) => {
+    if (!battle || battle.kind !== 'sector' || !marked.size || !event.shiftKey) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const step = Math.max(150, worldPerPixel() * 140) * (event.deltaY < 0 ? 1 : -1);
+    courseLift = clampLift(courseLift + step);
+    reaim();
+  }, { capture: true, passive: false });
   canvas.addEventListener('pointerleave', () => {
     hidePreview();
     hideCourse();
@@ -2199,6 +2243,8 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
       courseAim = null;
       canvas.releasePointerCapture?.(event.pointerId);
       if (aim.live && aim.mark) {
+        // The height the captain dragged to is *held*: the next plain click flies to it too.
+        courseLift = clampLift(aim.rise);
         onGround?.({
           x: Math.round(aim.mark.x),
           y: Math.round(aim.mark.y),
@@ -2516,6 +2562,17 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
     /** The course indicator: dots from the fleet to the mark, red when the rule would refuse it. */
     showCourse,
     hideCourse,
+    /** The held altitude of a course, and the handle the console's keys turn. */
+    lift(delta = 0) {
+      if (delta) {
+        courseLift = clampLift(courseLift + delta);
+        reaim();
+      }
+      return courseLift;
+    },
+    resetLift() {
+      courseLift = 0;
+    },
     /** Hold a fleet where it is drawn, and let go once the server has caught up with it. */
     pin: pinFleet,
     unpin() {
@@ -2530,6 +2587,7 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
         to: courseRing.position.toArray().map((value) => Math.round(value)),
         foot: courseFoot.visible,
         aiming: Boolean(courseAim?.live),
+        lift: courseLift,
       };
     },
     /** Where every drawn hull sits right now, parked or flying — for the console probe. */

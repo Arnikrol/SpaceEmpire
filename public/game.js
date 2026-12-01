@@ -1245,7 +1245,7 @@ function renderBattle() {
     // The standing instruction is teaching, not feedback: it goes up once when the sector opens
     // and never again, or every "Course laid" the captain earns would be wiped by the next paint.
     if (!ui.sectorHint) {
-      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull (or box-mark several), then click where it should fly — or steer with the arrows and Enter. Close returns to the galaxy.');
+      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Close returns to the galaxy.');
       ui.sectorHint = true;
     }
     return;
@@ -1466,7 +1466,9 @@ function sectorScene(state, systemId) {
       const angle = (slot / Math.max(1, here.length * 2)) * Math.PI * 2 + seat;
       const radius = worldRadius * 1.35 + (slot % 3) * 70 * SECTOR_SCALE;
       const ringX = Math.round(Math.cos(angle) * radius);
-      const ringY = Math.round((slot % 2) * 40 * SECTOR_SCALE - 20 * SECTOR_SCALE);
+      // A hull orbits a world, it does not float on it: the berths sit on a shell, at heights a
+      // third of the world's radius apart, so a sector reads as three-dimensional at a glance.
+      const ringY = Math.round(((slot % 5) - 2) * 0.28 * worldRadius + ((seat % 3) - 1) * 0.08 * worldRadius);
       const ringZ = Math.round(Math.sin(angle) * radius);
       // Out of combat a fleet sits where it was sent, and glides there over the turns its
       // course costs — the same flight model as a fight, with nothing to shoot at the end.
@@ -1521,6 +1523,7 @@ $('battle-close').addEventListener('click', () => {
   ui.sectorHint = false;
   ui.skill = null;
   battleView?.hideCourse(true);
+  battleView?.resetLift();
   render();
 });
 
@@ -1562,6 +1565,17 @@ window.addEventListener('keydown', (event) => {
   // Enter flies it through the same station order the mouse uses, Escape puts the director away.
   const steering = !typing && game?.state && !game.state.battle && ui.sector;
   if (steering) {
+    // The height handle: PageUp and PageDown lift or drop the course out of the fleet's plane, so a
+    // click can name a point anywhere in the sector — up, down, or behind and above.
+    if (event.key === 'PageUp' || event.key === 'PageDown') {
+      if (!battleView) return;
+      const step = (event.key === 'PageUp' ? 1 : -1) * Math.max(300, Math.round(BATTLE.arenaRadius / 28));
+      const lift = battleView.lift(step);
+      const fleet = markedFleet(game.state);
+      setHint(`${fleet ? `${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : 'No fleet picked'} · course ${lift >= 0 ? '+' : ''}${lift.toLocaleString('en-US')} u ${lift >= 0 ? 'above' : 'below'} the fleet's plane — click (or Enter) to fly it.`);
+      event.preventDefault();
+      return;
+    }
     const aimed = () => {
       // The marked hull names its fleet, so the arrows steer whatever the captain just clicked.
       const fleet = markedFleet(game.state);
@@ -1569,9 +1583,10 @@ window.addEventListener('keydown', (event) => {
       return { fleet, point: stationMark(coursePoint(anchor, ui.courseYaw ?? 0, ui.coursePitch ?? 0, ui.courseDistance ?? 14000)) };
     };
     const say = (extra = '') => {
-      const { fleet, point } = aimed();
+      const { fleet, point } = aimedPoint();
       const yaw = Math.round((((ui.courseYaw ?? 0) * 180) / Math.PI + 360) % 360);
       const pitch = Math.round(((ui.coursePitch ?? 0) * 180) / Math.PI);
+      const lift = battleView?.lift() ?? 0;
       // The director draws its course the same way the pointer does, so the captain can see the
       // line and its range while steering rather than only after Enter.
       if (fleet) {
@@ -1580,7 +1595,14 @@ window.addEventListener('keydown', (event) => {
       } else {
         battleView?.hideCourse();
       }
-      setHint(`${fleet ? `${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : 'No fleet picked'} · course ${yaw}° ${pitch >= 0 ? '+' : ''}${pitch}° ${(ui.courseDistance ?? 14000) / 1000}k u → ${Math.round(point.x)}, ${Math.round(point.y)}, ${Math.round(point.z)} — Enter flies it, [ ] distance, arrows steer.${extra}`);
+      const height = lift ? ` · held ${lift >= 0 ? '+' : ''}${lift.toLocaleString('en-US')} u` : '';
+      setHint(`${fleet ? `${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : 'No fleet picked'} · course ${yaw}° ${pitch >= 0 ? '+' : ''}${pitch}° ${(ui.courseDistance ?? 14000) / 1000}k u → ${Math.round(point.x)}, ${Math.round(point.y)}, ${Math.round(point.z)}${height} — Enter flies it, [ ] distance, arrows steer, PgUp/PgDn height.${extra}`);
+    };
+    /** The director's mark, with the held altitude applied: a course is a point in space. */
+    const aimedPoint = () => {
+      const { fleet, point } = aimed();
+      const lift = battleView?.lift() ?? 0;
+      return { fleet, point: { x: point.x, y: Math.round(point.y + lift), z: point.z } };
     };
     const step = { ArrowLeft: ['yaw', -Math.PI / 18], ArrowRight: ['yaw', Math.PI / 18], ArrowUp: ['pitch', Math.PI / 24], ArrowDown: ['pitch', -Math.PI / 24] }[event.key];
     if (step) {
@@ -1599,7 +1621,8 @@ window.addEventListener('keydown', (event) => {
       return;
     }
     if (event.key === 'Enter') {
-      const { fleet, point } = aimed();
+      const { fleet, point: aimed3d } = aimedPoint();
+      const point = aimed3d;
       const problem = !fleet ? 'Pick a fleet in the panel first.' : stationProblem(game.state, game.seat, { fleet: fleet.id, to: point });
       if (problem) { setHint(problem); return; }
       ui.orders.station = [...(ui.orders.station ?? []), { fleet: fleet.id, to: point }];
@@ -1656,6 +1679,7 @@ window.addEventListener('keydown', (event) => {
   ui.sectorHint = false;
   ui.skill = null;
   battleView?.hideCourse(true);
+  battleView?.resetLift();
   render();
 });
 
@@ -2075,6 +2099,7 @@ function boot() {
         setHint(`Destination ${systemOf(game.state, systemId)?.name ?? systemId} — Fly prices the route.`);
       } else {
         ui.sector = true;
+        battleView?.resetLift();
       }
       ui.ship = null;
       ui.marked = [];

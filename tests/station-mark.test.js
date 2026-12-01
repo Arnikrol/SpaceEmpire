@@ -42,3 +42,12 @@ test('a mark past the rim is out of range, and one on the rim is not', () => {
     /outside the sector/,
   );
 });
+
+test('a course straight up or straight down is a legal course: space has three dimensions', () => {
+  const state = newGame({ seed: 3, seats: ['Me', 'Rival'], human: [true, false] });
+  const fleet = state.fleets.find((entry) => entry.seat === 0 && entry.ships.length);
+  // Over the world, far above the plane and directly under it: both are points in the sector.
+  for (const to of [{ x: 0, y: 40000, z: 0 }, { x: 0, y: -32000, z: 0 }, { x: 12000, y: 30000, z: 0 }]) {
+    assert.equal(stationProblem(state, 0, { fleet: fleet.id, to }), null, `a mark at ${JSON.stringify(to)} flies`);
+  }
+});
