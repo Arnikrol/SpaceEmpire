@@ -95,13 +95,17 @@ const CELLS = TERRAIN.cells;
 export const MAP_GROWTH = 1_000;
 
 /**
- * The unit the things standing on the ground are measured in — **fifty**, the size they had on the 300 000-unit
- * world, before the last twenty-times growth. It is deliberately not `MAP_GROWTH`: while a capital grew with the
- * map it kept 8.7% of the world whatever the world was, so a bigger planet was a bigger capital and the room
- * between towns never changed. Pinned here, a base stays 26 000 units across on a 6 000 000-unit planet — four
- * hundred times the room it used to have — which is what a bigger map is for.
+ * The unit the things standing on the ground are measured in — **two hundred**, four times the fifty they were
+ * when the world was six million units across. The rule below still holds in spirit (a capital is a fixed size, not
+ * a share of the world), but at sixty million units the old fifty put a capital at a twentieth of a per cent of the
+ * map: the owner's own words were *"none of the units have actual 3d models"* — they were there, ten pixels wide,
+ * from any camera that showed more than one town. Four times bigger keeps a capital the share of the frame it had on
+ * the old world, and the world still holds two and a half times the room between towns it used to.
+ *
+ * What stands *on* the world still does not use `MAP_GROWTH`. The owner's rule (2026-12-01): *"odetnij rozmiar bazy od
+ * map groths żadne budynki niepowinny być z tym powiązane"*.
  */
-export const BUILD_SCALE = 50;
+export const BUILD_SCALE = 200;
 
 /** How big a capital's footprint is on the ground, and how big any other building's is. */
 export const BASE_SIZE = 520 * BUILD_SCALE;
@@ -115,14 +119,94 @@ export const BUILDING_SIZE = 230 * BUILD_SCALE;
 export const HULL_GROUND = 5_000;
 const ORBIT_HULL = 9_000;
 const ORBIT_HEIGHT = 90_000;
-/** A ground unit is a vehicle on the map, not a monument: a tank reads at a fifth of a building. */
-export const UNIT_SIZE = 46 * BUILD_SCALE;
+/**
+ * A ground unit is a vehicle on the map, not a monument — but it has to *read* as one. At `46 * BUILD_SCALE`
+ * (2 300 units) a tank on the sixty-million-unit world the owner has now is six pixels at the town shot, which is
+ * why he reported that *"none of the units have actual 3d models"*: they were there and invisible. Three times the
+ * footprint and the Abrams is legible beside its capital, which is still a quarter of a capital's width.
+ */
+export const UNIT_SIZE = 46 * BUILD_SCALE * 3;
 
 /**
  * How far the opening shot reaches, in map units — the same framing the first pass had on its 6 000
  * unit map (`SCALE * 0.98`), measured in the bigger units.
  */
-const OPEN_REACH = SCALE * 0.98;
+const OPEN_REACH = SCALE * 0.012;
+
+/**
+ * The golden ground: the one terrain every planet is drawn from, and the tile map painted on it.
+ *
+ * The owner, 2026-12-01: *"all maps should look similar to draa thats the bbest looking so far"* and then
+ * *"none of the units have actual 3d models nor does this map look like the one i told you to use"*. The surface
+ * used to be the downloaded diorama art — a bath toy stretched over sixty million units — so the authored ground
+ * (heights from `models/maps/golden.json`, colours from `<system>-surface.json`) is what the world is built from
+ * now, and the diorama only stands in when no golden ground has been captured.
+ *
+ * The opening shot followed the world's size, which at sixty million units framed the whole planet and left the
+ * capital a sub-pixel speck — `OPEN_REACH` is a region now, so the base and the army are in frame when the world
+ * opens.
+ */
+const worldGround = { heights: null, resolution: 0, seaLevel: 0.26, tiles: null, width: 0, height: 0, golden: null, forSystem: null };
+
+/** The same ten tiles the editor paints with (`TILE_PALETTE`, one-based gids), as the colours the ground takes. */
+const TILE_COLOURS = Object.freeze({
+  1: '#6f8f4a', 2: '#4e7a35', 3: '#c9ae6a', 4: '#7a7d82', 5: '#55585e',
+  6: '#2f5f8f', 7: '#a9c6d8', 8: '#a3411f', 9: '#4a4038', 10: '#9a8f7a',
+});
+
+/** A height grid as the golden source stores it: sixteen bits a sample, base64. */
+function decodeGoldenHeights(base64) {
+  try {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    const heights = new Float32Array(bytes.length / 2);
+    for (let index = 0; index < heights.length; index += 1) {
+      heights[index] = (bytes[index * 2] | (bytes[index * 2 + 1] << 8)) / 65_535;
+    }
+    return heights;
+  } catch {
+    return null;
+  }
+}
+
+/** The tile a point of the map is painted with, or 0 where nothing is painted. */
+function tileGidAt(u, v) {
+  const { tiles, width, height } = worldGround;
+  if (!tiles?.length || !width || !height) return 0;
+  const x = Math.min(width - 1, Math.max(0, Math.floor(u * width)));
+  const z = Math.min(height - 1, Math.max(0, Math.floor(v * height)));
+  return tiles[z * width + x] ?? 0;
+}
+
+/**
+ * Read the world's own ground: the golden heights (fetched once a session) and the planet's tile map. Returns
+ * whether there is a golden ground to build from, which is what decides if the diorama art is used at all.
+ */
+async function loadWorldGround(systemId) {
+  if (!systemId) return false;
+  const [mapAnswer, goldenAnswer] = await Promise.all([
+    fetch(`models/maps/${systemId}-surface.json`).then((res) => (res.ok ? res.json() : null)).catch(() => null),
+    worldGround.golden
+      ? Promise.resolve({ golden: worldGround.golden })
+      : fetch('api/dev/golden').then((res) => (res.ok ? res.json() : null)).catch(() => null),
+  ]);
+  const golden = goldenAnswer?.golden ?? null;
+  if (golden?.terrain?.heights) {
+    worldGround.golden = golden;
+    worldGround.heights = decodeGoldenHeights(golden.terrain.heights);
+    worldGround.resolution = Number(golden.terrain.params?.resolution) || Math.round(Math.sqrt(worldGround.heights?.length ?? 0)) - 1;
+    worldGround.seaLevel = Number(golden.terrain.seaLevel ?? golden.terrain.params?.seaLevel ?? golden.terrain.look?.seaLevel ?? 0.26);
+  }
+  const map = mapAnswer?.map ?? mapAnswer ?? null;
+  if (map?.layers?.[0]?.data?.length) {
+    worldGround.tiles = map.layers[0].data;
+    worldGround.width = map.width;
+    worldGround.height = map.height;
+  }
+  worldGround.forSystem = systemId;
+  return Boolean(worldGround.heights?.length);
+}
 
 /** A small deterministic noise: value noise on a hashed lattice, three octaves. */
 function makeNoise(seed) {
@@ -358,6 +442,10 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       child.material?.dispose?.();
     }
     pickTargets.length = 0;
+    if (worldGround.heights?.length) {
+      buildGroundFromWorld();
+      return;
+    }
     const heights = heightField(seed);
     const geometry = new THREE.PlaneGeometry(SCALE, SCALE, CELLS, CELLS);
     geometry.rotateX(-Math.PI / 2);
@@ -405,12 +493,66 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   }
 
   /**
+   * The ground the owner authored, at world scale: the golden heights lifted by five per cent of the span, every
+   * vertex painted with the tile the planet's map puts there, and the sea at the water line. Same contract as the
+   * procedural ground — one geometry, vertex colours, pushed onto `pickTargets` — so `heightAt` and the pointer
+   * keep working, and the capital stands on the ground it was placed on.
+   */
+  function buildGroundFromWorld() {
+    const { heights, resolution, seaLevel } = worldGround;
+    const stride = resolution + 1;
+    const relief = SCALE * 0.05;
+    const geometry = new THREE.PlaneGeometry(SCALE, SCALE, resolution, resolution);
+    geometry.rotateX(-Math.PI / 2);
+    const position = geometry.attributes.position;
+    const colours = new Float32Array(position.count * 3);
+    const colour = new THREE.Color();
+    for (let index = 0; index < position.count; index += 1) {
+      const sample = heights[index] ?? seaLevel;
+      position.setY(index, (sample - seaLevel) * relief);
+      const ix = index % stride;
+      const iy = Math.floor(index / stride);
+      const gid = tileGidAt(ix / resolution, iy / resolution);
+      colour.set(TILE_COLOURS[gid] ?? TILE_COLOURS[1]);
+      // A touch of shading by height, so a plain still reads as ground rather than a printed sheet.
+      const rise = Math.min(1, Math.max(0, (sample - seaLevel) / 0.35));
+      colour.multiplyScalar(0.82 + rise * 0.28);
+      colours[index * 3] = colour.r;
+      colours[index * 3 + 1] = colour.g;
+      colours[index * 3 + 2] = colour.b;
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    geometry.computeVertexNormals();
+    terrain = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 }));
+    terrain.name = 'ground';
+    ground.add(terrain);
+    pickTargets.push(terrain);
+
+    const seaGeometry = new THREE.PlaneGeometry(SCALE, SCALE);
+    seaGeometry.rotateX(-Math.PI / 2);
+    water = new THREE.Mesh(seaGeometry, new THREE.MeshStandardMaterial({
+      color: 0x1d5c86, transparent: true, opacity: 0.55, roughness: 0.25, metalness: 0.3,
+    }));
+    water.position.y = 0;
+    water.name = 'sea';
+    ground.add(water);
+    pickTargets.push(water);
+
+    grid = new THREE.GridHelper(SCALE, 32, 0x24384e, 0x16263a);
+    grid.position.y = relief * 0.004;
+    ground.add(grid);
+  }
+
+  /**
    * A downloaded ground takes over from the procedural one: `models/terrains/<type>.glb`, fitted to
    * the same six thousand units and dropped so its lowest point sits on y = 0. The height field and
    * its sea step aside — the art brings its own — and the ground ray now tests the art, so placing a
    * hull still lands it on the terrain under the pointer.
    */
   function applyTerrainArt(source, slot = null, table = overrides) {
+    // The golden ground wins: it *is* the map the owner painted, and a diorama stretched over sixty million
+    // units is the bath toy he asked to be rid of. The art stands in only when no golden ground was captured.
+    if (worldGround.heights?.length) return;
     if (art) {
       ground.remove(art);
       art = null;
@@ -1024,7 +1166,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       touched = false;
       owner = seat;
       armed = null;
-      placed.base = base ? { ...base } : null;
+      // The capital's spot comes from the room when the caller does not hand one over: a reload must not lose the
+      // base, and the opening shot must find it.
+      placed.base = base ? { ...base } : system?.baseSpot ? { ...system.baseSpot } : null;
       lastWorld = { system, extras: { ground: army, built, hostiles, bombarded } };
       // A world's editor is its own: nothing placed on the last world follows us here.
       for (const group of [unitsGroup, buildingsGroup]) {
@@ -1048,8 +1192,20 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
         art = null;
       }
       requestTerrainArt(system?.type ?? 'terran', `${system?.id ?? ''}|${system?.type ?? ''}`);
-      // The capital: where the editor last put it, else the shelf in the middle of the map. Either
-      // way it stands *on* the ground, not inside it.
+      // The ground the owner authored replaces whatever is up, the moment it arrives: the golden height map and
+      // this planet's own tile map. Everything standing is re-seated on it, and the shot is taken again.
+      loadWorldGround(system?.id).then((ready) => {
+        if (!ready || !open || lastWorld.system?.id !== system?.id) return;
+        if (art) {
+          ground.remove(art);
+          art = null;
+        }
+        buildGround(seed);
+        const spot = placed.base ?? { x: 0, z: 0 };
+        baseGroup.position.set(spot.x ?? 0, heightAt(spot.x ?? 0, spot.z ?? 0) + 4 * BUILD_SCALE, spot.z ?? 0);
+        layoutWorld(system, lastWorld.extras);
+        openingShot();
+      });
       const home = placed.base ?? { x: 0, z: 0 };
       baseGroup.position.set(home.x ?? 0, heightAt(home.x ?? 0, home.z ?? 0) + 4 * BUILD_SCALE, home.z ?? 0);
       // The downloaded structure, if the owner has dropped one in: `models/buildings/mainbase.glb`.

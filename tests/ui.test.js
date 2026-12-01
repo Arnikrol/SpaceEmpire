@@ -53,14 +53,15 @@ test('the planet is its own 3D map, with an editor palette', () => {
   assert.match(planet, /export const MAP_GROWTH = 1_000/, 'a thousand: fifty from the first pass, twenty from the second');
   // The owner's rule (2026-12-01): *"odetnij rozmiar bazy od map groths żadne budynki niepowinny być z tym
   // powiązane"* — the world grows, what stands on it does not, or the room between towns never changes.
-  assert.match(planet, /export const BUILD_SCALE = 50/, 'the things on the ground keep the size they had before the last growth');
+  assert.match(planet, /export const BUILD_SCALE = 200/, 'the things on the ground are measured by their own unit, four times what the old world needed');
   assert.match(planet, /export const BASE_SIZE = 520 \* BUILD_SCALE/, 'the capital is measured in build units, not in map growth');
   assert.match(planet, /export const BUILDING_SIZE = 230 \* BUILD_SCALE/, 'and so is every other building');
   assert.doesNotMatch(planet, /(BASE_SIZE|BUILDING_SIZE) = \d+ \* MAP_GROWTH/, 'no building is tied to the map growth');
   assert.doesNotMatch(planet, /Geometry\([^)]*MAP_GROWTH/, 'no mesh standing on the ground is measured in map units');
   assert.match(planet, /controls\.minDistance = 300;/, 'the eye may come down to a 26 000-unit capital');
   assert.match(planet, /controls\.addEventListener\('end'/, 'and the orbit point steps back onto the ground when a zoom ends');
-  assert.match(planet, /const OPEN_REACH = SCALE \* 0\.98/, 'the opening shot keeps the first pass framing, in the bigger units');
+  assert.match(planet, /const OPEN_REACH = SCALE \* 0\.012/, 'the opening shot frames a town, so the models are in frame when the world opens');
+  assert.match(planet, /export const UNIT_SIZE = 46 \* BUILD_SCALE \* 3/, 'a unit is three times its old footprint: at the old size it was a six-pixel speck');
   assert.match(planet, /logarithmicDepthBuffer: true/, 'a six-million-unit ground needs the logarithmic depth buffer');
   assert.match(planet, /PerspectiveCamera\(48, 1, 100, SCALE \* 6\.7\)/, 'the far plane follows the world, so the whole planet is in reach');
   assert.match(planet, /300_000 \/ SCALE/, 'and a fog density that scales the other way, or the horizon vanishes');
