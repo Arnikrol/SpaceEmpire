@@ -2417,8 +2417,19 @@ function baseCard(system) {
   const shieldLine = colonyShieldMax(system)
     ? `<p class="note">Colony shield <b>${colonyShieldOf(system)}/${colonyShieldMax(system)}</b> · ground defence <b>${groundDefence(system) + militiaOf(system)}</b> · army <b>${(system.ground ?? []).length}</b>${ui.orders.divert ? ' · power diverted to the shields' : ''}</p>`
     : '';
+  // Every unit on the world reads as its own card: what it is, what it hits with, and what it is for.
+  const army = (system.ground ?? []).length
+    ? '<h4>Ground army</h4>'
+      + '<ul class="ground-list">'
+      + system.ground.map((unit) => {
+        const kind = GROUND[unit.key] ?? { label: unit.key, hp: 0, attack: 0, desc: '' };
+        return `<li title="${kind.desc}"><span>${kind.label}</span><b>${Math.round(unit.hp ?? 0)}/${kind.hp} hp · ${kind.attack} atk</b></li>`;
+      }).join('')
+      + '</ul>'
+    : '';
   card.innerHTML = `<h3>Main base</h3><p class="note">${check.ok ? `Ready for ${check.next.name}.` : (check.why ?? '')}</p>`
     + shieldLine
+    + army
     + `<h4>Yard queue · ${colony.left}/${colony.total} colony action${colony.total === 1 ? '' : 's'}</h4>`;
   const queue = document.createElement('ol');
   queue.className = 'queue';

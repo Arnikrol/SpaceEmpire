@@ -142,6 +142,21 @@ body.panels-away #left { transform: translateX(-101%); }
 .base-card { margin-top: 10px; }
 .base-card h3 { margin: 6px 0 4px; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--teal); }
 .base-card h4 { margin: 10px 0 4px; font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); }
+/* The ground army reads as a row of little cards: name on the left, what it hits with on the right. */
+.ground-list { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; }
+.ground-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-soft);
+  border-left: 2px solid var(--teal);
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(79, 209, 197, 0.08), rgba(11, 21, 38, 0.9));
+  font-size: 11px;
+  }
+.ground-list li b { color: var(--ink); font-weight: 400; font-size: 10px; letter-spacing: 0.04em; }
 .dim { color: var(--dim); }
 
 /* The planet map: the same glass over the ground, with the palette down one side. It carries the
