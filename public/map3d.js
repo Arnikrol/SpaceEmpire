@@ -48,10 +48,13 @@ export function createStarMap({ canvas, container, onPick }) {
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.07;
-  controls.minDistance = 120;
+  controls.minDistance = 40;
   controls.maxDistance = 3120;
   controls.rotateSpeed = 0.55;
   controls.zoomSpeed = 0.8;
+  // The wheel dollies toward the pointer: a wheel over a world is a look at *that* world, which
+  // is how a map of twenty-six of them is read.
+  controls.zoomToCursor = true;
   controls.target.set(0, 0, 0);
 
   scene.add(new THREE.AmbientLight(0x8899bb, 0.9));

@@ -372,7 +372,19 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.09;
-  controls.minDistance = 90 * SECTOR_SCALE;
+  // The wheel dollies **toward the pointer**, not toward the scene's middle: a sector is framed
+  // on its world, and a fleet orbits tens of thousands of units out — zooming at a hull used to
+  // pull the eye toward the world and leave the fleet the same size on the glass. Now the wheel
+  // walks the target to whatever it is pointed at.
+  controls.zoomToCursor = true;
+  // And it goes close enough to read the hull: one fighter is 840 u long, so 30 x the ruler puts
+  // the eye inside its own length and a whole squadron fills the frame (it was 90, three fighter
+  // lengths away with no way nearer).
+  controls.minDistance = 30 * SECTOR_SCALE;
+  // A wheel notch dollies 1.8 x further than the arena's 1: the sector spans 570 000 u and a hull
+  // is 840, so the range a captain crosses with the wheel is enormous, and the arena's pace made
+  // the fleet feel unreachable.
+  controls.zoomSpeed = 1.8;
   // The wheel reaches four times farther out than the arena's 3 000: a shot fitted to a full
   // fleet of the twenty-times sector asks for about three and a half radii (167 000 u for eleven
   // capitals), and OrbitControls clamps every fitted shot to this ceiling just like a wheel dolly.
@@ -2091,6 +2103,10 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   }
 
   let downAt = null;
+  /** The last left press: a second one on the same spot is a double click, which looks at a hull. */
+  let lastPress = null;
+  /** Set when a press is the second half of a double click, so its release neither marks nor flies. */
+  let doubleClick = false;
   /**
    * Set while the pointer is dragging a rubber band, in canvas pixels. The band is the **left**
    * button's: press, hold, and a square grows out of the press that marks every own hull inside.
@@ -2140,9 +2156,53 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     }
   }
 
+  /**
+   * Put the eye on a hull — the whole fleet it belongs to in a sector, the hull itself in a
+   * battle. A sector is framed on its board, so a fleet is a handful of pixels in a shot that
+   * also holds 570 000 u of sky; this is the one gesture that says "this, closely".
+   */
+  function lookAtHull(clientX, clientY) {
+    if (!battle) return false;
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    // A double click arrives after the first click's repaint, which may have rebuilt the hulls:
+    // their world matrices are stale until the next frame, and a stale matrix puts every hit
+    // sphere at the origin — the ray then misses a hull that is plainly on the glass.
+    scene.updateMatrixWorld(true);
+    const hits = raycaster.intersectObjects([...nodes.values()].map((node) => node.hit), false);
+    const ship = hits[0] ? battle.ships.find((entry) => entry.id === hits[0].object.userData.shipId) : null;
+    if (!ship) return false;
+    const fleetId = String(ship.id).split('-')[0];
+    const ids = battle.kind === 'sector'
+      ? battle.ships.filter((entry) => String(entry.id).split('-')[0] === fleetId).map((entry) => entry.id)
+      : [ship.id];
+    // The captain asked for this shot: a repaint must not take it back.
+    orbited = true;
+    frameShot(ids.length ? ids : [ship.id], SHOT_DIRECTION);
+    return true;
+  }
+
   canvas.addEventListener('pointerdown', (event) => {
     // Chrome starts its own autoscroll on a middle press, and the drag that follows must be ours.
     if (event.button === 1) event.preventDefault();
+    // A second press on the same spot is a double click: the eye goes to the hull under it. It is
+    // caught here, before a band or a course can own the press — otherwise the second half of a
+    // double click would mark a hull and then fly the fleet to it.
+    const now = performance.now();
+    if (event.button === 0 && lastPress
+      && now - lastPress.time < 600
+      && Math.hypot(event.clientX - lastPress.x, event.clientY - lastPress.y) < 10) {
+      lastPress = null;
+      doubleClick = true;
+      band = null;
+      courseAim = null;
+      courseDrag = null;
+      panDrag = null;
+      return;
+    }
+    lastPress = event.button === 0 ? { time: now, x: event.clientX, y: event.clientY } : null;
     downAt = { x: event.clientX, y: event.clientY, button: event.button };
     panDrag = null;
     if (event.button !== 0 && event.button !== 1) return;
@@ -2425,7 +2485,18 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     hidePreview();
     hideCourse();
   });
+  /**
+   * A double click looks at a hull: the eye goes to the fleet it belongs to in a sector, or to
+   * the hull in a battle. A sector is framed on its whole board — 570 000 u of sky — so a fleet
+   * is a few pixels in it, and the wheel, however fast, is the wrong tool for "show me *this*".
+   */
+  canvas.addEventListener('dblclick', (event) => {
+    if (!battle || busy) return;
+    lookAtHull(event.clientX, event.clientY);
+  });
+
   canvas.addEventListener('pointercancel', (event) => {
+    doubleClick = false;
     if (panDrag?.pointerId === event.pointerId) panDrag = null;
     if (courseDrag?.pointerId === event.pointerId) courseDrag = null;
     if (courseAim?.pointerId === event.pointerId) courseAim = null;
@@ -2436,6 +2507,13 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   });
 
   canvas.addEventListener('pointerup', (event) => {
+    // The second half of a double click: swallow it, so it neither marks nor flies. The eye is
+    // moved by the `dblclick` listener below, which the browser fires after both clicks.
+    if (doubleClick) {
+      doubleClick = false;
+      downAt = null;
+      return;
+    }
     // A sector aim releases its mark in three dimensions; a press that never moved is the click
     // it always was, and falls through to the ordinary path below.
     if (courseAim && event.pointerId === courseAim.pointerId) {
