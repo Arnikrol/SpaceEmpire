@@ -180,6 +180,16 @@ ground is drawn, including a terrain that arrives after the map opened. Units on
 act yet — this is the editor's first pass. Camera: right-drag orbits, middle-drag pans, the
 wheel zooms, exactly as in a sector.
 
+**A world with no base opens on its colony ship's menu.** The hull that settles a world is broken up
+into its base, so the surface is where that happens: the right-hand panel says what the hull becomes
+(60 alloys of work and 18 metals, straight out of `BUILDINGS.mainbase`), how many actions it has, and
+offers the one landing it will ever have. The landing is the same order the sector's Land button
+writes, and the same click arms the ground for the base's spot — so a captain dives, lands, picks the
+spot, and **ends the turn without climbing back out**: the footer stays on the glass over the planet
+map, and when the turn resolves the HUD, the palette and the panel turn into the base's own card under
+his eyes. The BUILD row cannot invent a capital: its `Main base` chip is disabled until the world
+holds one, and then only gives it a spot.
+
 `Terrains` in that toolbar opens the **terrain workbench** (`terrain-editor.html`, a dev page, not
 part of the game): every ground the manifest names — nine files and the capital — drawn one at a
 time by the *same* `fitTerrain` the planet map uses, with `Check all` walking the whole list and

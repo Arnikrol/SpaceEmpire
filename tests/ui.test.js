@@ -179,6 +179,27 @@ test('the wheel switches maps: the far stop leaves the planet, the near stop ope
   assert.match(styles, /\.battle\.sector #battle-close \{ display: none; \}/, 'a sector hides the fight\'s way out');
 });
 
+test('the planet has the colony ship’s menu, and that is how a base is founded', () => {
+  const game = readFileSync(new URL('../public/game.js', import.meta.url), 'utf8');
+  const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  // The owner, 2026-12-01: *"i think we are missing colony ship menu to create a base on the planet"* — the
+  // surface is where the base stands, so the one landing a colony ship has is offered there.
+  assert.match(game, /function colonyHere\(system\)/, 'the surface looks for the hull that can settle the world');
+  assert.match(game, /function colonyCard\(system\)/, 'and draws its menu');
+  assert.match(game, /const base = BUILDINGS\.mainbase;/, 'quoting the base’s price out of the rules');
+  assert.match(game, /body\.append\(colonyCard\(system\)\);/, 'a world with no base gets that menu');
+  assert.doesNotMatch(game, /This world has no main base: land a colony ship here/, 'the dead-end note is gone');
+  assert.match(game, /queueColonize\(\);/, 'the landing is the same order the sector writes');
+  assert.match(game, /planet\?\.arm\('building:mainbase'\);/, 'and the landing arms the ground for the base’s spot');
+  assert.match(game, /colonyHere\(system\)\) openBasePanel\(\);/, 'the surface opens on that menu');
+  assert.match(game, /function refreshPlanetHud\(/, 'the surface’s own HUD follows the turn');
+  assert.match(game, /colony \? 'colony ship in orbit' : 'no base'/, 'and says a hull is waiting');
+  assert.match(game, /if \(planet\?\.isOpen\) \{\r?\n\s+refreshPlanetHud\(\);/, 'a turn spent on the ground raises its base under the captain’s eyes');
+  assert.match(index, /id="planet-panel-title"/, 'the panel names what it holds');
+  // The capital is not a prop: the chip only gives a standing base its spot.
+  assert.match(game, /building\.key === 'mainbase' && !holdsBase/, 'the palette cannot invent a base');
+});
+
 test('the terrain workbench draws every ground the way the planet map does', () => {
   const page = readFileSync(new URL('../public/terrain-editor.html', import.meta.url), 'utf8');
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');

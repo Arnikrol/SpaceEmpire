@@ -144,7 +144,10 @@ body.panels-away #left { transform: translateX(-101%); }
    and the stage/canvas fill it absolutely, so the drawing buffer can never outgrow the window. */
 #planet-view.battle {
   position: fixed;
-  inset: 56px 0 0 0;
+/* The page is 56 px of top bar, the glass, and 96 px of log and End turn: the planet map is a game
+   map, so the game's clock stays on the glass — a captain lands a hull down here and still ends the
+   turn without climbing back out to the sector. */
+inset: 56px 0 96px 0;
   display: block;
   z-index: 30;
   background: #060a12;

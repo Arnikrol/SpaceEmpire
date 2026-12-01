@@ -1025,3 +1025,45 @@ zero, and the door wants `!disc.inside`. A dive from outside is untouched, and t
 until a captain actually dives: in a live room the sector sat at share 0.002 / away 752 886 with the
 planet closed across eight samples, and the same room's dive still opened the surface at share 0.605
 (away 42 237 → 37 808; 0.499 on the notch before).
+
+## The colony ship's menu is on the ground (2026-12-01)
+
+The owner, looking at a freshly settled world: *"i think we are missing colony ship menu to create a base
+on the planet"*. He was right two ways: the surface's right-hand panel said *"land a colony ship here,
+then its menu opens"* and offered no way to do it, and the turn's clock (`End turn`) was covered by the
+planet view, so a captain who dived down could not end the turn he had just spent landing a hull.
+
+**The menu.** `openBasePanel()` no longer writes a dead-end note: a world with no base gets
+`colonyCard(system)` — the seat's colony ship parked over it (`colonyHere`), the price of what it becomes
+read straight out of `BUILDINGS.mainbase` (*"its 60 alloys of work and 18 metals become the main base"*),
+the hull's remaining actions, and the one landing it has. Pressing it writes the sector's own order
+(`queueColonize()`), arms the ground for the base's spot (`planet.arm('building:mainbase')`) and says so
+in the hint, so one press plus one click on the ground is the whole founding. A landing already written
+and a reloaded page with no spot yet still get *"Set the base’s spot on the ground"*, because
+`ui.planetBases` is a session fact and the landing is not.
+
+**The capital is not a prop.** The palette's `Main base` chip is now disabled until the world actually
+holds one (`holdsBase`); before, it could stamp a base onto an unclaimed world. What it is for now is
+giving a standing base its spot — and the HUD says *main base · spot not set* until it has one.
+
+**The clock stays on the glass.** `#planet-view.battle` was `inset: 56px 0 0 0`, covering the 96 px
+footer. It is `56px 0 96px 0` now, so the log and `End turn` are usable from the surface — which is the
+whole point of landing from there.
+
+**The surface follows the turn.** `refreshPlanetHud()` (called by `openPlanet` and by `render`, with a
+`planetHudKey` so a poll never rewrites a hint the captain is reading) keeps the PLANET/BASE cells, the
+palette and the hint in step; the panel already re-rendered, and now names what it holds (`#planet-panel-title`:
+*Colony ship* or *Main base*).
+
+**Verified live** in a new room (8MLR, Cygeon): the surface opened straight onto the colony card, one
+press landed the hull (`pending.colonize` written, hull 1/2 actions, chip armed), a ground click set the
+spot (HUD `main base · -165835, 1053543`), `End turn` was clickable **on the planet map**, and when the
+turn resolved the HUD, hint, title and panel flipped to the main base under the captain's eyes, with the
+log reading *"Cygeon is settled — the colony ship is broken up for the main base"* and *"Main base is
+online"*. A second room (6ERB) covered the reload path and the "set the spot" button. `npm test` →
+**188/188**.
+
+**Not verified** — the base's spot is a session fact (`ui.planetBases`), so it is lost on reload and has to
+be set again; that is written down here rather than fixed, because persisting it means a field per system
+on the server. Touch and pinch are still unchecked, and no landing was tried on an ice/barren world where
+`PLANET_TYPES[type].habit` is what decides.

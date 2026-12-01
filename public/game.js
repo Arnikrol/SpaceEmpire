@@ -11,7 +11,7 @@
  * never accepted.
  */
 import {
-  ACTION_COSTS, ACTION_POINTS, ERAS, PLANET_TYPES, SHIPS,
+  ACTION_COSTS, ACTION_POINTS, BUILDINGS, ERAS, PLANET_TYPES, SHIPS,
   beltOf, buildOptions, canAdvance, capacityOf, eraMilestones, findPath, hasShipyard, hullKey, militiaOf, miningYield, popCap,
   coursePoint, formationYaw, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
   worldRadiusOf,
@@ -265,18 +265,54 @@ function openPlanet(systemId = ui.selected) {
   const base = ui.planetBases?.[system.id] ?? null;
   planet.open(system, { seat: game.seat, base });
   window.__planet = planet;
-  $('planet-name').textContent = `${system.name} · ${PLANET_TYPES[system.type].label} · size ${system.size}`;
-  $('planet-base').textContent = (system.buildings ?? []).includes('mainbase')
-    ? (base ? `main base · ${base.x}, ${base.z}` : 'main base · centre')
-    : system.colony ? 'colony, no base' : 'no base';
   $('planet-count').textContent = '0';
-  $('planet-hint').textContent = base
-    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, the wheel zooms — pull all the way out and the sector takes over.'
-    : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, the wheel zooms — pull all the way out and the sector takes over.';
+  refreshPlanetHud({ force: true });
   closeBasePanel();
-  buildPalette();
+  // A world still waiting for its base opens on the colony ship's menu: it is the only way down from here.
+  if (!(system.buildings ?? []).includes('mainbase') && colonyHere(system)) openBasePanel();
   map?.setLabels(false);
   planet.resize();
+}
+
+/**
+ * What the planet view says about the world, kept in step with the turn. The base is raised by a turn
+ * *outside* the surface — a captain lands a hull down here, ends the turn, and the ground under his own
+ * eyes grows a base — so the HUD, the palette and the hint have to follow the state, not the moment the
+ * view opened. The hint is only rewritten when something about the world actually changed: a captain
+ * reading it is not interrupted by a poll.
+ */
+function planetHudKey(system) {
+  const spot = ui.planetBases?.[system.id] ?? null;
+  return [
+    system.id,
+    (system.buildings ?? []).includes('mainbase') ? 'base' : 'nobase',
+    spot ? `${spot.x},${spot.z}` : '-',
+    colonyHere(system) ? 'hull' : 'nohull',
+    system.owner === null ? 'free' : `held${system.owner}`,
+  ].join('|');
+}
+
+function refreshPlanetHud({ force = false } = {}) {
+  const system = ui.selected ? systemOf(game?.state, ui.selected) : null;
+  if (!system || !planet?.isOpen) return;
+  const spot = ui.planetBases?.[system.id] ?? null;
+  const holds = (system.buildings ?? []).includes('mainbase');
+  const colony = colonyHere(system);
+  $('planet-name').textContent = `${system.name} · ${PLANET_TYPES[system.type].label} · size ${system.size}`;
+  $('planet-base').textContent = holds
+    ? (spot ? `main base · ${spot.x}, ${spot.z}` : 'main base · spot not set')
+    : system.colony ? 'colony, no base' : colony ? 'colony ship in orbit' : 'no base';
+  buildPalette();
+  const key = planetHudKey(system);
+  if (!force && key === ui.planetHudKey) return;
+  ui.planetHudKey = key;
+  $('planet-hint').textContent = spot
+    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, the wheel zooms — pull all the way out and the sector takes over.'
+    : holds
+      ? 'The main base stands on the ground but not yet at a spot — pick Main base in the palette, then click where it should stand. Right-drag orbits, the wheel zooms.'
+      : colony
+        ? 'A colony ship is in orbit: its menu is on the right — land it and the hull becomes the main base. Right-drag orbits, the wheel zooms.'
+        : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, the wheel zooms — pull all the way out and the sector takes over.';
 }
 
 function closePlanet() {
@@ -291,8 +327,92 @@ function closePlanet() {
 }
 
 /**
+ * The colony ship's menu on the planet map. The owner, 2026-12-01: *"i think we are missing colony
+ * ship menu to create a base on the planet"* — the sector has the Land button, but a captain who has
+ * dived down to the ground has no way to settle it from there, and the surface is exactly where the
+ * base has to stand.
+ *
+ * The one landing a colony ship has is written through the same order the sector's button writes
+ * (`queueColonize`), and the same gesture arms the ground for the base's spot: the hull is broken up
+ * into the base, so where it lands is where the base stands.
+ */
+function colonyHere(system) {
+  if (!system || !game?.state) return null;
+  for (const fleet of game.state.fleets) {
+    if (fleet.seat !== game.seat || fleet.system !== system.id || fleet.move) continue;
+    const index = fleet.ships.findIndex((ship) => SHIPS[ship.type]?.colonizer);
+    if (index >= 0) return { fleet, index, ship: fleet.ships[index] };
+  }
+  return null;
+}
+
+/** The card itself: the hull, its one landing, and the price the base is born at. */
+function colonyCard(system) {
+  const card = document.createElement('div');
+  card.className = 'base-card colony-card';
+  const found = colonyHere(system);
+  const base = BUILDINGS.mainbase;
+  if (!found) {
+    card.innerHTML = '<h3>Colony ship</h3>'
+      + `<p class="note">No colony ship over ${system.name}. A yard lays one down, and it has to fly here: the hull that lands is broken up into the main base.</p>`;
+    return card;
+  }
+  const landing = (ui.orders.colonize ?? []).some((order) => order.fleet === found.fleet.id);
+  const left = hullPoolOf(found.fleet, found.ship, found.index).left;
+  const stay = system.owner === null && PLANET_TYPES[system.type]?.habit;
+  const spot = ui.planetBases?.[system.id] ?? null;
+  card.innerHTML = `<h3>Colony ship</h3><p class="note">${stay
+    ? `The hull is broken up where it lands, and its ${base.cost} alloys of work and ${base.ore} metals become the main base.`
+    : system.owner !== null
+      ? `${system.name} is already held — a colony ship can only settle an unclaimed world.`
+      : `${PLANET_TYPES[system.type]?.label ?? 'This world'} cannot hold a colony.`}</p>`
+    + (spot && landing
+      ? `<p class="note">The spot is set at ${spot.x}, ${spot.z} — the hull is broken up there when the turn ends, and the base stands on it.</p>`
+      : '')
+    + `<h4>${left}/${ACTION_POINTS.hull} hull actions</h4>`;
+  const button = document.createElement('button');
+  button.className = 'primary';
+  button.type = 'button';
+  button.textContent = landing ? 'Landing this turn — the base is raised when it ends' : 'Land here — the hull becomes the main base';
+  button.disabled = landing || left < ACTION_COSTS.colonize.ap || !stay;
+  button.title = landing
+    ? 'That colony ship is already landing this turn.'
+    : left < ACTION_COSTS.colonize.ap
+      ? 'That colony ship has no action left this turn.'
+      : `Landing spends the hull and ${ACTION_COSTS.colonize.ap} of its actions.`;
+  button.addEventListener('click', () => {
+    ui.fleet = found.fleet.id;
+    queueColonize();
+    // The landing is the base's price and the click on the ground is its spot: arm the ground at
+    // once, so the captain picks the place while the order is on its way to the server.
+    planet?.arm('building:mainbase');
+    $('planet-hint').textContent = 'Click the ground to set the main base down — the hull that lands is broken up into it.';
+    buildPalette();
+    openBasePanel();
+  });
+  card.append(button);
+  // The spot outlives the click but not a reload: a captain back on this ground with the landing
+  // already written can still choose where the hull is broken up.
+  if (landing && !spot && stay) {
+    const place = document.createElement('button');
+    place.className = 'ghost';
+    place.type = 'button';
+    place.textContent = 'Set the base’s spot on the ground';
+    place.title = 'Pick where the base stands — the hull that lands is broken up there.';
+    place.addEventListener('click', () => {
+      planet?.arm('building:mainbase');
+      $('planet-hint').textContent = 'Click the ground to set the main base down — the hull that lands is broken up into it.';
+      buildPalette();
+    });
+    card.append(place);
+  }
+  return card;
+}
+
+/**
  * The base menu, on the side of the planet map, exactly as the inspector shows it in the galaxy:
- * the yard's queue, what it can build, and the era it opens.
+ * the yard's queue, what it can build, and the era it opens. A world with no base gets the colony
+ * ship's menu instead, because that is the only door a base has.
  */
 function openBasePanel() {
   const panel = $('planet-panel');
@@ -300,10 +420,13 @@ function openBasePanel() {
   const system = ui.selected ? systemOf(game?.state, ui.selected) : null;
   if (!panel || !body || !system) return;
   body.innerHTML = '';
-  if (!(system.buildings ?? []).includes('mainbase')) {
-    body.innerHTML = '<p class="note">This world has no main base: land a colony ship here, then its menu opens.</p>';
-  } else {
+  const holds = (system.buildings ?? []).includes('mainbase');
+  // The panel's head names what it is holding: the base's menu, or the hull that has to become it.
+  if ($('planet-panel-title')) $('planet-panel-title').textContent = holds ? 'Main base' : 'Colony ship';
+  if (holds) {
     body.append(baseCard(system));
+  } else {
+    body.append(colonyCard(system));
   }
   panel.classList.remove('hidden');
 }
@@ -325,15 +448,21 @@ function buildPalette() {
   };
   box.innerHTML = '<span class="chip">BUILD</span>';
   const fixed = planet?.baseLocked ?? false;
+  const system = ui.selected ? systemOf(game.state, ui.selected) : null;
+  // The capital is not a prop: the hull that lands is broken up into it (2026-12-01), so the chip is
+  // only good for giving a standing base its spot — never for inventing one.
+  const holdsBase = (system?.buildings ?? []).includes('mainbase');
   for (const building of PLACEABLE_BUILDINGS) {
     const button = document.createElement('button');
     button.className = 'chip-btn';
     button.type = 'button';
     button.dataset.place = `building:${building.key}`;
     button.textContent = building.label;
-    button.disabled = fixed && building.key === 'mainbase';
+    button.disabled = (fixed && building.key === 'mainbase') || (building.key === 'mainbase' && !holdsBase);
     button.title = button.disabled
-      ? 'The base is already set down on this world — its spot is fixed.'
+      ? building.key === 'mainbase' && !holdsBase
+        ? 'The main base is founded by a colony ship — land one here first.'
+        : 'The base is already set down on this world — its spot is fixed.'
       : `${building.desc} Click the ground to set it down.`;
     button.addEventListener('click', () => {
       const spot = planet?.base?.() ?? null;
@@ -2096,8 +2225,12 @@ function render() {
     : ready ? 'Turn ended — waiting for the other captains.' : 'Your move.';
 
   renderInspector();
-  // The base menu is the same card: keep it in step with the turn while the planet map is open.
-  if (planet?.isOpen && !$('planet-panel').classList.contains('hidden')) openBasePanel();
+  // The base menu and the planet's own HUD are kept in step with the turn while the surface is open:
+  // a landing raises its base at the end of a turn the captain spends standing on the ground.
+  if (planet?.isOpen) {
+    refreshPlanetHud();
+    if (!$('planet-panel').classList.contains('hidden')) openBasePanel();
+  }
   renderOrders();
   renderLog();
   renderBattle();
