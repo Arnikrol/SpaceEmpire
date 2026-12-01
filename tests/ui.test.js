@@ -256,3 +256,34 @@ test('the space editor is three dimensional, on the galaxy and on the surface', 
   assert.match(page, /window\.__mapEditor = \{/, 'with a probe on the console');
 });
 
+
+test('the asset editor lists the models, edits their fit, and can add a new one', () => {
+  const page = readFileSync(new URL('../public/assets.html', import.meta.url), 'utf8');
+  // The shelf is the manifest: grounds, buildings, hulls — and a file on disk that is in no slot yet.
+  assert.match(page, /for \(const kind of GROUND_KINDS\)/, 'the grounds come from the manifest');
+  assert.match(page, /Object\.entries\(manifest\.buildings \?\? \{\}\)/, 'so do the buildings');
+  assert.match(page, /Object\.entries\(manifest\.ships \?\? \{\}\)/, 'and the hulls');
+  assert.match(page, /fetch\('\/api\/dev\/assets'\)/, 'a model on disk but in no slot is still on the shelf');
+  // Edited with the game's own fit, and written to the table the game reads.
+  assert.match(page, /fitTerrain\(source, TERRAIN\.size/, 'a ground is drawn by the planet map  s own fit');
+  assert.match(page, /fitModel\(source, SHIP_LENGTH \* view\.scale\)/, 'a hull by the arena  s length');
+  assert.match(page, /fetch\('\/api\/dev\/terrain'/, 'the fit is saved to the overrides table');
+  assert.match(page, /fetch\('\/api\/dev\/manifest'/, 'a slot is saved to the manifest');
+  // New art: bytes up, then registered.
+  assert.match(page, /fetch\('\/api\/dev\/asset'/, 'a new model is uploaded');
+  assert.match(page, /'x-group': group/, 'to its own folder');
+  assert.match(page, /document\.addEventListener\('drop'/, 'a dropped file is a new asset too');
+  assert.match(page, /nose\b/, 'and a hull  s nose correction is editable');
+  assert.match(page, /window\.__assets = \{/, 'with a probe on the console');
+});
+
+test('the planet map links to all three dev tools', () => {
+  const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(page, /href="terrain-editor\.html"/, 'the terrain workbench');
+  assert.match(page, /href="map-editor\.html"/, 'the space editor');
+  assert.match(page, /href="assets\.html"/, 'and the asset editor');
+});
+
+
+
+

@@ -21,11 +21,11 @@ const start = async ({ publicDir = null } = {}) => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const base = `http://127.0.0.1:${port}`;
-  const call = async (pathname, { method = 'GET', body = null, token = null } = {}) => {
+  const call = async (pathname, { method = 'GET', body = null, token = null, headers = null, raw = false } = {}) => {
     const response = await fetch(`${base}${pathname}`, {
       method,
-      headers: { 'content-type': 'application/json', ...(token ? { 'x-seat-token': token } : {}) },
-      body: body === null ? undefined : JSON.stringify(body),
+      headers: { 'content-type': 'application/json', ...(token ? { 'x-seat-token': token } : {}), ...(headers ?? {}) },
+      body: body === null ? undefined : (raw ? body : JSON.stringify(body)),
     });
     const json = await response.json().catch(() => ({}));
     return { status: response.status, json, raw: response };
@@ -457,6 +457,74 @@ test('the galaxy editor moves a star, and the next deal puts it there', async ()
 
     const back = await api.call('/api/dev/galaxy');
     assert.deepEqual(Object.keys(back.json.systems).sort(), ['s3', 's4'], 'the table reads back');
+  } finally {
+    await api.close();
+    rmSync(publicDir, { recursive: true, force: true });
+  }
+});
+
+
+
+test('a new model can be uploaded and registered in the manifest, on this machine only', async () => {
+  const publicDir = mkdtempSync(path.join(tmpdir(), 'space-empire-public-'));
+  mkdirSync(path.join(publicDir, 'models'), { recursive: true });
+  writeFileSync(path.join(publicDir, 'models', 'manifest.json'), JSON.stringify({
+    ships: { scout: 'bships/bs-sabre.glb' },
+    terrains: { terran: ['terrains/terran.glb'], ice: [] },
+    buildings: { mainbase: 'buildings/mainbase.glb' },
+    nose: { scout: 0 },
+  }, null, 2));
+  const api = await start({ publicDir });
+  try {
+    const listed = await api.call('/api/dev/assets');
+    assert.deepEqual(listed.json.files, [], 'no models on disk yet');
+
+    // A GLB starts with the ASCII magic `glTF`: anything else is refused before it is written.
+    const notAModel = await api.call('/api/dev/asset', {
+      method: 'POST',
+      body: 'just some text',
+      headers: { 'x-group': 'buildings', 'x-name': 'outpost' },
+    });
+    assert.equal(notAModel.status, 400);
+
+    const glb = Buffer.concat([Buffer.from('glTF', 'latin1'), Buffer.alloc(64, 7)]);
+    const saved = await api.call('/api/dev/asset', {
+      method: 'POST',
+      body: glb,
+      raw: true,
+      headers: { 'x-group': 'buildings', 'x-name': 'Outpost 2!' },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.file, 'buildings/outpost-2.glb', 'the name is made file-safe');
+    assert.equal(readFileSync(path.join(publicDir, 'models', 'buildings', 'outpost-2.glb')).length, glb.length);
+
+    const badGroup = await api.call('/api/dev/asset', {
+      method: 'POST', body: glb, raw: true, headers: { 'x-group': '../etc', 'x-name': 'nope' },
+    });
+    assert.equal(badGroup.status, 400, 'a folder that is not ours is refused');
+
+    // Registering is a manifest patch, checked field by field.
+    const patch = await api.call('/api/dev/manifest', {
+      method: 'POST',
+      body: {
+        buildings: { outpost: 'buildings/outpost-2.glb' },
+        terrains: { ice: ['terrains/ice.glb'], ocean: ['not a path'] },
+        nose: { scout: 90 },
+        junk: { no: true },
+      },
+    });
+    assert.equal(patch.status, 200);
+    const saved2 = JSON.parse(readFileSync(path.join(publicDir, 'models', 'manifest.json'), 'utf8'));
+    assert.equal(saved2.buildings.outpost, 'buildings/outpost-2.glb', 'the new building is in the game');
+    assert.deepEqual(saved2.terrains.ice, ['terrains/ice.glb']);
+    assert.deepEqual(saved2.terrains.ocean, [], 'a path that is not ours is dropped');
+    assert.equal(saved2.nose.scout, 90);
+    assert.equal(saved2.junk, undefined, 'unknown fields are not written');
+
+    // And a slot can be emptied again, which is how a wrong click is undone.
+    await api.call('/api/dev/manifest', { method: 'POST', body: { buildings: { outpost: null } } });
+    const after = JSON.parse(readFileSync(path.join(publicDir, 'models', 'manifest.json'), 'utf8'));
+    assert.equal(after.buildings.outpost, undefined);
   } finally {
     await api.close();
     rmSync(publicDir, { recursive: true, force: true });

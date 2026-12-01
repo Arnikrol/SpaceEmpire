@@ -165,6 +165,19 @@ the game itself) — two floors of the same game in one page:
   whose tiles carry `terrain`/`colour`/`height`, one `tilelayer` per layer), so it opens in **Tiled
   1.12** unchanged and a map made in Tiled imports here.
 
+`Assets` opens the **asset editor** (`assets.html`, the third dev page) — every model the game draws,
+with the numbers that place it. The shelf is the manifest: the nine grounds, the capital, the thirteen
+hull classes (a slot with no file on disk is shown in red and the game draws its procedural stand-in),
+plus any `.glb` sitting in `models/` that is in no slot yet. The stage draws the picked model with the
+game's own `fitTerrain` / `fitModel` — grounds by footprint, hulls at their arena length with the
+manifest's nose correction applied — beside its box and triangle count. What can be changed: the **fit**
+(`scale`, `lift`, `yaw`, `pitch`, saved to `models/terrain-overrides.json`, which the game reads at
+boot), a hull's **nose** (saved to the manifest's `nose` table), and the **slot** the asset belongs to.
+**New asset…** (or dropping a file on the page) uploads a `.glb` to `models/<group>/` through
+`POST /api/dev/asset` — rejected unless it really is a GLB — then `Add to that slot` registers it in the
+manifest through `POST /api/dev/manifest`, which merges only the fields it knows (`terrains`, `buildings`,
+`ships`, `nose`) and empties a slot when given `null`. Every one of those writes is loopback only.
+
 ### Sectors and battles
 
 Clicking a planet opens its **sector** in three dimensions — the world itself, and every
