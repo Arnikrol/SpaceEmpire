@@ -239,31 +239,65 @@ function openPlanet(systemId = ui.selected) {
       container: $('planet-stage'),
       onCount: (count) => { $('planet-count').textContent = String(count); },
       onBase: (base) => {
+        // The capital is set down once: from here the world has a spot and the menu opens on it.
         ui.planetBases = ui.planetBases ?? {};
         ui.planetBases[ui.selected] = base;
         $('planet-base').textContent = `main base · ${base.x}, ${base.z}`;
-        $('planet-hint').textContent = `Main base set down at ${base.x}, ${base.z} — click again to move it.`;
+        $('planet-hint').textContent = 'Main base set down. Click it to open its menu; its spot is fixed.';
+        // Put the pointer away: with nothing in hand a click on the capital is its menu, not a move.
+        planet?.arm(null);
+        buildPalette();
+        openBasePanel();
       },
+      onBaseClick: () => openBasePanel(),
+      onGround: () => closeBasePanel(),
     });
   }
-  planet.open(system, { seat: game.seat, base: ui.planetBases?.[system.id] ?? null });
+  const base = ui.planetBases?.[system.id] ?? null;
+  planet.open(system, { seat: game.seat, base });
   window.__planet = planet;
   $('planet-name').textContent = `${system.name} · ${PLANET_TYPES[system.type].label} · size ${system.size}`;
   $('planet-base').textContent = (system.buildings ?? []).includes('mainbase')
-    ? (ui.planetBases?.[system.id] ? `main base · ${ui.planetBases[system.id].x}, ${ui.planetBases[system.id].z}` : 'main base · centre')
+    ? (base ? `main base · ${base.x}, ${base.z}` : 'main base · centre')
     : system.colony ? 'colony, no base' : 'no base';
   $('planet-count').textContent = '0';
-  $('planet-hint').textContent = 'Pick a unit or a building, then click the ground to place it. Right-drag orbits, middle-drag pans, the wheel zooms.';
+  $('planet-hint').textContent = base
+    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, the wheel zooms.'
+    : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, the wheel zooms.';
+  closeBasePanel();
   buildPalette();
   map?.setLabels(false);
   planet.resize();
 }
 
 function closePlanet() {
+  closeBasePanel();
   planet?.close();
   $('planet-view').classList.add('hidden');
   map?.setLabels(!game?.state?.battle && !ui.sector);
   render();
+}
+
+/**
+ * The base menu, on the side of the planet map, exactly as the inspector shows it in the galaxy:
+ * the yard's queue, what it can build, and the era it opens.
+ */
+function openBasePanel() {
+  const panel = $('planet-panel');
+  const body = $('planet-panel-body');
+  const system = ui.selected ? systemOf(game?.state, ui.selected) : null;
+  if (!panel || !body || !system) return;
+  body.innerHTML = '';
+  if (!(system.buildings ?? []).includes('mainbase')) {
+    body.innerHTML = '<p class="note">This world has no main base: land a colony ship here, then its menu opens.</p>';
+  } else {
+    body.append(baseCard(system));
+  }
+  panel.classList.remove('hidden');
+}
+
+function closeBasePanel() {
+  $('planet-panel')?.classList.add('hidden');
 }
 
 /** The editor's palette: a building row, then one button per hull class this era can field. */
@@ -271,20 +305,31 @@ function buildPalette() {
   const box = $('planet-palette');
   if (!box) return;
   const seat = seatOf(game.state, game.seat);
+  const armedKey = planet?.armed ?? null;
   const arm = (key, text) => {
     planet?.arm(key);
     for (const other of box.querySelectorAll('[data-place]')) other.classList.toggle('on', other.dataset.place === key);
     $('planet-hint').textContent = text;
   };
   box.innerHTML = '<span class="chip">BUILD</span>';
+  const fixed = planet?.baseLocked ?? false;
   for (const building of PLACEABLE_BUILDINGS) {
     const button = document.createElement('button');
     button.className = 'chip-btn';
     button.type = 'button';
     button.dataset.place = `building:${building.key}`;
     button.textContent = building.label;
-    button.title = `${building.desc} Click the ground to set it down.`;
-    button.addEventListener('click', () => arm(`building:${building.key}`, `${building.label} armed — click the ground to set it down.`));
+    button.disabled = fixed && building.key === 'mainbase';
+    button.title = button.disabled
+      ? 'The base is already set down on this world — its spot is fixed.'
+      : `${building.desc} Click the ground to set it down.`;
+    button.addEventListener('click', () => {
+      const spot = planet?.base?.() ?? null;
+      const text = spot
+        ? `The main base is already at ${spot.x}, ${spot.z} — its spot is fixed. Click it to open its menu.`
+        : `${building.label} armed — click the ground to set it down.`;
+      arm(`building:${building.key}`, text);
+    });
     box.append(button);
   }
   box.insertAdjacentHTML('beforeend', '<span class="chip">PLACE</span>');
@@ -306,9 +351,10 @@ function buildPalette() {
   stop.addEventListener('click', () => {
     planet?.arm(null);
     for (const other of box.querySelectorAll('[data-place]')) other.classList.remove('on');
-    $('planet-hint').textContent = 'Pointer put away — the left button does nothing on the ground.';
+    $('planet-hint').textContent = 'Pointer put away — the left button opens the base menu and closes it.';
   });
   box.append(stop);
+  if (armedKey) box.querySelectorAll('[data-place]').forEach((other) => other.classList.toggle('on', other.dataset.place === armedKey));
 }
 
 function showControls(open) {
@@ -395,6 +441,7 @@ $('fullscreen').addEventListener('click', toggleFullscreen);
 $('panels-toggle').addEventListener('click', () => document.body.classList.toggle('panels-away'));
 $('unit-close').addEventListener('click', () => $('unit-menu').classList.add('hidden'));
 $('planet-close').addEventListener('click', closePlanet);
+$('planet-panel-close').addEventListener('click', closeBasePanel);
 $('planet-erase').addEventListener('click', () => {
   const gone = planet?.undo();
   if (gone) $('planet-hint').textContent = `${gone.type} removed.`;
@@ -1873,6 +1920,8 @@ window.addEventListener('keydown', (event) => {
   if (!typing && (event.key === 'f' || event.key === 'F')) { toggleFullscreen(); return; }
   if (!typing && (event.key === 'h' || event.key === 'H')) { document.body.classList.toggle('panels-away'); return; }
   if (event.key !== 'Escape') return;
+  // The base menu closes first: Escape backs out one layer at a time.
+  if (planet?.isOpen && !$('planet-panel').classList.contains('hidden')) { closeBasePanel(); return; }
   if (planet?.isOpen) { closePlanet(); return; }
   if (!$('unit-menu').classList.contains('hidden')) { $('unit-menu').classList.add('hidden'); return; }
   if (!$('controls-modal').classList.contains('hidden')) {
@@ -1948,6 +1997,8 @@ function render() {
     : ready ? 'Turn ended — waiting for the other captains.' : 'Your move.';
 
   renderInspector();
+  // The base menu is the same card: keep it in step with the turn while the planet map is open.
+  if (planet?.isOpen && !$('planet-panel').classList.contains('hidden')) openBasePanel();
   renderOrders();
   renderLog();
   renderBattle();
@@ -2017,6 +2068,61 @@ function hullRow(ship, { tier = 0, chosen = false } = {}) {
  * rivals) are gone: a captain reaches the game through the ships and the world, not through a menu
  * of everything (the owner, 2026-12-01).
  */
+/**
+ * The base's menu: its yard, what it can build, and the era it opens. One builder with two homes —
+ * the inspector's World card, and the panel the planet map opens when the captain clicks the capital.
+ */
+function baseCard(system, { planetButton = false } = {}) {
+  const state = game.state;
+  const check = canAdvance(state, game.seat);
+  const card = document.createElement('div');
+  card.className = 'base-card';
+  card.innerHTML = `<h3>Main base</h3><p class="note">${check.ok ? `Ready for ${check.next.name}.` : (check.why ?? '')}</p><h4>Yard queue</h4>`;
+  const queue = document.createElement('ol');
+  queue.className = 'queue';
+  if (!system.colony.queue.length) queue.innerHTML = '<li class="dim"><b>empty</b></li>';
+  for (const [index, item] of system.colony.queue.entries()) {
+    const li = document.createElement('li');
+    const pct = Math.min(100, Math.round(((item.progress ?? 0) / item.cost) * 100));
+    li.innerHTML = `<span>${item.label}<br><b>${Math.min(item.cost, Math.round(item.progress ?? 0))}/${item.cost} alloys</b></span>`
+      + `<span class="bar"><i style="width:${pct}%"></i></span>`;
+    const cancel = document.createElement('button');
+    cancel.className = 'tiny ghost';
+    cancel.textContent = '✕';
+    cancel.addEventListener('click', () => cancelBuild(index));
+    li.append(cancel);
+    queue.append(li);
+  }
+  card.append(queue);
+  const build = document.createElement('div');
+  build.className = 'options';
+  for (const option of buildOptions(state, game.seat, system.id)) {
+    const button = document.createElement('button');
+    button.innerHTML = `<span>${option.label}<small>${option.desc}${option.ore ? ` · ${option.ore} ore` : ''}</small></span><b>${option.cost}</b>`;
+    button.addEventListener('click', () => queueBuild(option.kind, option.key));
+    build.append(button);
+  }
+  card.append(build);
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const advance = document.createElement('button');
+  advance.className = 'primary';
+  advance.textContent = check.ok ? `Advance to ${check.next.name}` : `Era ${ERAS[seatOf(state, game.seat).era].name}`;
+  advance.disabled = !check.ok || Boolean(state.ready?.[game.seat]) || state.winner !== null;
+  advance.title = check.ok ? `Spend ${check.next.cost} science.` : (check.why ?? '');
+  advance.addEventListener('click', queueAdvance);
+  actions.append(advance);
+  if (planetButton) {
+    const look = document.createElement('button');
+    look.className = 'ghost';
+    look.textContent = 'Open the planet map';
+    look.addEventListener('click', () => openPlanet(system.id));
+    actions.append(look);
+  }
+  card.append(actions);
+  return card;
+}
+
 function renderInspector() {
   const state = game.state;
   const seat = seatOf(state, game.seat);
@@ -2148,51 +2254,7 @@ function renderInspector() {
     : '<span class="dim">no colony</span>'}</div>`;
 
   if (mine && base) {
-    const check = canAdvance(state, game.seat);
-    const card = document.createElement('div');
-    card.className = 'base-card';
-    card.innerHTML = `<h3>Main base</h3><p class="note">${check.ok ? `Ready for ${check.next.name}.` : (check.why ?? '')}</p><h4>Yard queue</h4>`;
-    const queue = document.createElement('ol');
-    queue.className = 'queue';
-    if (!system.colony.queue.length) queue.innerHTML = '<li class="dim"><b>empty</b></li>';
-    for (const [index, item] of system.colony.queue.entries()) {
-      const li = document.createElement('li');
-      const pct = Math.min(100, Math.round(((item.progress ?? 0) / item.cost) * 100));
-      li.innerHTML = `<span>${item.label}<br><b>${Math.min(item.cost, Math.round(item.progress ?? 0))}/${item.cost} alloys</b></span>`
-        + `<span class="bar"><i style="width:${pct}%"></i></span>`;
-      const cancel = document.createElement('button');
-      cancel.className = 'tiny ghost';
-      cancel.textContent = '✕';
-      cancel.addEventListener('click', () => cancelBuild(index));
-      li.append(cancel);
-      queue.append(li);
-    }
-    card.append(queue);
-    const build = document.createElement('div');
-    build.className = 'options';
-    for (const option of buildOptions(state, game.seat, system.id)) {
-      const button = document.createElement('button');
-      button.innerHTML = `<span>${option.label}<small>${option.desc}${option.ore ? ` · ${option.ore} ore` : ''}</small></span><b>${option.cost}</b>`;
-      button.addEventListener('click', () => queueBuild(option.kind, option.key));
-      build.append(button);
-    }
-    card.append(build);
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    const advance = document.createElement('button');
-    advance.className = 'primary';
-    advance.textContent = check.ok ? `Advance to ${check.next.name}` : `Era ${ERAS[seat.era].name}`;
-    advance.disabled = !check.ok || Boolean(state.ready?.[game.seat]) || state.winner !== null;
-    advance.title = check.ok ? `Spend ${check.next.cost} science.` : (check.why ?? '');
-    advance.addEventListener('click', queueAdvance);
-    actions.append(advance);
-    const look = document.createElement('button');
-    look.className = 'ghost';
-    look.textContent = 'Open the planet map';
-    look.addEventListener('click', () => openPlanet(system.id));
-    actions.append(look);
-    card.append(actions);
-    world.append(card);
+    world.append(baseCard(system, { planetButton: true }));
   } else {
     const note = document.createElement('p');
     note.className = 'note';
@@ -2396,6 +2458,14 @@ window.__empire = {
   planetClose() {
     closePlanet();
     return !planet?.isOpen;
+  },
+  /** The base menu on the planet map: open or not, and what it says. */
+  planetPanel() {
+    const panel = $('planet-panel');
+    return {
+      open: Boolean(panel) && !panel.classList.contains('hidden'),
+      text: ($('planet-panel-body')?.textContent ?? '').replace(/\s+/g, ' ').slice(0, 240),
+    };
   },
   /** The galaxy map's fitted shot, for a probe: the same gesture a middle click on space makes. */
   mapReset() {

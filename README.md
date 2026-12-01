@@ -121,11 +121,17 @@ A world has its own map, at the scale of a strategy game rather than a diorama: 
 units of ground on a two-hundred-cell grid, drawn from a **downloaded terrain per planet
 type** (`models/terrains/*.glb`, twelve files with variants — a world picks by its own id) with
 a seeded height field as the floor when there is no file. `Open the planet map` sits on the
-**Main base** card of the inspector. The editor's palette sets the capital down on the ground
-with a click (one capital: placing it again **moves** it), and places hull classes as markers;
-every structure and hull takes its height from whichever ground is drawn, including a terrain
-that arrives after the map opened. Units on a planet do not act yet — this is the editor's
-first pass. Camera: right-drag orbits, middle-drag pans, the wheel zooms, exactly as in a sector.
+**Main base** card of the inspector.
+
+The capital's spot is chosen **once**: the palette's BUILD row arms it, a click on the ground
+sets it down, and after that the chip is disabled and neither a click nor a call can move it
+(`baseLocked`). With nothing in hand a click on the capital **opens its menu** on the right —
+the yard's queue, everything it can build, and the era advance — which is the same card the
+inspector shows in the galaxy; clicking bare ground or `✕` or Escape puts it away. The PLACE
+row drops hull classes as markers, and every structure and hull takes its height from whichever
+ground is drawn, including a terrain that arrives after the map opened. Units on a planet do not
+act yet — this is the editor's first pass. Camera: right-drag orbits, middle-drag pans, the
+wheel zooms, exactly as in a sector.
 
 ### Sectors and battles
 

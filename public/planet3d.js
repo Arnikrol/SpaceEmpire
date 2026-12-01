@@ -126,7 +126,7 @@ function groundColour(height, slope, out) {
   return out.copy(COLORS.snow);
 }
 
-export function createPlanetView({ canvas, container, onCount = null, onBase = null } = {}) {
+export function createPlanetView({ canvas, container, onCount = null, onBase = null, onBaseClick = null, onGround = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x060a12, 1);
@@ -376,6 +376,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
    */
   function placeBuilding(key, point) {
     if (!point) return null;
+    // A capital is set down once. From then on the world has a spot, and clicking it opens the base
+    // menu instead of moving it — the owner's rule (2026-12-01).
+    if (key === 'mainbase' && placed.base) return null;
     const y = Math.max(heightAt(point.x, point.z), point.y ?? 0);
     if (key === 'mainbase') {
       baseGroup.visible = true;
@@ -452,8 +455,32 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     return unit;
   }
 
+  /**
+   * Is the capital under the pointer? The ring has a hole, and a click into the hole still means
+   * "the base", so a miss on the meshes falls back to the ray's distance from its centre.
+   */
+  function baseUnder(clientX, clientY) {
+    if (!baseGroup.visible) return false;
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    scene.updateMatrixWorld(true);
+    if (raycaster.intersectObject(baseGroup, true).length) return true;
+    const centre = baseGroup.position.clone();
+    centre.y += 40;
+    return raycaster.ray.distanceToPoint(centre) < BASE_SIZE * 0.42;
+  }
+
   canvas.addEventListener('pointerup', (event) => {
-    if (!open || event.button !== 0 || !armed) return;
+    if (!open || event.button !== 0) return;
+    // With the palette put away the left button belongs to the world: the capital opens its menu,
+    // bare ground puts the menu away.
+    if (!armed) {
+      if (baseUnder(event.clientX, event.clientY)) onBaseClick?.();
+      else onGround?.();
+      return;
+    }
     const point = groundPoint(event.clientX, event.clientY);
     if (!point) return;
     // The palette arms either a hull (`scout`, `colony`…) or a structure (`building:mainbase`).
@@ -534,10 +561,14 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     get isOpen() { return open; },
     /** Arm the editor with a class (`scout`) or a structure (`building:mainbase`). */
     arm(type) {
+      // A capital whose spot is set cannot be armed again: nothing to move it with.
+      if (type === 'building:mainbase' && placed.base) return null;
       armed = type || null;
       return armed;
     },
     get armed() { return armed; },
+    /** True once the capital has a spot on this world — it cannot be moved after that. */
+    get baseLocked() { return Boolean(placed.base); },
     addUnit(type, point = null) {
       const spot = point ?? { x: (Math.random() - 0.5) * SCALE * 0.35, y: 40, z: (Math.random() - 0.5) * SCALE * 0.35 };
       const ground = point ? { ...point, y: heightAt(point.x, point.z) + 4 } : { ...spot, y: heightAt(spot.x, spot.z) + 4 };
@@ -570,6 +601,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       };
     },
     groundPoint,
+    /** Is the capital under this pixel? For the click that opens its menu. */
+    baseUnder,
     /** Where the eye is — the same reading the other two views give. */
     view() {
       return {

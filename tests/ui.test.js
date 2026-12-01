@@ -89,3 +89,23 @@ test('a building can be set down on the ground, and the base is one of them', ()
     assert.ok(html.includes(`id="${id}"`), `the editor has ${id}`);
   }
 });
+
+test('the capital is set down once, and clicking it opens its menu', () => {
+  const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
+  const game = readFileSync(new URL('../public/game.js', import.meta.url), 'utf8');
+  // The owner's rule (2026-12-01): a spot, once chosen, is a spot. Nothing moves the base again.
+  assert.match(planet, /if \(key === 'mainbase' && placed\.base\) return null;/, 'placing a set capital is refused');
+  assert.match(planet, /get baseLocked\(\)/, 'the view says whether the capital has a spot');
+  assert.match(planet, /if \(type === 'building:mainbase' && placed\.base\) return null;/, 'and it cannot even be armed again');
+  // A left click with nothing in hand belongs to the world: the capital opens its menu, ground closes it.
+  assert.match(planet, /if \(!armed\) \{/, 'an unarmed click is a pick, not a placement');
+  assert.match(planet, /if \(baseUnder\(event\.clientX, event\.clientY\)\) onBaseClick\?\.\(\);/, 'a click on the base is a click on the base');
+  assert.match(planet, /function baseUnder\(clientX, clientY\)/, 'the ring has a hole, so the hit test reads the ray');
+  assert.match(game, /function openBasePanel\(\)/, 'the menu opens on the side');
+  assert.match(game, /body\.append\(baseCard\(system\)\)/, 'and it is the same base card the inspector shows');
+  assert.match(game, /function baseCard\(system, \{ planetButton = false \} = \{\}\)/, 'one builder, two homes');
+  assert.match(game, /Advance to \$\{check\.next\.name\}/, 'the era advance is on that card');
+  for (const id of ['planet-panel', 'planet-panel-body', 'planet-panel-close']) {
+    assert.ok(html.includes(`id="${id}"`), `the base menu has ${id}`);
+  }
+});
