@@ -73,8 +73,13 @@ const GROUND_SLOTS = Object.freeze({
  *
  * The mesh keeps `cells: 400`, so the twenty-times map is the same number of triangles as before: the whole
  * noise field is stretched, which is exactly "the same country, twenty times the room between towns".
+ *
+ * The owner's next word (2026-12-01): *"make them 100 times bigger by that i mean units remain same size, maps
+ * mesh gets bigger so we have bigger map to play on"*. Once more the world grew and nothing standing on it did:
+ * the ground is **60 000 000 across** — ten times each side, a hundred times the room — and the relief grew with
+ * it (13% of the span, as it always was), so the same country is measured in bigger units rather than flattened.
  */
-export const TERRAIN = Object.freeze({ size: 6_000_000, cells: 400, seaLevel: 0.42, relief: 780_000 });
+export const TERRAIN = Object.freeze({ size: 60_000_000, cells: 400, seaLevel: 0.42, relief: 7_800_000 });
 
 const SCALE = TERRAIN.size;
 const CELLS = TERRAIN.cells;
@@ -218,8 +223,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   // the map's own size, so the horizon reads the same as it always did.
   scene.fog = new THREE.FogExp2(0x0a1424, 0.0000012 * (300_000 / SCALE));
   // The near plane has to be smaller than the closest the eye may come to the ground (300 units), or the capital it
-  // flies down to is clipped away; the logarithmic depth buffer is what makes 100 → 40 000 000 safe.
-  const camera = new THREE.PerspectiveCamera(48, 1, 100, 40_000_000);
+  // flies down to is clipped away; the logarithmic depth buffer is what makes 100 → 400 000 000 safe — the far plane
+  // follows the world, which grew ten times a side.
+  const camera = new THREE.PerspectiveCamera(48, 1, 100, SCALE * 6.7);
 
   /**
    * The sector's camera, worn here too (golden source): right drag orbits, middle drag slides the
@@ -233,8 +239,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   // The near stop is measured against a capital, not against the map: a base is 26 000 units across, so the eye
   // has to be able to come down to a few hundred and still see it.
   controls.minDistance = 300;
-  // The far stop is the world's, so the opening shot still frames the whole planet.
-  controls.maxDistance = 400_000 * (MAP_GROWTH / 50);
+  // The far stop is the world's, so the opening shot still frames the whole planet — and the world is what grew,
+  // so this is a share of the span rather than a number that has to be edited every time the map does.
+  controls.maxDistance = SCALE * (400_000 / 6_000_000) * (MAP_GROWTH / 50);
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };

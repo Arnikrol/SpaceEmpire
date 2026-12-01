@@ -451,20 +451,35 @@ test('the map editor saves a Tiled map into the game, on this machine only', asy
       body: {
         name: 'wide',
         map: {
-          width: 1024, height: 1, tilewidth: 32, tilesets: [{ tiles }],
-          layers: [{ name: 'surface', data: new Array(1024).fill(1) }],
+          width: 2048, height: 1, tilewidth: 32, tilesets: [{ tiles }],
+          layers: [{ name: 'surface', data: new Array(2048).fill(1) }],
         },
       },
     });
-    assert.equal(big.status, 200, 'a thousand-tile-wide surface map is accepted');
+    assert.equal(big.status, 200, 'a two-thousand-tile-wide surface map is accepted');
     const tooBig = await api.call('/api/dev/map', {
       method: 'POST',
-      body: { name: 'toobig', map: { width: 1025, height: 1, tilesets: [{ tiles }], layers: [{ name: 's', data: [] }] } },
+      body: { name: 'toobig', map: { width: 4097, height: 1, tilesets: [{ tiles }], layers: [{ name: 's', data: [] }] } },
     });
     assert.equal(tooBig.status, 400, 'past the cap it is refused, so a huge body cannot fill the disk');
 
     const missing = await api.call('/api/dev/map?name=nope');
     assert.equal(missing.status, 404);
+
+    // The golden ground: one terrain and one model placement every map is painted from. It is not a tile grid, so
+    // it is stored as it arrives — heights and all — and refused when it has no terrain.
+    const noGolden = await api.call('/api/dev/golden');
+    assert.equal(noGolden.status, 404, 'nothing captured yet');
+    const golden = { name: 's2-surface', terrain: { params: { resolution: 4, size: 256, seed: 7 }, look: { seaLevel: 0.26 }, heights: 'AAAA' }, props: [{ id: 'town-0-0', x: 0.5, z: 0.5, span: 26_000 }] };
+    const savedGolden = await api.call('/api/dev/golden', { method: 'POST', body: { golden } });
+    assert.equal(savedGolden.status, 200);
+    assert.equal(savedGolden.json.props, 1, 'the answer says how many models came with it');
+    const backGolden = await api.call('/api/dev/golden');
+    assert.equal(backGolden.status, 200);
+    assert.equal(backGolden.json.golden.terrain.heights, 'AAAA', 'the heights round-trip untouched');
+    assert.equal(backGolden.json.golden.props[0].span, 26_000);
+    const emptyGolden = await api.call('/api/dev/golden', { method: 'POST', body: { golden: { props: [] } } });
+    assert.equal(emptyGolden.status, 400, 'a golden source without a terrain is refused');
   } finally {
     await api.close();
     rmSync(publicDir, { recursive: true, force: true });

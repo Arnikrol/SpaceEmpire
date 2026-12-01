@@ -45,11 +45,11 @@ test('one inspector carries the hulls, and the old side menus are gone', () => {
 test('the planet is its own 3D map, with an editor palette', () => {
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
   const overrides = readFileSync(new URL('../public/terrain-overrides.js', import.meta.url), 'utf8');
-  // The map is a strategy map, and it is four hundred times the first pass: fifty from the first ask, twenty
-  // from the second, with the whole world scaled — terrain and everything standing on it (the owner,
-  // 2026-12-01: *"lets make planet surface map 20 times current size in game and editor"*).
-  assert.match(planet, /TERRAIN = Object\.freeze\(\{ size: 6_000_000, cells: 400/, 'a strategy-map-sized ground, twenty times the fifty-times one');
-  assert.match(planet, /relief: 780_000/, 'the relief scales with the map, so the topography is stretched, not flattened');
+  // The map is a strategy map, and it is four thousand times the first pass now: fifty, then twenty, then ten
+  // times a side — a hundred times the room — with nothing standing on it grown at all (the owner, 2026-12-01:
+  // *"make them 100 times bigger by that i mean units remain same size, maps mesh gets bigger"*).
+  assert.match(planet, /TERRAIN = Object\.freeze\(\{ size: 60_000_000, cells: 400/, 'a strategy-map-sized ground, a hundred times the area of the last one');
+  assert.match(planet, /relief: 7_800_000/, 'the relief scales with the map, so the topography is stretched, not flattened');
   assert.match(planet, /export const MAP_GROWTH = 1_000/, 'a thousand: fifty from the first pass, twenty from the second');
   // The owner's rule (2026-12-01): *"odetnij rozmiar bazy od map groths żadne budynki niepowinny być z tym
   // powiązane"* — the world grows, what stands on it does not, or the room between towns never changes.
@@ -62,7 +62,7 @@ test('the planet is its own 3D map, with an editor palette', () => {
   assert.match(planet, /controls\.addEventListener\('end'/, 'and the orbit point steps back onto the ground when a zoom ends');
   assert.match(planet, /const OPEN_REACH = SCALE \* 0\.98/, 'the opening shot keeps the first pass framing, in the bigger units');
   assert.match(planet, /logarithmicDepthBuffer: true/, 'a six-million-unit ground needs the logarithmic depth buffer');
-  assert.match(planet, /PerspectiveCamera\(48, 1, 100, 40_000_000\)/, 'the near plane is inside the closest the eye may come (300)');
+  assert.match(planet, /PerspectiveCamera\(48, 1, 100, SCALE \* 6\.7\)/, 'the far plane follows the world, so the whole planet is in reach');
   assert.match(planet, /300_000 \/ SCALE/, 'and a fog density that scales the other way, or the horizon vanishes');
   assert.match(overrides, /export const MAP_RELIEF = 1;/, 'the ground is not squashed: the topography is retained');
   assert.match(planet, /function heightField/, 'a seeded height field');

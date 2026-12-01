@@ -28,3 +28,8 @@ public/models/terrains/snowy-mountain-terrain.glb
 public/models/terrains/mount-kirkjufell-iceland.glb
 public/models/buildings/thermal-power-plant-cooling-tower.glb
 public/models/buildings/poseidon-colony-chemical-refinery.glb
+
+# The golden ground and the maps painted from it (2026-12-01): twenty-six surface maps at 1 920 x 1 920 cells are
+# 183 MB of generated tile grids — written by the editor, read by the game, never committed. The golden source is
+# rebuilt from the editor itself ("build the plan", then "lay it on every map").
+public/models/maps/*.json
