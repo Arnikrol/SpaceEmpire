@@ -215,11 +215,17 @@ function openUnitMenu(type) {
   });
 }
 
+/** The structures the planet editor can place today. More keys appear here and in the palette. */
+const PLACEABLE_BUILDINGS = Object.freeze([
+  { key: 'mainbase', label: 'Main base', desc: 'The seat’s capital: eras are advanced here.' },
+]);
+
 /**
  * The planet map: the world from the ground, with the base on it and an editor palette that places
- * hulls (the owner, 2026-12-01: *"make a 3D terrain map of the planet, the size of an Age of Empires
- * map, in something like a 3D editor where we can add units"*). It is a look and a sandbox for now —
- * the units it places live on this map, and giving them orders on the ground is the next iteration.
+ * hulls and buildings (the owner, 2026-12-01: *"make a 3D terrain map of the planet… in something
+ * like a 3D editor where we can add units"*, then *"place the base building on terrain, and other
+ * buildings we will add later"*). Where the capital stands is kept per world, so reopening a planet
+ * shows the base where the captain put it.
  */
 function openPlanet(systemId = ui.selected) {
   const system = systemId ? systemOf(game?.state, systemId) : null;
@@ -232,13 +238,22 @@ function openPlanet(systemId = ui.selected) {
       canvas: $('planet-canvas'),
       container: $('planet-stage'),
       onCount: (count) => { $('planet-count').textContent = String(count); },
+      onBase: (base) => {
+        ui.planetBases = ui.planetBases ?? {};
+        ui.planetBases[ui.selected] = base;
+        $('planet-base').textContent = `main base · ${base.x}, ${base.z}`;
+        $('planet-hint').textContent = `Main base set down at ${base.x}, ${base.z} — click again to move it.`;
+      },
     });
   }
-  planet.open(system, { seat: game.seat });
+  planet.open(system, { seat: game.seat, base: ui.planetBases?.[system.id] ?? null });
+  window.__planet = planet;
   $('planet-name').textContent = `${system.name} · ${PLANET_TYPES[system.type].label} · size ${system.size}`;
-  $('planet-base').textContent = (system.buildings ?? []).includes('mainbase') ? 'main base' : system.colony ? 'colony, no base' : 'no base';
+  $('planet-base').textContent = (system.buildings ?? []).includes('mainbase')
+    ? (ui.planetBases?.[system.id] ? `main base · ${ui.planetBases[system.id].x}, ${ui.planetBases[system.id].z}` : 'main base · centre')
+    : system.colony ? 'colony, no base' : 'no base';
   $('planet-count').textContent = '0';
-  $('planet-hint').textContent = 'Pick a unit, then click the ground to place it. Right-drag orbits, middle-drag pans, the wheel zooms.';
+  $('planet-hint').textContent = 'Pick a unit or a building, then click the ground to place it. Right-drag orbits, middle-drag pans, the wheel zooms.';
   buildPalette();
   map?.setLabels(false);
   planet.resize();
@@ -251,12 +266,28 @@ function closePlanet() {
   render();
 }
 
-/** The editor's palette: one button per class this era can field, and a "put it away" chip. */
+/** The editor's palette: a building row, then one button per hull class this era can field. */
 function buildPalette() {
   const box = $('planet-palette');
   if (!box) return;
   const seat = seatOf(game.state, game.seat);
-  box.innerHTML = '<span class="chip">PLACE</span>';
+  const arm = (key, text) => {
+    planet?.arm(key);
+    for (const other of box.querySelectorAll('[data-place]')) other.classList.toggle('on', other.dataset.place === key);
+    $('planet-hint').textContent = text;
+  };
+  box.innerHTML = '<span class="chip">BUILD</span>';
+  for (const building of PLACEABLE_BUILDINGS) {
+    const button = document.createElement('button');
+    button.className = 'chip-btn';
+    button.type = 'button';
+    button.dataset.place = `building:${building.key}`;
+    button.textContent = building.label;
+    button.title = `${building.desc} Click the ground to set it down.`;
+    button.addEventListener('click', () => arm(`building:${building.key}`, `${building.label} armed — click the ground to set it down.`));
+    box.append(button);
+  }
+  box.insertAdjacentHTML('beforeend', '<span class="chip">PLACE</span>');
   for (const [key, ship] of Object.entries(SHIPS)) {
     if ((ship.era ?? 0) > seat.era) continue;
     const button = document.createElement('button');
@@ -265,11 +296,7 @@ function buildPalette() {
     button.dataset.place = key;
     button.textContent = ship.label;
     button.title = ship.desc;
-    button.addEventListener('click', () => {
-      planet?.arm(key);
-      for (const other of box.querySelectorAll('[data-place]')) other.classList.toggle('on', other === button);
-      $('planet-hint').textContent = `${ship.label} armed — click the ground to place one.`;
-    });
+    button.addEventListener('click', () => arm(key, `${ship.label} armed — click the ground to place one.`));
     box.append(button);
   }
   const stop = document.createElement('button');
@@ -2360,6 +2387,15 @@ window.__empire = {
   /** The same reading for the galaxy map, so the two cameras can be compared. */
   mapView() {
     return map?.view?.() ?? null;
+  },
+  /** Open or close the planet's own map, exactly as the inspector's button does. */
+  planetOpen(systemId) {
+    openPlanet(systemId);
+    return planet?.view?.() ?? null;
+  },
+  planetClose() {
+    closePlanet();
+    return !planet?.isOpen;
   },
   /** The galaxy map's fitted shot, for a probe: the same gesture a middle click on space makes. */
   mapReset() {

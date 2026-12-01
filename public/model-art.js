@@ -54,9 +54,13 @@ export function modelExtent(source) {
  * A terrain fitted to a square of ground: scaled by its **footprint** (not its longest axis, which
  * for a mountain range is the diagonal) and dropped so its lowest point sits on `y = 0`.
  */
-export function fitTerrain(source, size) {
+export function fitTerrain(source, size, { rotateX = 0 } = {}) {
   if (!source) return null;
   const art = source.clone(true);
+  if (rotateX) {
+    art.rotation.x = rotateX;
+    art.updateMatrixWorld(true);
+  }
   const box = new THREE.Box3().setFromObject(art);
   const footprint = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) || 1;
   const scale = (Number(size) || 1) / footprint;

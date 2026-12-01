@@ -56,13 +56,36 @@ test('the planet is its own 3D map, with an editor palette', () => {
 test('a downloaded ground takes over the planet map, and its absence falls back', () => {
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
   const manifest = JSON.parse(readFileSync(new URL('../public/models/manifest.json', import.meta.url), 'utf8'));
-  // One slot per planet type the rules know: a file dropped there is the whole installation.
+  // One slot list per planet type the rules know: a file dropped there is the whole installation,
+  // and a type with several (three terrans, three ices) gives worlds of that type different ground.
   for (const type of ['terran', 'ocean', 'barren', 'volcanic', 'ice', 'gas']) {
-    assert.equal(manifest.terrains[type], `terrains/${type}.glb`, `${type} has a terrain slot`);
-    assert.match(planet, new RegExp(`${type}: 'models/terrains/${type}\\.glb'`), `the view asks for the ${type} file`);
+    assert.ok(Array.isArray(manifest.terrains[type]), `${type} has a terrain slot list`);
+  }
+  assert.equal(manifest.terrains.terran.length, 3, 'three terran grounds');
+  assert.equal(manifest.terrains.ice.length, 3, 'three ice grounds');
+  for (const slot of manifest.terrains.terran) {
+    assert.match(slot, /^terrains\/[a-z0-9-]+\.glb$/, `${slot} is a file in models/terrains`);
   }
   // A missing file must not break the map: the height field is drawn first and the art replaces it.
   assert.match(planet, /function requestTerrainArt/, 'the view asks for the art');
-  assert.match(planet, /if \(!source \|\| token !== artToken \|\| !open\) return;/, 'a slow load cannot paint over a world the captain left');
+  assert.match(planet, /if \(!source\) \{\s*attempt\(index \+ 1\);/, 'a missing variant falls through to the next');
+  assert.match(planet, /if \(token !== artToken \|\| !open\) return;/, 'a slow load cannot paint over a world the captain left');
   assert.match(planet, /function applyTerrainArt/, 'and the art replaces the field when it arrives');
+});
+
+test('a building can be set down on the ground, and the base is one of them', () => {
+  const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
+  const game = readFileSync(new URL('../public/game.js', import.meta.url), 'utf8');
+  const manifest = JSON.parse(readFileSync(new URL('../public/models/manifest.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.buildings.mainbase, 'buildings/mainbase.glb', 'the capital has an art slot');
+  assert.match(planet, /function placeBuilding\(key, point\)/, 'the view places a structure');
+  assert.match(planet, /if \(key === 'mainbase'\)/, 'the capital is the one that moves rather than duplicates');
+  assert.match(planet, /armed\.startsWith\('building:'\)/, 'the palette arms a building as well as a hull');
+  assert.match(planet, /function reseat\(\)/, 'everything standing on the world follows the ground that is drawn');
+  assert.match(planet, /fitTerrain\(source, BASE_SIZE, \{ rotateX: -Math\.PI \/ 2 \}\)/, 'the capital lies flat on the ground');
+  assert.match(game, /PLACEABLE_BUILDINGS/, 'the palette lists the buildings');
+  assert.match(game, /arm\(`building:\$\{building\.key\}`/, 'the palette arms a building, not a hull');
+  for (const id of ['planet-base', 'planet-palette', 'planet-hint']) {
+    assert.ok(html.includes(`id="${id}"`), `the editor has ${id}`);
+  }
 });

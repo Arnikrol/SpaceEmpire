@@ -16,14 +16,19 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PLANET_TYPES, SEAT_COLOURS } from './empire-rules.js';
 import { fitTerrain, loadModel } from './model-art.js';
 
-/** Where a downloaded ground would be: the manifest's `terrains` slots name one file per type. */
+/** Where a downloaded ground would be: the manifest's `terrains` slots name the files per type. */
 const TERRAIN_SLOTS = Object.freeze({
-  terran: 'models/terrains/terran.glb',
-  ocean: 'models/terrains/ocean.glb',
-  barren: 'models/terrains/barren.glb',
-  volcanic: 'models/terrains/volcanic.glb',
-  ice: 'models/terrains/ice.glb',
-  gas: 'models/terrains/gas.glb',
+  terran: ['models/terrains/terran.glb', 'models/terrains/terran-2.glb', 'models/terrains/terran-3.glb'],
+  ocean: ['models/terrains/ocean.glb'],
+  barren: ['models/terrains/barren.glb', 'models/terrains/barren-2.glb', 'models/terrains/barren-3.glb'],
+  volcanic: ['models/terrains/volcanic.glb', 'models/terrains/volcanic-2.glb'],
+  ice: ['models/terrains/ice.glb', 'models/terrains/ice-2.glb', 'models/terrains/ice-3.glb'],
+  gas: [],
+});
+
+/** The structures the editor can place on the ground. More keys here appear in its palette. */
+const BUILDING_SLOTS = Object.freeze({
+  mainbase: 'models/buildings/mainbase.glb',
 });
 
 /** The ground's own size, in units: 200 tiles of 30 u — a strategy map, not a diorama. */
@@ -64,6 +69,16 @@ function makeNoise(seed) {
     }
     return sum / norm;
   };
+}
+
+/** A small deterministic hash, so a world's id names its variant of a shared terrain set. */
+export function hashOf(text) {
+  let hash = 2166136261;
+  for (const ch of String(text)) {
+    hash ^= ch.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash | 0;
 }
 
 /** The height field: a seeded island with a flat shelf in the middle for the base. */
@@ -111,7 +126,7 @@ function groundColour(height, slope, out) {
   return out.copy(COLORS.snow);
 }
 
-export function createPlanetView({ canvas, container, onCount = null } = {}) {
+export function createPlanetView({ canvas, container, onCount = null, onBase = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x060a12, 1);
@@ -134,6 +149,7 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
+  controls.addEventListener('start', () => { touched = true; });
 
   scene.add(new THREE.AmbientLight(0x93a7c4, 1.15));
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.3);
@@ -145,11 +161,19 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
   const ground = new THREE.Group();
   const unitsGroup = new THREE.Group();
   const baseGroup = new THREE.Group();
-  scene.add(ground, unitsGroup, baseGroup);
+  const buildingsGroup = new THREE.Group();
+  scene.add(ground, unitsGroup, buildingsGroup, baseGroup);
+
+  /** How big a base's footprint is on the ground, and how big a later building's is. */
+  const BASE_SIZE = 520;
+  const BUILDING_SIZE = 230;
 
   /** Everything the ground's own ray can be tested against (the mesh and the sea). */
   const pickTargets = [];
   const units = [];
+  const buildings = [];
+  /** Where the capital stands on this world, if the editor has put it somewhere. */
+  const placed = { base: null };
   let terrain = null;
   let water = null;
   let grid = null;
@@ -161,6 +185,8 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
   const artCache = new Map();
   let open = false;
   let armed = null;
+  /** Has the captain moved the eye since this world opened? Then the opening shot must not re-aim it. */
+  let touched = false;
   let owner = 0;
   let running = true;
 
@@ -238,23 +264,74 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
     if (grid) grid.visible = false;
     pickTargets.length = 0;
     art.traverse((child) => { if (child.isMesh) pickTargets.push(child); });
+    // The art's hills are not the height field's: whatever already stands on this world steps onto
+    // the ground that is drawn now, and the untouched opening shot follows the capital up the hill.
+    if (open) {
+      reseat();
+      if (!touched) openingShot();
+    }
   }
 
-  /** Ask for this planet type's downloaded ground, and fall back to the height field if absent. */
-  function requestTerrainArt(type) {
-    const slot = TERRAIN_SLOTS[type];
-    artToken += 1;
-    if (!slot) return;
-    const token = artToken;
-    if (!artCache.has(type)) artCache.set(type, loadModel(slot));
-    artCache.get(type).then((source) => {
-      // A slow download must not paint over a world the captain has already left.
-      if (!source || token !== artToken || !open) return;
-      applyTerrainArt(source);
+  /** Everything standing on the world takes its height from whichever ground is drawn now. */
+  function reseat() {
+    const base = baseGroup.position;
+    base.y = heightAt(base.x, base.z) + 4;
+    units.forEach((unit, index) => {
+      const mesh = unitsGroup.children[index];
+      if (!mesh) return;
+      mesh.position.y = heightAt(mesh.position.x, mesh.position.z) + 4;
+      unit.y = Math.round(mesh.position.y);
+    });
+    buildings.forEach((entry, index) => {
+      const group = buildingsGroup.children[index];
+      if (!group) return;
+      group.position.y = heightAt(group.position.x, group.position.z) + 2;
+      entry.y = Math.round(group.position.y);
     });
   }
 
-  /** The main base: a walled yard with a tower, in the seat's colour, on the flattest shelf. */
+  /** The opening framing: high three-quarters, the whole map in the frame and the base in the middle. */
+  function openingShot() {
+    const { x, y, z } = baseGroup.position;
+    camera.position.set(x + SCALE * 0.4, y + SCALE * 0.78, z + SCALE * 0.72);
+    controls.target.set(x, y, z);
+    controls.update();
+  }
+
+  /**
+   * Ask for this planet type's downloaded ground, and fall back to the height field if absent. A world
+   * with variants (three terrans, three ices…) picks one by its own id, then falls through the list —
+   * so two worlds of the same type look different, and a missing file never breaks the map.
+   */
+  function requestTerrainArt(type, seedKey = '') {
+    const slots = TERRAIN_SLOTS[type] ?? [];
+    artToken += 1;
+    if (!slots.length) return;
+    const token = artToken;
+    const pick = [...slots].sort()[Math.abs(hashOf(seedKey)) % slots.length] ?? slots[0];
+    const order = [pick, ...slots.filter((slot) => slot !== pick)];
+    const attempt = (index) => {
+      if (index >= order.length || token !== artToken || !open) return;
+      const slot = order[index];
+      if (!artCache.has(slot)) artCache.set(slot, loadModel(slot));
+      artCache.get(slot).then((source) => {
+        // A slow download must not paint over a world the captain has already left.
+        if (!source) {
+          attempt(index + 1);
+          return;
+        }
+        if (token !== artToken || !open) return;
+        applyTerrainArt(source);
+      });
+    };
+    attempt(0);
+  }
+
+  /**
+   * The main base, drawn: the downloaded structure if `models/buildings/mainbase.glb` is there, else
+   * the procedural yard the view has always drawn (a pad, a dome, a tower and a mast). Both are
+   * placed the same way — `placeBuilding` owns where it stands.
+   */
   function buildBase(seat = 0) {
     for (const child of [...baseGroup.children]) {
       baseGroup.remove(child);
@@ -274,17 +351,68 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
     light.position.set(0, 200, 0);
     baseGroup.add(pad, dome, tower, mast, light);
     baseGroup.position.set(0, 30, 0);
+    baseGroup.userData.procedural = true;
+  }
+
+  /** Put the base art in a downloaded structure's place once its file has loaded. */
+  function applyBaseArt(source) {
+    for (const child of [...baseGroup.children]) {
+      baseGroup.remove(child);
+      child.geometry?.dispose?.();
+      child.material?.dispose?.();
+    }
+    // A structure is fitted by its footprint — a base is a floor plan, not a long axis — and set on
+    // its own ground line, so whatever the author's units were, it stands on the terrain. The ring
+    // of the downloaded station is authored in the XY plane: laid into XZ it reads as a round base.
+    const wrapper = fitTerrain(source, BASE_SIZE, { rotateX: -Math.PI / 2 });
+    baseGroup.add(wrapper);
+    baseGroup.userData.procedural = false;
+  }
+
+  /**
+   * Stand the base somewhere: the editor's whole reason to exist. A world has **one** capital, so
+   * placing it again moves it — never a second one — and the ground's own height puts it on the hill
+   * instead of in it.
+   */
+  function placeBuilding(key, point) {
+    if (!point) return null;
+    const y = Math.max(heightAt(point.x, point.z), point.y ?? 0);
+    if (key === 'mainbase') {
+      baseGroup.visible = true;
+      baseGroup.position.set(point.x, y, point.z);
+      placed.base = { key, x: Math.round(point.x), y: Math.round(y), z: Math.round(point.z) };
+      onBase?.(placed.base);
+      return placed.base;
+    }
+    const slot = BUILDING_SLOTS[key];
+    const group = new THREE.Group();
+    group.position.set(point.x, y, point.z);
+    buildingsGroup.add(group);
+    const entry = { key, seat: owner, x: Math.round(point.x), y: Math.round(y), z: Math.round(point.z) };
+    buildings.push(entry);
+    if (slot) {
+      loadModel(slot).then((source) => {
+        if (!source) return;
+        group.add(fitTerrain(source, BUILDING_SIZE));
+      });
+    } else {
+      const marker = new THREE.Mesh(new THREE.BoxGeometry(70, 70, 70), new THREE.MeshStandardMaterial({ color: 0x9fb3c8, roughness: 0.7 }));
+      marker.position.y = 35;
+      group.add(marker);
+    }
+    onCount?.(units.length);
+    return entry;
   }
 
   /** A hull on the ground: a class-coloured marker with a shadow, so a crowd still reads. */
   function unitMesh(type, seat = 0) {
     const group = new THREE.Group();
     const tint = new THREE.Color(SEAT_COLOURS[seat % SEAT_COLOURS.length]);
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(16, 40, 4, 8), new THREE.MeshStandardMaterial({ color: tint, emissive: tint.clone().multiplyScalar(0.2), roughness: 0.55 }));
-    body.position.y = 34;
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(6, 26, 44), new THREE.MeshStandardMaterial({ color: 0xdbe4f0, roughness: 0.5 }));
-    fin.position.y = 40;
-    const shade = new THREE.Mesh(new THREE.CircleGeometry(22, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(26, 64, 4, 8), new THREE.MeshStandardMaterial({ color: tint, emissive: tint.clone().multiplyScalar(0.2), roughness: 0.55 }));
+    body.position.y = 58;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(9, 40, 66), new THREE.MeshStandardMaterial({ color: 0xdbe4f0, roughness: 0.5 }));
+    fin.position.y = 66;
+    const shade = new THREE.Mesh(new THREE.CircleGeometry(34, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 }));
     shade.rotation.x = -Math.PI / 2;
     shade.position.y = 1.5;
     group.add(body, fin, shade);
@@ -324,11 +452,13 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
     return unit;
   }
 
-  canvas.addEventListener('pointermove', () => {});
   canvas.addEventListener('pointerup', (event) => {
     if (!open || event.button !== 0 || !armed) return;
     const point = groundPoint(event.clientX, event.clientY);
-    if (point) place(armed, point);
+    if (!point) return;
+    // The palette arms either a hull (`scout`, `colony`…) or a structure (`building:mainbase`).
+    if (armed.startsWith('building:')) placeBuilding(armed.slice('building:'.length), point);
+    else place(armed, point);
   });
 
   function resize() {
@@ -357,27 +487,44 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
 
   return {
     /** Show one world. `system` is the map's own record — its id seeds the ground. */
-    open(system, { seat = 0 } = {}) {
+    open(system, { seat = 0, base = null } = {}) {
       open = true;
+      touched = false;
       owner = seat;
       armed = null;
+      placed.base = base ? { ...base } : null;
+      // A world's editor is its own: nothing placed on the last world follows us here.
+      for (const group of [unitsGroup, buildingsGroup]) {
+        for (const child of [...group.children]) group.remove(child);
+      }
+      units.length = 0;
+      buildings.length = 0;
+      onCount?.(0);
       const seed = String(system?.id ?? 'world').split('').reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) >>> 0, 7) + (Number(system?.size) || 1) * 13;
       buildGround(seed);
       buildBase(seat);
+      // The ring stands only where there is a capital: a colony world shows its ground and nothing
+      // else until the editor sets one down.
+      baseGroup.visible = Boolean(placed.base) || (system?.buildings ?? []).includes('mainbase');
       // A dropped-in terrain for this planet type replaces the height field once it has loaded.
       if (art) {
         ground.remove(art);
         art = null;
       }
-      requestTerrainArt(system?.type ?? 'terran');
-      // The base stands *on* the ground, not inside it: the shelf's own height, not a constant.
-      baseGroup.position.set(0, heightAt(0, 0) + 4, 0);
+      requestTerrainArt(system?.type ?? 'terran', `${system?.id ?? ''}|${system?.type ?? ''}`);
+      // The capital: where the editor last put it, else the shelf in the middle of the map. Either
+      // way it stands *on* the ground, not inside it.
+      const home = placed.base ?? { x: 0, z: 0 };
+      baseGroup.position.set(home.x ?? 0, heightAt(home.x ?? 0, home.z ?? 0) + 4, home.z ?? 0);
+      // The downloaded structure, if the owner has dropped one in: `models/buildings/mainbase.glb`.
+      const slot = BUILDING_SLOTS.mainbase;
+      if (slot) {
+        if (!artCache.has(slot)) artCache.set(slot, loadModel(slot));
+        artCache.get(slot).then((source) => { if (source && open) applyBaseArt(source); });
+      }
       resize();
-      // The opening shot: three-quarters high, the base in the middle of the frame.
-      camera.position.set(SCALE * 0.42, SCALE * 0.46, SCALE * 0.52);
-      controls.target.set(0, 30, 0);
-      controls.update();
-      return { seed };
+      openingShot();
+      return { seed, base: placed.base };
     },
     close() {
       open = false;
@@ -385,7 +532,7 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
       controls.target.set(0, 30, 0);
     },
     get isOpen() { return open; },
-    /** Arm the editor with a class; the next click on the ground places one. */
+    /** Arm the editor with a class (`scout`) or a structure (`building:mainbase`). */
     arm(type) {
       armed = type || null;
       return armed;
@@ -393,8 +540,14 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
     get armed() { return armed; },
     addUnit(type, point = null) {
       const spot = point ?? { x: (Math.random() - 0.5) * SCALE * 0.35, y: 40, z: (Math.random() - 0.5) * SCALE * 0.35 };
-      return place(type, spot);
+      const ground = point ? { ...point, y: heightAt(point.x, point.z) + 4 } : { ...spot, y: heightAt(spot.x, spot.z) + 4 };
+      return place(type, ground);
     },
+    /** Stand the capital (or a later building) at a point — the editor's click. */
+    placeBuilding,
+    /** Where the capital stands, and every structure placed on this world. */
+    base: () => (placed.base ? { ...placed.base } : null),
+    buildings: () => buildings.map((entry) => ({ ...entry })),
     undo() {
       const mesh = unitsGroup.children.at(-1);
       if (!mesh) return null;
@@ -404,6 +557,18 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
       return mesh.userData.unit ?? null;
     },
     units: () => units.map((unit) => ({ ...unit })),
+    /** The ground as drawn: which file is in use, and the box it occupies — for a probe. */
+    ground() {
+      if (!art) return { art: false, box: null };
+      const box = new THREE.Box3().setFromObject(art);
+      return {
+        art: true,
+        box: {
+          min: box.min.toArray().map((value) => Math.round(value)),
+          max: box.max.toArray().map((value) => Math.round(value)),
+        },
+      };
+    },
     groundPoint,
     /** Where the eye is — the same reading the other two views give. */
     view() {
@@ -412,6 +577,9 @@ export function createPlanetView({ canvas, container, onCount = null } = {}) {
         target: controls.target.toArray().map((value) => Math.round(value)),
         distance: Math.round(camera.position.distanceTo(controls.target)),
         units: units.length,
+        buildings: buildings.length,
+        base: placed.base ? { ...placed.base } : null,
+        baseDrawn: baseGroup.visible,
       };
     },
     resize,

@@ -18,14 +18,18 @@
   },
   "_length": "Ships are drawn at their class's length (hullLengthOf in tactical-rules.js: fighter 42, warship 126, destroyer 252 arena units), so this file names art only — there is no per-file scale to drift.",
   "_planets": "various_planets.glb holds ten separate worlds, one mesh per material. Each planet type names the meshes it is built from, in order: the surface first, then any cloud shell.",
-  "_terrains": "The ground the planet map (public/planet3d.js) stands on: one GLB per planet type under terrains/. A missing file is not an error — the view falls back to its own seeded height field, so the map is complete with or without art. The shortlist of downloadable, CC-BY terrain models to fill these slots is in models/CREDITS.md; drop the file in and it is used. Keep each under ~150k triangles and 2k textures: the whole ground is one mesh in a browser.",
+  "_terrains": "The ground the planet map (public/planet3d.js) stands on: one or more GLB per planet type under terrains/, tried in order — a world picks its variant by its own id, and a missing file falls through to the next, then to the view's seeded height field, so the map is complete with or without art. Keep each under ~150k triangles and 2k textures: the whole ground is one mesh in a browser. models/CREDITS.md names the author and link of every file here.",
   "terrains": {
-    "terran": "terrains/terran.glb",
-    "ocean": "terrains/ocean.glb",
-    "barren": "terrains/barren.glb",
-    "volcanic": "terrains/volcanic.glb",
-    "ice": "terrains/ice.glb",
-    "gas": "terrains/gas.glb"
+    "terran": ["terrains/terran.glb", "terrains/terran-2.glb", "terrains/terran-3.glb"],
+    "ocean": ["terrains/ocean.glb"],
+    "barren": ["terrains/barren.glb", "terrains/barren-2.glb", "terrains/barren-3.glb"],
+    "volcanic": ["terrains/volcanic.glb", "terrains/volcanic-2.glb"],
+    "ice": ["terrains/ice.glb", "terrains/ice-2.glb", "terrains/ice-3.glb"],
+    "gas": []
+  },
+  "_buildings": "Structures the planet editor can place on the ground, one GLB per key. `mainbase` is the seat's capital; more keys are added here and appear in the editor's build palette with no code change. A missing file draws the procedural stand-in the view already has.",
+  "buildings": {
+    "mainbase": "buildings/mainbase.glb"
   },
   "planetFile": "planets/various.glb",
   "planets": {
