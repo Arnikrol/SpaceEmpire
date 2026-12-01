@@ -11,8 +11,9 @@
  * never accepted.
  */
 import {
-  ACTION_COSTS, ACTION_POINTS, BUILDINGS, ERAS, PLANET_TYPES, SHIPS,
-  beltOf, buildOptions, canAdvance, capacityOf, eraMilestones, findPath, hasShipyard, hullKey, militiaOf, miningYield, popCap,
+  ACTION_COSTS, ACTION_POINTS, BUILDINGS, ERAS, GROUND, PLANET_TYPES, SHIPS,
+  beltOf, buildOptions, canAdvance, capacityOf, colonyShieldMax, colonyShieldOf, eraMilestones, findPath, groundDefence, hasShipyard,
+  hullKey, militiaOf, miningYield, popCap,
   coursePoint, formationYaw, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
   worldRadiusOf,
 } from './empire-rules.js';
@@ -225,6 +226,13 @@ function openUnitMenu(type) {
 /** The structures the planet editor can place today. More keys appear here and in the palette. */
 const PLACEABLE_BUILDINGS = Object.freeze([
   { key: 'mainbase', label: 'Main base', desc: 'The seat’s capital: the colony ship that lands here is broken up into it.' },
+  { key: 'mine', label: 'Alloy mine', desc: BUILDINGS.mine.desc },
+  { key: 'steel', label: 'Steel mine', desc: BUILDINGS.steel.desc },
+  { key: 'water', label: 'Water refinery', desc: BUILDINGS.water.desc },
+  { key: 'power', label: 'Power plant', desc: BUILDINGS.power.desc },
+  { key: 'lab', label: 'Research lab', desc: BUILDINGS.lab.desc },
+  { key: 'shieldgen', label: 'Shield generator', desc: BUILDINGS.shieldgen.desc },
+  { key: 'station', label: 'Orbital station', desc: BUILDINGS.station.desc },
 ]);
 
 /**
@@ -234,6 +242,29 @@ const PLACEABLE_BUILDINGS = Object.freeze([
  * buildings we will add later"*). Where the capital stands is kept per world, so reopening a planet
  * shows the base where the captain put it.
  */
+/**
+ * Where this world's capital stands: the room's own record first (it survives a reload), then whatever
+ * this tab has placed — they are the same numbers once `saveBaseSpot` has written.
+ */
+function baseSpotOf(system) {
+  if (!system) return null;
+  return ui.planetBases?.[system.id] ?? system.baseSpot ?? null;
+}
+
+/** Write the capital's spot into the room so it outlives this tab (the server refuses a second one). */
+function saveBaseSpot(systemId, base) {
+  if (!session || !game || !systemId || !base) return;
+  const system = systemOf(game.state, systemId);
+  if (!system || system.baseSpot) return;
+  asSeat(`/api/games/${session.id}/spot`, { method: 'POST', body: { system: systemId, x: base.x, z: base.z } })
+    .then((answer) => {
+      if (!answer?.state) return;
+      game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+      render();
+    })
+    .catch((error) => note(error.message, 'warn'));
+}
+
 function openPlanet(systemId = ui.selected) {
   const system = systemId ? systemOf(game?.state, systemId) : null;
   if (!system) return;
@@ -257,13 +288,17 @@ function openPlanet(systemId = ui.selected) {
         planet?.arm(null);
         buildPalette();
         openBasePanel();
+        // And it is written to the room, so the spot is still there after a reload or on another screen.
+        saveBaseSpot(ui.selected, base);
       },
       onBaseClick: () => openBasePanel(),
       onGround: () => closeBasePanel(),
     });
   }
-  const base = ui.planetBases?.[system.id] ?? null;
+  const base = baseSpotOf(system);
   planet.open(system, { seat: game.seat, base });
+  // A spot from the room's record has no height of its own: the ground decides where the base stands.
+  if (base) planet.seatBase?.(base);
   window.__planet = planet;
   $('planet-count').textContent = '0';
   refreshPlanetHud({ force: true });
@@ -282,7 +317,7 @@ function openPlanet(systemId = ui.selected) {
  * reading it is not interrupted by a poll.
  */
 function planetHudKey(system) {
-  const spot = ui.planetBases?.[system.id] ?? null;
+  const spot = baseSpotOf(system);
   return [
     system.id,
     (system.buildings ?? []).includes('mainbase') ? 'base' : 'nobase',
@@ -295,7 +330,7 @@ function planetHudKey(system) {
 function refreshPlanetHud({ force = false } = {}) {
   const system = ui.selected ? systemOf(game?.state, ui.selected) : null;
   if (!system || !planet?.isOpen) return;
-  const spot = ui.planetBases?.[system.id] ?? null;
+  const spot = baseSpotOf(system);
   const holds = (system.buildings ?? []).includes('mainbase');
   const colony = colonyHere(system);
   $('planet-name').textContent = `${system.name} · ${PLANET_TYPES[system.type].label} · size ${system.size}`;
@@ -360,7 +395,7 @@ function colonyCard(system) {
   const landing = (ui.orders.colonize ?? []).some((order) => order.fleet === found.fleet.id);
   const left = hullPoolOf(found.fleet, found.ship, found.index).left;
   const stay = system.owner === null && PLANET_TYPES[system.type]?.habit;
-  const spot = ui.planetBases?.[system.id] ?? null;
+  const spot = baseSpotOf(system);
   card.innerHTML = `<h3>Colony ship</h3><p class="note">${stay
     ? `The hull is broken up where it lands, and its ${base.cost} alloys of work and ${base.ore} metals become the main base.`
     : system.owner !== null
@@ -458,7 +493,9 @@ function buildPalette() {
     button.type = 'button';
     button.dataset.place = `building:${building.key}`;
     button.textContent = building.label;
-    button.disabled = (fixed && building.key === 'mainbase') || (building.key === 'mainbase' && !holdsBase);
+    // Everything but the capital is a scene marker until the colony builds it: the palette paints the
+    // colony the captain is planning, the base card is what actually pays for it.
+    button.disabled = building.key === 'mainbase' && (fixed || !holdsBase);
     button.title = button.disabled
       ? building.key === 'mainbase' && !holdsBase
         ? 'The main base is founded by a colony ship — land one here first.'
@@ -483,6 +520,17 @@ function buildPalette() {
     button.textContent = ship.label;
     button.title = ship.desc;
     button.addEventListener('click', () => arm(key, `${ship.label} armed — click the ground to place one.`));
+    box.append(button);
+  }
+  // The ground army is placed the same way, from the same list the colony builds it out of.
+  for (const [key, unit] of Object.entries(GROUND)) {
+    const button = document.createElement('button');
+    button.className = 'chip-btn';
+    button.type = 'button';
+    button.dataset.place = `unit:${key}`;
+    button.textContent = unit.label;
+    button.title = unit.desc;
+    button.addEventListener('click', () => arm(`unit:${key}`, `${unit.label} armed — click the ground to place one.`));
     box.append(button);
   }
   const stop = document.createElement('button');
@@ -724,6 +772,30 @@ function queueColonize() {
     return;
   }
   ui.orders.colonize.push({ fleet: fleet.id, system: fleet.system });
+  sendOrders();
+}
+
+/** The ground army and the factories a colony manages (the owner, 2026-12-01). */
+function queueDivert() {
+  if (!ui.selected || !game) return;
+  if (empirePoolOf().left < ACTION_COSTS.divert.ap) {
+    note('The empire has already acted this turn — advance, refit or divert, not two.', 'warn');
+    return;
+  }
+  ui.orders.divert = true;
+  sendOrders();
+}
+
+/** Bombard a rival colony from orbit: the shield soaks it, the ground fires back. */
+function queueBombard(fleetId) {
+  const fleet = game?.state?.fleets.find((entry) => entry.id === fleetId);
+  const world = fleet ? systemOf(game.state, fleet.system) : null;
+  if (!fleet || !world?.colony || world.owner === game.seat) return;
+  if (fleetShortOfActions(fleet, 'bombard')) {
+    note('A hull in that fleet has no action left this turn.', 'warn');
+    return;
+  }
+  if (!ui.orders.bombard.some((order) => order.fleet === fleetId)) ui.orders.bombard.push({ fleet: fleetId, system: world.id });
   sendOrders();
 }
 
@@ -2313,7 +2385,11 @@ function baseCard(system) {
   const sealed = Boolean(state.ready?.[game.seat]) || state.winner !== null;
   const card = document.createElement('div');
   card.className = 'base-card';
+  const shieldLine = colonyShieldMax(system)
+    ? `<p class="note">Colony shield <b>${colonyShieldOf(system)}/${colonyShieldMax(system)}</b> · ground defence <b>${groundDefence(system) + militiaOf(system)}</b> · army <b>${(system.ground ?? []).length}</b>${ui.orders.divert ? ' · power diverted to the shields' : ''}</p>`
+    : '';
   card.innerHTML = `<h3>Main base</h3><p class="note">${check.ok ? `Ready for ${check.next.name}.` : (check.why ?? '')}</p>`
+    + shieldLine
     + `<h4>Yard queue · ${colony.left}/${colony.total} colony action${colony.total === 1 ? '' : 's'}</h4>`;
   const queue = document.createElement('ol');
   queue.className = 'queue';
@@ -2360,6 +2436,18 @@ function baseCard(system) {
       : `Spend ${check.next.cost} science and the empire’s action.`;
   advance.addEventListener('click', queueAdvance);
   actions.append(advance);
+  // The colony's own skill, paid at the empire's scale: double the shield regrowth this turn.
+  const divert = document.createElement('button');
+  divert.className = 'ghost';
+  divert.textContent = ui.orders.divert ? 'Power diverted' : 'Divert power to the shields';
+  divert.disabled = sealed || ui.orders.divert || empire.left < ACTION_COSTS.divert.ap || !colonyShieldMax(system);
+  divert.title = ui.orders.divert
+    ? 'The shields regrow twice as fast when this turn resolves.'
+    : empire.left < ACTION_COSTS.divert.ap
+      ? 'The empire has already acted this turn.'
+      : 'Doubles every colony’s shield regrowth this turn — one empire action.';
+  divert.addEventListener('click', queueDivert);
+  actions.append(divert);
   card.append(actions);
   return card;
 }
@@ -2455,6 +2543,20 @@ function renderInspector() {
       land.addEventListener('click', () => { ui.fleet = fleet.id; queueColonize(); });
       box.append(land);
     }
+    // A fleet over somebody else's colony can bombard it: the shield soaks the salvo, the ground fires back.
+    const hostile = here?.colony && here.owner !== null && here.owner !== game.seat;
+    if (hostile) {
+      const bombarding = (ui.orders.bombard ?? []).some((order) => order.fleet === fleet.id);
+      const gun = document.createElement('button');
+      gun.className = 'primary';
+      gun.textContent = bombarding ? `Bombarding ${here.name} this turn` : `Bombard ${here.name} (shield ${colonyShieldOf(here)})`;
+      gun.disabled = bombarding || fleetShortOfActions(fleet, 'bombard');
+      gun.title = bombarding
+        ? 'The salvo is written — it lands when the turn resolves.'
+        : `Every hull spends ${ACTION_COSTS.bombard.ap} of its actions; the ground fires back.`;
+      gun.addEventListener('click', () => { ui.fleet = fleet.id; queueBombard(fleet.id); });
+      box.append(gun);
+    }
     const path = ui.selected ? findPath(state, fleet.system, ui.selected) : null;
     const course = courseQueued(fleet.id);
     const short = fleetShortOfActions(fleet, 'move');
@@ -2499,6 +2601,8 @@ function renderInspector() {
   if (system.colony) bits.push(`pop ${system.colony.pop}/${popCap(system)}`);
   if (base) bits.push('main base');
   if (beltOf(system)) bits.push(`belt ${beltOf(system)}`);
+  if (system.colony) bits.push(`shield ${colonyShieldOf(system)}/${colonyShieldMax(system)}`);
+  if ((system.ground ?? []).length) bits.push(`army ${system.ground.length}`);
   const y = systemYield(system);
   world.innerHTML = `
     <h2>World</h2>
@@ -2517,9 +2621,26 @@ function renderInspector() {
       ? 'This world has no main base yet.'
       : system.owner === null
         ? 'Unclaimed: land a colony ship here — its hull is broken up into the main base.'
-        : 'Hostile: bring more attack than its militia plus any fleet in orbit.';
+        : `Hostile: shield ${colonyShieldOf(system)}, ground defence ${groundDefence(system) + militiaOf(system)}. A fleet over it can bombard — the shield soaks it and the ground fires back.`;
     world.append(note);
   }
+  world.append(goalsCard(state));
+}
+
+/**
+ * The captain's path, printed rather than promised (the owner, 2026-12-01: *"make the game completable
+ * starting with 1 colony ship … achieving goals and objectives of winning aka total destruction"*).
+ * The rules measure every line off the state; this only paints them.
+ */
+function goalsCard(state) {
+  const goals = state.goals ?? [];
+  const card = document.createElement('div');
+  card.className = 'base-card goals-card';
+  card.innerHTML = '<h3>Goals</h3>' + goals.map((goal) => {
+    const count = Number.isFinite(goal.want) && goal.want > 0 ? ` <b>${goal.have ?? 0}/${goal.want}</b>` : '';
+    return `<p class="goal${goal.done ? ' done' : ''}">${goal.done ? '✔' : '·'} ${goal.label}${count}<br><span class="dim">${goal.note}</span></p>`;
+  }).join('');
+  return card;
 }
 
 function renderOrders() {

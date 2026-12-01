@@ -9,8 +9,8 @@ import {
   flyStations, stationProblem, stationTurns,
   ACTION_COSTS, ACTION_POINTS, actionPools, hullKey, tierFor,
   BUILDINGS, ERAS, PLANET_TYPES, SHIPS, VICTORY_SYSTEMS,
-  aiOrders, applyBattleOutcome, applyOrders, buildOptions, canAdvance, completeBuild, distanceBetween, eraMilestones, findPath,
-  fleetPower, GALAXY, generateGalaxy,
+  aiOrders, applyBattleOutcome, applyOrders, bombard, buildOptions, canAdvance, completeBuild, distanceBetween, eraMilestones, findPath,
+  fleetPower, GALAXY, generateGalaxy, goalsOf, colonyShieldMax, colonyShieldOf, groundDefence, mainBaseOf, COLONY_SHIELD, GROUND,
   hasShipyard, militiaOf, migrateState, newGame, orderProblem, popCap, queueOrders, resolveBattle, resolveTurn,
   seatOf, seatStrength, seatYields, systemOf, systemYield, travelTurns, TRAVEL_UNITS_PER_TURN, victoryCheck, viewFor,
 } from '../public/empire-rules.js';
@@ -831,4 +831,66 @@ test('the flight director points where the arrows say: yaw swings, pitch lifts, 
   assert.equal(Math.round(Math.hypot(far.x, far.y, far.z)), 24000, 'the distance is the distance');
   const from = coursePoint({ x: 5000, y: -2000, z: 0 }, Math.PI, 0, 3000);
   assert.deepEqual(from, { x: 5000, y: -2000, z: -3000 }, 'and it is measured from where the fleet sits');
+});
+test('a colony shield soaks a bombardment, and the ground answers the ships', () => {
+  const game = seedGame(11);
+  const base = mainBaseOf(game, 0);
+  assert.equal(colonyShieldMax(base), COLONY_SHIELD.base, 'a bare colony holds the base bubble');
+  base.shield = colonyShieldMax(base);
+  base.ground = [{ key: 'tank', hp: GROUND.tank.hp }];
+  const raider = { id: 'fRaid', seat: 1, system: base.id, ships: [{ type: 'corvette', hp: SHIPS.corvette.hull }], move: null };
+  game.fleets.push(raider);
+  const summary = bombard(game, 1, raider, base);
+  assert.equal(summary.power, SHIPS.corvette.attack, 'a corvette brings its own gun');
+  assert.equal(summary.soaked, SHIPS.corvette.attack, 'the shield eats the whole salvo first');
+  assert.equal(colonyShieldOf(base), COLONY_SHIELD.base - SHIPS.corvette.attack, 'and is worn down by it');
+  assert.equal(base.ground.length, 1, 'the ground is untouched while the shield holds');
+  assert.equal(summary.ground, 0, 'nothing reached it');
+  assert.ok(summary.returnFire >= groundDefence(base), 'the tank still fires at the ships overhead');
+  assert.ok(raider.ships.length === 0 || raider.ships[0].hp < SHIPS.corvette.hull, 'and the hull is hurt for it');
+  assert.equal(summary.hullsLost, 1, 'a lone corvette does not survive a world’s militia firing back');
+
+  // A generator doubles the bubble, and a shot that breaks the shield reaches the army.
+  base.buildings.push('shieldgen');
+  assert.equal(colonyShieldMax(base), COLONY_SHIELD.base + BUILDINGS.shieldgen.shield, 'the generator adds its 60');
+  base.shield = 4;
+  const second = bombard(game, 1, { id: 'fRaid2', seat: 1, system: base.id, ships: [{ type: 'battleship', hp: SHIPS.battleship.hull }], move: null }, base);
+  assert.equal(second.ground > 0, true, 'what the shield cannot hold lands on the ground');
+});
+
+test('the shield regrows every turn, and diverting power doubles it', () => {
+  const game = seedGame(13);
+  const base = mainBaseOf(game, 0);
+  base.shield = 0;
+  const plain = systemOf(resolveTurn(game), base.id);
+  assert.equal(colonyShieldOf(plain), Math.round(COLONY_SHIELD.base * COLONY_SHIELD.regen), 'a quarter of the bubble a turn');
+  const diverting = seedGame(13);
+  const again = mainBaseOf(diverting, 0);
+  again.shield = 0;
+  const queued = queueOrders(diverting, 0, { divert: true });
+  assert.equal(queued.pending.divert, true, 'the empire spends its action on the shields');
+  assert.equal(ACTION_COSTS.divert.pool, 'empire', 'and it is the empire’s action, not a colony’s');
+  const next = systemOf(resolveTurn(diverting), again.id);
+  assert.equal(colonyShieldOf(next), Math.round(COLONY_SHIELD.base * COLONY_SHIELD.divert), 'diverted, it regrows twice as fast');
+});
+
+test('the ground army is laid down in a colony, and the goals read the state', () => {
+  const game = seedGame(17);
+  const base = mainBaseOf(game, 0);
+  const options = buildOptions(game, 0, base.id);
+  for (const key of ['tank', 'infantry', 'car']) {
+    assert.ok(options.some((option) => option.kind === 'unit' && option.key === key), `${key} is on the colony’s list`);
+  }
+  assert.ok(options.some((option) => option.key === 'steel'), 'a steel mine is buildable');
+  assert.ok(options.some((option) => option.key === 'water'), 'so is a water refinery');
+  assert.ok(options.some((option) => option.key === 'power'), 'and a power plant');
+  assert.equal(options.some((option) => option.key === 'shieldgen'), false, 'the shield waits for Industry');
+  completeBuild(game, game.seats[0], base, { kind: 'unit', key: 'tank' });
+  assert.deepEqual(base.ground, [{ key: 'tank', hp: GROUND.tank.hp }], 'a finished unit stands on the world');
+  const goals = goalsOf(game, 0);
+  assert.equal(goals[0].key, 'settle');
+  assert.equal(goals.find((goal) => goal.key === 'settle').done, true, 'the base is the first goal, and it is done');
+  assert.equal(goals.find((goal) => goal.key === 'army').done, true, 'a ground unit closes the army goal');
+  assert.equal(goals.find((goal) => goal.key === 'victory').done, false, 'the rival still lives');
+  assert.ok(viewFor(game, 0).goals.length === goals.length, 'the console is handed the same list');
 });

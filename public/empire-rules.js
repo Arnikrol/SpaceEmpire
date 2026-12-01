@@ -82,11 +82,75 @@ export const BUILDINGS = Object.freeze({
     desc: 'The seat’s capital: the colony ship that lands here is broken up into it.',
   },
   mine: { label: 'Alloy mine', cost: 45, ore: 6, yields: { alloys: 2 }, desc: '+2 alloys a turn here.' },
+  steel: { label: 'Steel mine', cost: 55, ore: 9, yields: { alloys: 3 }, desc: '+3 alloys a turn here.' },
+  water: { label: 'Water refinery', cost: 35, ore: 5, yields: { energy: 2 }, pop: 1, desc: '+2 energy and +1 population cap: water is what a colony grows on.' },
+  power: { label: 'Power plant', cost: 55, ore: 10, yields: { energy: 4 }, desc: '+4 energy a turn here.' },
   reactor: { label: 'Fusion reactor', cost: 40, ore: 6, yields: { energy: 2 }, desc: '+2 energy a turn here.' },
   lab: { label: 'Research lab', cost: 55, ore: 8, yields: { science: 2 }, desc: '+2 science a turn here.' },
   habitat: { label: 'Orbital habitat', cost: 70, ore: 12, era: 1, pop: 2, desc: '+2 population cap here.' },
   shipyard: { label: 'Shipyard', cost: 140, ore: 40, era: 1, desc: 'A second yard: hulls can be laid down here.' },
+  // The shield and the station are what a colony is defended *with*: the sector's ships have to break
+  // the shield before the ground means anything (the owner, 2026-12-01).
+  shieldgen: {
+    label: 'Shield generator', cost: 90, ore: 20, era: 1, shield: 60,
+    desc: '+60 colony shield. The shield soaks a bombardment and regrows every turn.',
+  },
+  station: {
+    label: 'Orbital station', cost: 110, ore: 25, era: 1, yields: { science: 1 }, defence: 20,
+    desc: 'A station over the colony: +1 science and +20 ground defence that fires at bombarding ships.',
+  },
 });
+
+/**
+ * The **ground army**. A colony is not taken by a ship overhead — a ship can only bombard it, and the
+ * owner asked for the ground to answer back: *"ground military tanks soldiers with guns, cars planes
+ * with bombs"* (2026-12-01). A unit is laid down in the colony's queue like a building, and then it
+ * stands on the world: it has hull, it shoots at a bombarding fleet, and it soaks a landing.
+ */
+export const GROUND = Object.freeze({
+  infantry: {
+    label: 'Infantry', cost: 25, ore: 4, hp: 20, attack: 6, era: 0,
+    desc: 'Riflemen: the cheapest way to hold a world.',
+  },
+  car: {
+    label: 'Scout car', cost: 30, ore: 6, hp: 26, attack: 9, era: 0,
+    desc: 'Wheels and a mounted gun: it gets there first.',
+  },
+  tank: {
+    label: 'Tank', cost: 45, ore: 10, hp: 48, attack: 15, era: 0,
+    desc: 'Armour that breaks a landing.',
+  },
+  plane: {
+    label: 'Bomber', cost: 60, ore: 12, hp: 30, attack: 20, era: 1,
+    desc: 'Wings with bombs: the ground’s own answer to a ship overhead.',
+  },
+});
+
+/** The colony shield: what a bombardment has to chew through before the ground is touched. */
+export const COLONY_SHIELD = Object.freeze({ base: 40, regen: 0.25, divert: 0.5 });
+
+/** How much shield a colony can hold: its own base and one generator at a time. */
+export function colonyShieldMax(system) {
+  if (!system?.colony) return 0;
+  const generators = (system.buildings ?? []).filter((key) => key === 'shieldgen').length;
+  return COLONY_SHIELD.base + generators * (BUILDINGS.shieldgen.shield ?? 0);
+}
+
+/** The shield it holds right now, never above the maximum its generators can hold. */
+export function colonyShieldOf(system) {
+  const max = colonyShieldMax(system);
+  if (!max) return 0;
+  const held = Number(system.shield);
+  return Math.max(0, Math.min(max, Number.isFinite(held) ? Math.round(held) : max));
+}
+
+/** What the ground fires at a fleet overhead: its units, its station, and the militia. */
+export function groundDefence(system) {
+  const units = (system?.ground ?? []).reduce((sum, unit) => sum + (GROUND[unit.key]?.attack ?? 0), 0);
+  const stations = (system?.buildings ?? []).filter((key) => key === 'station').length;
+  return units + stations * (BUILDINGS.station.defence ?? 0);
+}
+
 
 /**
  * The era ladder — the game's ages, printed on the console as
@@ -473,8 +537,7 @@ function say(state, seat, text) {
 /* ---------------------------------------------------------------- economy -- */
 
 export const seatOf = (state, id) => state.seats.find((seat) => seat.id === id) ?? null;
-export const systemOf = (state, id) => state.systems.find((system) => system.id === id) ?? null;
-export const fleetsAt = (state, systemId) => state.fleets.filter((fleet) => fleet.system === systemId && fleet.ships.length);
+export const systemOf = (state, id) => state.systems.find((system) => system.id === id) ?? null;export const fleetsAt = (state, systemId) => state.fleets.filter((fleet) => fleet.system === systemId && fleet.ships.length);
 export const fleetPower = (fleet) => fleet.ships.reduce((sum, ship) => sum + (SHIPS[ship.type]?.attack ?? 0), 0);
 
 /**
@@ -509,8 +572,9 @@ export const capacityOf = (ship) => SHIPS[ship?.type]?.hold ?? SHIPS[ship?.type]
 export function popCap(system) {
   if (!system) return 0;
   const base = (PLANET_TYPES[system.type]?.pop ?? 0) + system.size;
-  const habitats = (system.buildings ?? []).filter((key) => key === 'habitat').length;
-  return base + habitats * (BUILDINGS.habitat.pop ?? 0);
+  let room = 0;
+  for (const key of system.buildings ?? []) room += BUILDINGS[key]?.pop ?? 0;
+  return base + room;
 }
 
 /** One colony's output, before the era multiplier. */
@@ -580,6 +644,11 @@ export function buildOptions(state, seatId, systemId) {
     if ((building.era ?? 0) > seat.era) continue;
     if ((system.buildings ?? []).includes(key)) continue;
     out.push({ kind: 'building', key, label: building.label, cost: building.cost, ore: building.ore ?? 0, era: building.era ?? 0, desc: building.desc });
+  }
+  // The ground army is laid down here too: a colony builds what stands on it.
+  for (const [key, unit] of Object.entries(GROUND)) {
+    if ((unit.era ?? 0) > seat.era) continue;
+    out.push({ kind: 'unit', key, label: unit.label, cost: unit.cost, ore: unit.ore ?? 0, era: unit.era ?? 0, desc: unit.desc });
   }
   return out;
 }
@@ -888,13 +957,15 @@ export const ACTION_COSTS = Object.freeze({
   move: { label: 'Course', pool: 'hull', ap: 1 },
   station: { label: 'Station course', pool: 'hull', ap: 1 },
   colonize: { label: 'Land a colony', pool: 'hull', ap: 1 },
+  bombard: { label: 'Bombard', pool: 'hull', ap: 1 },
   advance: { label: 'Advance the era', pool: 'empire', ap: 1 },
   refit: { label: 'Refit', pool: 'empire', ap: 1 },
+  divert: { label: 'Divert power', pool: 'empire', ap: 1 },
 });
 
 /** The empty order sheet: one shape for the server's `pending` and the page's copy. */
 export const blankPending = () => ({
-  build: [], move: [], colonize: [], advance: false, cancel: [], refit: [], station: [],
+  build: [], move: [], colonize: [], bombard: [], advance: false, cancel: [], refit: [], station: [], divert: false,
 });
 
 /** One key per hull of a fleet, stable for the turn: its own id when it carries one. */
@@ -1054,6 +1125,39 @@ export function queueOrders(state, seatId, orders = {}) {
     if (!pay('empire', seat.id, ACTION_COSTS.advance.ap)) refuse('advance', 'the empire has already acted this turn.');
     else pending.advance = true;
   }
+  // Diverting power is the colony's own skill at the empire's scale: it doubles every shield's regen
+  // for the turn, and it is the same one point an era advance or a refit would have spent.
+  if (orders.divert) {
+    if (!pay('empire', seat.id, ACTION_COSTS.divert.ap)) refuse('divert', 'the empire has already acted this turn.');
+    else pending.divert = true;
+  }
+  // Bombardment: a fleet over a rival colony may hit the ground instead of fighting a fleet — the
+  // shield soaks it and the ground fires back (see `bombard`).
+  for (const order of Array.isArray(orders.bombard) ? orders.bombard : []) {
+    const fleet = state.fleets.find((entry) => entry.id === order?.fleet);
+    if (!fleet || fleet.seat !== seatId || fleet.move) continue;
+    const target = order?.system ? systemOf(state, order.system) : null;
+    if (!target) continue;
+    // Either already over the world, or flying to it this very turn: a salvo written with the course
+    // is the answer to a colony that would otherwise force a board the moment the fleet arrives.
+    const arriving = pending.move.some((course) => course.fleet === fleet.id && course.to === target.id);
+    if (fleet.system !== target.id && !arriving) continue;
+    if (!target.colony || target.owner === null || target.owner === seatId) continue;
+    if (!fleet.ships.some((ship) => isCombatHull(ship.type))) continue;
+    // A salvo is not a course: it rides along with the course that brings the fleet, and a world can
+    // only be under one salvo a turn.
+    if (pending.bombard.some((entry) => entry.fleet === fleet.id)) continue;
+    const short = payFleet(fleet, 'bombard');
+    if (short) {
+      refuse('bombard', short);
+      continue;
+    }
+    // Written with the course, the salvo rides it: the order set is the fleet's own move entry, so
+    // the shot leaves the tubes the moment the hulls arrive (see step 4b of `resolveTurn`).
+    const course = pending.move.find((entry) => entry.fleet === fleet.id && entry.to === target.id);
+    if (course) course.salvo = target.id;
+    pending.bombard.push({ fleet: fleet.id, system: target.id });
+  }
   // A refit is bought out of science, one step of one class's path at a time: the class has to
   // exist in the yard's reach (era) and the bank has to hold the price.
   for (const item of Array.isArray(orders.refit) ? orders.refit : []) {
@@ -1155,6 +1259,7 @@ export function applyOrders(state, seatId, orders) {
     fleet.move = {
       path: path.path, steps: path.steps, leg: 0, left: costs[0] ?? 1, costEach: costs,
       to: order.to, from: fleet.system, turns: path.cost, departed: state.turn,
+      salvo: order.salvo ?? null,
     };
     const way = path.relay ? ' by relay' : '';
     say(state, seatId, `${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'} leave${fleet.ships.length === 1 ? 's' : ''} ${systemOf(state, fleet.system)?.name} for ${systemOf(state, order.to)?.name}${way}.`);
@@ -1181,6 +1286,54 @@ export function applyOrders(state, seatId, orders) {
     say(state, seatId, `${system.name} is settled — the colony ship is broken up for the main base: ${base.cost} alloys of work and ${base.ore} metals.`);
     if (!fleet.ships.length) state.fleets = state.fleets.filter((entry) => entry.id !== fleet.id);
   }
+}
+
+/**
+ * What this captain is trying to do — the game made completable (the owner, 2026-12-01: *"make the game
+ * completable starting with 1 colony ship and making your way through the game achieving goals and
+ * objectives of winning aka total destruction"*). The list is the opening order's own path: land the
+ * hull, get a mine up, reach Industry, hold three worlds, raise a shield, field an army — and win by
+ * being the last civilisation standing. Every item is measured off the state, so the console can print
+ * progress rather than promise it.
+ */
+export function goalsOf(state, seatId) {
+  const seat = seatOf(state, seatId);
+  const mine = state.systems.filter((system) => system.owner === seatId && system.colony);
+  const base = mainBaseOf(state, seatId);
+  const rivals = state.seats.filter((entry) => entry.id !== seatId && entry.alive !== false);
+  const built = (key) => mine.some((system) => (system.buildings ?? []).includes(key));
+  const army = mine.reduce((sum, system) => sum + (system.ground ?? []).length, 0);
+  const killed = rivals.filter((entry) => !entry.alive).length;
+  return [
+    {
+      key: 'settle', label: 'Found the main base', done: Boolean(base),
+      note: base ? base.name : 'Land the colony ship on a world.',
+    },
+    {
+      key: 'mine', label: 'Raise an alloy mine', done: built('mine') || built('steel'),
+      note: 'The mine is what pays for everything after it.',
+    },
+    {
+      key: 'industry', label: 'Reach the Industry era', done: (seat?.era ?? 0) >= 1,
+      note: 'Advance at the main base: 120 science and the milestones.',
+    },
+    {
+      key: 'holdings', label: 'Hold three worlds', done: mine.length >= 3,
+      have: mine.length, want: 3, note: 'One hull, one world: colony ships are the only door.',
+    },
+    {
+      key: 'shield', label: 'Raise a shield generator', done: built('shieldgen'),
+      note: 'A shield is what stops a bombardment from reaching the ground.',
+    },
+    {
+      key: 'army', label: 'Field a ground unit', done: army > 0, have: army, want: 1,
+      note: 'The ground answers a fleet overhead; tanks and bombers answer it harder.',
+    },
+    {
+      key: 'victory', label: 'Destroy every rival', done: rivals.length > 0 && killed >= rivals.length,
+      have: killed, want: rivals.length, note: 'The last civilisation standing wins the galaxy.',
+    },
+  ];
 }
 
 /**
@@ -1261,6 +1414,104 @@ export function applyBattleOutcome(state, battle, survivors) {
  * out-fight — taking a capital is a fleet job, not a raid.
  */
 export const militiaOf = (system) => (system?.colony ? 10 + system.size * 5 + system.colony.pop * 2 : 0);
+
+/**
+ * **Bombardment**: what a fleet overhead can do to a colony, and what the colony does back.
+ *
+ * The owner asked for the ground to matter (2026-12-01): *"colonies should have shield health to
+ * protect the sector against ship bombardments, it regens, and can use a skill to divert power to
+ * it"*. So a bombardment meets the **colony shield** first, then the ground army, then the people and
+ * the works; and every shot is answered by `groundDefence` plus the militia, which chews into the
+ * hulls that fired. A colony whose population is bombed away is gone — the world is left unclaimed,
+ * which is what makes a bombardment a way to win rather than a way to annoy.
+ *
+ * Returns a summary for the log and for the tests; the state is mutated, exactly as the rest of
+ * `applyOrders` does.
+ */
+export function bombard(state, seatId, fleet, system) {
+  const ships = fleet.ships.filter((ship) => isCombatHull(ship.type));
+  if (!ships.length || !system?.colony) return null;
+  // The mark the battle step reads: a world under a salvo is not also a tactical board this turn.
+  system.bombarded = seatId;
+  const power = ships.reduce((sum, ship) => sum + (SHIPS[ship.type]?.attack ?? 0), 0);
+  const max = colonyShieldMax(system);
+  const held = colonyShieldOf(system);
+  const soaked = Math.min(held, power);
+  system.shield = held - soaked;
+  let left = power - soaked;
+  const summary = { system: system.id, owner: system.owner, power, soaked, ground: 0, people: 0, returnFire: 0, razed: false, hullsLost: 0 };
+
+  // The shield is what stands between a fleet and the ground; while it holds, the ground is untouched.
+  if (soaked) say(state, seatId, `${system.name}: the colony shield takes ${soaked} of ${power} — ${system.shield}/${max} still up.`);
+
+  // Then the army, cheapest first: a bombardment kills the units that are in the way.
+  const ground = system.ground ?? [];
+  while (left > 0 && ground.length) {
+    const order = ground.map((unit, index) => ({ unit, index, hp: GROUND[unit.key]?.hp ?? 1 })).sort((a, b) => a.hp - b.hp);
+    const target = order[0];
+    const bite = Math.min(target.unit.hp ?? target.hp, left);
+    target.unit.hp = (target.unit.hp ?? target.hp) - bite;
+    left -= bite;
+    summary.ground += bite;
+    if (target.unit.hp <= 0) {
+      ground.splice(target.index, 1);
+      say(state, seatId, `${system.name}: a ${GROUND[target.unit.key]?.label ?? 'unit'} is destroyed on the ground.`);
+    }
+  }
+  system.ground = ground;
+
+  // What is left falls on the people, and then on the works.
+  if (left > 0) {
+    const killed = Math.min(system.colony.pop, Math.ceil(left / 12));
+    system.colony.pop -= killed;
+    summary.people = killed;
+    left -= killed * 12;
+    if (killed) say(state, seatId, `${system.name}: the bombardment kills ${killed} population.`);
+  }
+  if (left > 0) {
+    const works = system.buildings.filter((key) => key !== 'mainbase');
+    if (works.length) {
+      const lost = works[works.length - 1];
+      system.buildings = system.buildings.filter((key) => key !== lost);
+      system.colony.queue = [];
+      say(state, seatId, `${system.name}: ${BUILDINGS[lost]?.label ?? lost} is bombed out.`);
+    }
+  }
+
+  // The ground fires back at the ships that are firing at it.
+  const defence = groundDefence(system) + militiaOf(system);
+  if (defence > 0) {
+    let hurts = defence;
+    summary.returnFire = defence;
+    while (hurts > 0 && fleet.ships.length) {
+      const target = fleet.ships.reduce((a, b) => ((a.hp ?? 0) <= (b.hp ?? 0) ? a : b));
+      const bite = Math.min(target.hp ?? 0, hurts);
+      target.hp = (target.hp ?? 0) - bite;
+      hurts -= bite;
+      if (target.hp <= 0) {
+        fleet.ships.splice(fleet.ships.indexOf(target), 1);
+        summary.hullsLost += 1;
+        say(state, seatId, `${system.name}: the ground’s fire takes a ${SHIPS[target.type]?.label ?? 'hull'} out of orbit.`);
+      }
+    }
+    say(state, seatId, `${system.name}: the ground answers with ${defence} — ${summary.hullsLost} hull${summary.hullsLost === 1 ? '' : 's'} lost.`);
+  }
+
+  // A colony with nobody left is a dead colony: the world is unclaimed and the sector is empty.
+  if (system.colony.pop <= 0) {
+    const razed = seatOf(state, system.owner);
+    summary.razed = true;
+    system.colony = null;
+    system.ground = [];
+    system.buildings = [];
+    system.shield = 0;
+    system.owner = null;
+    say(state, seatId, `${system.name} is bombed flat — ${razed?.name ?? 'its colony'} holds nothing there any more.`);
+    eliminateDone(state);
+  }
+  if (!fleet.ships.length) state.fleets = state.fleets.filter((entry) => entry.id !== fleet.id);
+  return summary;
+}
 
 /**
  * One battle in one system, resolved in rounds.
@@ -1400,7 +1651,15 @@ function runIndustry(state) {
 export function completeBuild(state, seat, system, item) {
   if (item.kind === 'building') {
     system.buildings.push(item.key);
+    // A generator is a shield, not just a number: a colony that raises one gets the whole bubble at once.
+    if (item.key === 'shieldgen') system.shield = colonyShieldMax(system);
     say(state, seat.id, `${system.name}: ${BUILDINGS[item.key]?.label ?? item.key} is online.`);
+    return;
+  }
+  if (item.kind === 'unit') {
+    const unit = GROUND[item.key];
+    system.ground = [...(system.ground ?? []), { key: item.key, hp: unit?.hp ?? 1 }];
+    say(state, seat.id, `${system.name}: a ${unit?.label ?? item.key} rolls off the line.`);
     return;
   }
   const ship = SHIPS[item.key];
@@ -1434,10 +1693,22 @@ export function resolveTurn(state, { aiFor = null } = {}) {
   const rng = makeRng(next.seed * 31 + next.turn * 9973);
   // Encounters are this turn's news: the previous list has already been played out.
   next.encounters = [];
+  // A salvo is one turn's business: the mark that keeps a bombarded world off the tactical board is
+  // cleared here, so the same world can be fought over next turn.
+  for (const system of next.systems) system.bombarded = null;
+  // The sheet is cleared as it is applied, so the flags that act *during* the turn are read first.
+  const diverting = new Set();
+  // A salvo lands **after the fleets sail** (step 4b): a captain may write "fly there and bombard" in
+  // one turn, which is the only way to answer a colony before its militia drags him onto a board.
+  const salvos = [];
   for (const seat of next.seats) {
     if (!seat.alive) continue;
     const orders = next.pending?.[seat.id];
-    if (orders) applyOrders(next, seat.id, orders);
+    if (orders) {
+      if (orders.divert) diverting.add(seat.id);
+      for (const order of orders.bombard ?? []) salvos.push({ seat: seat.id, ...order });
+      applyOrders(next, seat.id, orders);
+    }
     next.pending[seat.id] = blankPending();
     next.ready[seat.id] = false;
   }
@@ -1462,6 +1733,13 @@ export function resolveTurn(state, { aiFor = null } = {}) {
       if (system.owner !== seat.id || !system.colony) continue;
       const cap = popCap(system);
       if (system.colony.pop < cap && next.turn % 2 === 0) system.colony.pop += 1;
+      // The colony shield regrows every turn, and a captain who spent the empire's action on
+      // `divert` doubles that regrowth for the turn (the owner, 2026-12-01).
+      const shieldMax = colonyShieldMax(system);
+      if (shieldMax) {
+        const rate = diverting.has(seat.id) ? COLONY_SHIELD.divert : COLONY_SHIELD.regen;
+        system.shield = Math.min(shieldMax, colonyShieldOf(system) + Math.max(1, Math.round(shieldMax * rate)));
+      }
       const queue = system.colony.queue;
       if (!queue.length) continue;
       const item = queue[0];
@@ -1491,16 +1769,30 @@ export function resolveTurn(state, { aiFor = null } = {}) {
   runIndustry(next);
 
   // 4 — fleets sail, and the ones already in a sector fly their own course about it.
+  const arrivals = [];
   for (const fleet of next.fleets) {
     if (!fleet.move) continue;
     fleet.move.left -= 1;
     if (fleet.move.left > 0) continue;
     fleet.move.leg += 1;
     fleet.system = fleet.move.path[fleet.move.leg];
-    if (fleet.move.leg >= fleet.move.path.length - 1) fleet.move = null;
-    else fleet.move.left = Math.max(1, fleet.move.costEach?.[fleet.move.leg] ?? 1);
+    if (fleet.move.leg >= fleet.move.path.length - 1) {
+      // A salvo written with the course lands on arrival, before the battle step can open a board.
+      if (fleet.move.salvo && fleet.move.salvo === fleet.system) arrivals.push({ seat: fleet.seat, fleet: fleet.id });
+      fleet.move = null;
+    } else fleet.move.left = Math.max(1, fleet.move.costEach?.[fleet.move.leg] ?? 1);
   }
   flyStations(next);
+
+  // 4b — the salvos: every bombarding fleet that is over its target now hits the ground. A world under
+  // a salvo is marked, so the battle step below does not also open a board over it.
+  for (const salvo of [...salvos, ...arrivals]) {
+    const fleet = next.fleets.find((entry) => entry.id === salvo.fleet);
+    if (!fleet || fleet.seat !== salvo.seat) continue;
+    const world = systemOf(next, fleet.system);
+    if (!world?.colony || world.owner === null || world.owner === salvo.seat) continue;
+    bombard(next, salvo.seat, fleet, world);
+  }
 
   // 5 — battles.
   for (const system of next.systems) {
@@ -1510,6 +1802,9 @@ export function resolveTurn(state, { aiFor = null } = {}) {
     const fighting = present.filter((fleet) => fleet.ships.some((ship) => isCombatHull(ship.type)));
     const flags = [...new Set(fighting.map((fleet) => fleet.seat))];
     const intruder = system.owner !== null ? flags.find((seat) => seat !== system.owner) : null;
+    // A salvo already fired at this world this turn *is* the meeting: the captain who wrote
+    // `bombard` chose the ground over the board, so no tactical battle is opened here (2026-12-01).
+    if (system.bombarded) continue;
     if (flags.length < 2 && !(intruder !== null && system.colony)) continue;
     const bySeat = new Map();
     for (const fleet of present) {
@@ -1725,6 +2020,8 @@ export function viewFor(state, seatId) {
     // The action pools of this seat's own resources, spent down by the sheet above: each
     // hull, each colony and the empire has one pool a turn, and every order draws on it.
     actions: actionPools(state, seatId),
+    // The path the captain is on, measured off the state: settle, mine, era, holdings, shield, army, win.
+    goals: goalsOf(state, seatId),
     ready: Object.fromEntries(state.seats.map((seat) => [seat.id, Boolean(state.ready?.[seat.id])])),
     // A battle is the business of the two captains fighting it, and a WEGO round is secret
     // until both sides seal it: the rival's written orders never leave the server.

@@ -1067,3 +1067,59 @@ online"*. A second room (6ERB) covered the reload path and the "set the spot" bu
 be set again; that is written down here rather than fixed, because persisting it means a field per system
 on the server. Touch and pinch are still unchecked, and no landing was tried on an ice/barren world where
 `PLANET_TYPES[type].habit` is what decides.
+
+## A colony to manage, an army to defend it (2026-12-01)
+
+The owner's brief: *"add the missing mechanics … building settlements on the planets and space stations around
+the planet and asteroid mining, I want steel mines on the planet and water refineries, power plants etc. all
+needed for a thriving colony … as well as ground military tanks soldiers with guns cars planes with bombs,
+colonies should have shield health to protect the sector against ship bombardments, it regens and can use a
+skill to divert power to it, make the game completable … winning aka total destruction"*.
+
+**The colony economy.** `BUILDINGS` gained the works a colony is actually made of — **steel mine** (+3 alloys),
+**water refinery** (+2 energy, +1 population cap), **power plant** (+4 energy), **orbital station** (+1 science,
++20 ground defence), **shield generator** (+60 shield) — beside the mine, reactor, lab, habitat and shipyard
+that were already there. `popCap` now reads every building's `pop`, not just the habitat.
+
+**The ground army.** `GROUND` — infantry (25 alloys, 20 hp, 6 attack), scout car (30/26/9), tank (45/48/15),
+bomber (60/30/20, Industry) — is laid down in the colony queue as `kind: 'unit'` and stands on the world when
+it finishes (`completeBuild`). It shoots at bombarding ships through `groundDefence`, and it soaks a landing.
+
+**The colony shield.** Every colony holds `COLONY_SHIELD.base` (40), plus 60 per generator, and regrows a
+quarter of its bubble a turn (`COLONY_SHIELD.regen`). `divert` is a new **empire action**: it doubles every
+colony's regrowth for the turn, and it shares the empire's one point with an era advance and a refit.
+
+**Bombardment.** A new order (`ACTION_COSTS.bombard`, paid by every hull of the fleet) can be written with the
+course that brings the fleet, so the shot leaves the tubes **on arrival** (`fleet.move.salvo`, resolved in step
+4b after the fleets sail). The salvo meets the shield first, then the ground army, then the people and the
+works; `groundDefence + militiaOf` fires back into the hulls in orbit, and a colony whose population reaches
+zero is bombed flat — the world is left unclaimed, which is how a bombardment wins a war. A world under a salvo
+is marked for the turn, so the battle step does not *also* open a tactical board over it: **bombard or fight,
+one or the other**. Without a salvo the meeting is a battle the captain plays, exactly as before.
+
+**Goals.** `goalsOf(state, seat)` measures the path off the state — found the base, raise a mine, reach
+Industry, hold three worlds, raise a shield, field a ground unit, destroy every rival — and `viewFor` hands the
+list to the console, which prints it under the World card with ✔ and progress.
+
+**The console reads all of it**: the shield/defence/army line on the base card and on a hostile world, the
+**Divert power** button beside Advance, a **Bombard <world> (shield N)** button on a fleet over a rival colony,
+the ground army and the new works in the planet palette (units as `unit:tank`), and the goals card.
+
+**Two real players played it.** A room created by `Alfa` and joined by `Bravo` (the `join` endpoint turns the
+rival seat into a human one): both landed their colony ships on turn 1, Bravo laid down a corvette and Alfa an
+infantry, Alfa diverted power, Bravo flew the corvette at Alfa's home and booked the salvo **with the course**
+(`pending.move[0].salvo = s5`). On arrival the log read *"Ixa: the colony shield takes 8 of 8 — 32/40 still
+up."*, *"the ground's fire takes a Corvette out of orbit"* and *"the ground answers with 55 — 1 hull lost"*, and
+**no battle opened** — the salvo had claimed the meeting. `npm test` → **191/191** (three new rules tests:
+shield-soak and return fire, regen with and without divert, army build + goals).
+
+**Still a first pass.** The colony is managed at the world's own card (queue + shield + divert), not a separate
+colony screen; buildings are still placed as markers on the planet map (the palette paints what the colony is
+planning to build, the base card is what pays for it); stations are a building, not a separate orbit object;
+space battles remain the tactical board. The victory condition is the existing last-civilisation-standing check,
+now *shown* as a goal.
+
+**Not verified** — a colony was never bombed to zero population in a live match (only in rules tests), so
+"bombed flat" is untested on the wire; the ground army's effect on a *landing* (as opposed to bombardment) is
+not wired — a landing still only checks the world's habitability; and no Sketchfab model has been added yet:
+the buildings and units are still procedural markers on the ground.

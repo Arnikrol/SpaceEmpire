@@ -151,6 +151,29 @@ twenty more), so the capital is a place inside a country rather than the whole o
 picks by its own id) with a seeded height field as the floor when there is no file. The ground is
 squashed twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs.
 
+**What a colony is made of.** The works are `BUILDINGS` entries, and each pays its alloys over the queue's
+turns and its metals when it comes online: **alloy mine** (+2 alloys), **steel mine** (+3), **water refinery**
+(+2 energy and +1 population cap), **power plant** (+4 energy), **fusion reactor** (+2 energy), **research lab**
+(+2 science), **orbital station** (+1 science, +20 ground defence), **shield generator** (+60 shield), and the
+**shipyard** that makes a second world a yard. A colony also raises a **ground army** — infantry, scout car,
+tank, and (from Industry) a bomber — out of the same queue (`kind: 'unit'`), and those units stand on the
+world: they fire at a bombarding fleet and soak the next landing.
+
+**A colony has a shield, and a captain can lean on it.** Every colony holds 40 points of shield plus 60 per
+generator, and regrows a quarter of it a turn; the **Divert power** button spends the empire's one action to
+double that regrowth for the turn (it shares the point with an era advance and a refit, so a captain chooses).
+
+**Bombardment is a choice, not an accident.** A fleet over a rival colony can be given a **Bombard** order —
+best written with the course that brings it, because the salvo rides the course and leaves the tubes on
+arrival. It meets the shield, then the army, then the people and the works; the ground fires back into the
+hulls overhead, and a colony whose people are gone is bombed flat and the world left unclaimed. A world under a
+salvo is marked for that turn, so the tactical battle is **not** also opened over it: bombard or fight, one or
+the other. Without a salvo the meeting is the board, exactly as it was.
+
+**The path is printed.** `goalsOf` measures the captain's progress off the state — found the base, raise a
+mine, reach Industry, hold three worlds, raise a shield, field a ground unit, destroy every rival — and the
+console prints it under the World card with ticks and counts, so "the last civilisation standing" is a target
+rather than a slogan.
 **The maps are a chain, and the wheel walks it**: pull in on the star map past its near stop and the
 selected star's **sector** opens; dive at the world in that sector until its disc covers **more than 60 %
 of the screen** and the **surface map** opens; pull out past the whole planet and the sector takes over

@@ -582,9 +582,10 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     }
     const point = groundPoint(event.clientX, event.clientY);
     if (!point) return;
-    // The palette arms either a hull (`scout`, `colony`…) or a structure (`building:mainbase`).
+    // The palette arms a hull (`scout`, `colony`…), a structure (`building:mine`) or a ground unit
+    // (`unit:tank`). A unit is a hull on the ground with its own class, so it is the same placement.
     if (armed.startsWith('building:')) placeBuilding(armed.slice('building:'.length), point);
-    else place(armed, point);
+    else place(armed.startsWith('unit:') ? armed.slice('unit:'.length) : armed, point);
   });
 
   function resize() {
@@ -730,6 +731,15 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
         base: placed.base ? { ...placed.base } : null,
         baseDrawn: baseGroup.visible,
       };
+    },
+    /** Give the base a spot from a saved record: the HUD and the ground both need the height. */
+    seatBase(spot) {
+      if (!spot) return null;
+      const y = Math.max(heightAt(spot.x, spot.z), spot.y ?? 0);
+      baseGroup.visible = true;
+      baseGroup.position.set(spot.x, y, spot.z);
+      placed.base = { key: 'mainbase', x: Math.round(spot.x), y: Math.round(y), z: Math.round(spot.z) };
+      return placed.base;
     },
     resize,
     dispose() {
