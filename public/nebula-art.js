@@ -395,8 +395,12 @@ function bankSeed(bank) {
  * Build the banks. `update(dt, camera)` faces the sheets at the eye, drifts the cloud and
  * raises each wall as the camera crosses it — three things per frame, which is all the
  * arena does either.
+ *
+ * `palettes` and `opacity` are the only things a caller may change: the sector wants the
+ * arena's three gas palettes at full density, the galaxy map wants its own set of nebula
+ * colours at a whisper, because a galaxy's gas is seen from far outside it.
  */
-export function createNebulaBankField(banks = []) {
+export function createNebulaBankField(banks = [], { palettes = BANK_PALETTES, opacity = 0.62 } = {}) {
   const group = new THREE.Group();
   group.name = 'nebula-banks';
   const sheets = [];
@@ -411,7 +415,9 @@ export function createNebulaBankField(banks = []) {
   }));
 
   for (const [index, bank] of list.entries()) {
-    const palette = BANK_PALETTES[index % BANK_PALETTES.length];
+    // A bank may name its own palette: the galaxy's core is warm where its arms are cold, and
+    // one list of three colours cannot carry both.
+    const palette = bank.palette ?? palettes[index % palettes.length];
     const material = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: (bank.seed % 7) * 3.7 },
@@ -420,8 +426,9 @@ export function createNebulaBankField(banks = []) {
         uColorC: { value: new THREE.Color(palette[2]) },
         uScale: { value: 2.6 + (bank.seed % 5) * 0.4 },
         // Dense on purpose: this is the cloud a captain hides in, so it has to read as
-        // something you can be *inside*, not as a veil over the sky.
-        uOpacity: { value: 0.62 },
+        // something you can be *inside*, not as a veil over the sky. A bank may ask for its
+        // own density — the galaxy's thin sheets and its bright knots are the same shader.
+        uOpacity: { value: Number.isFinite(bank.opacity) ? bank.opacity : opacity },
       },
       vertexShader: nebulaVertexShader,
       fragmentShader: nebulaQuadShader(3),

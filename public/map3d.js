@@ -19,9 +19,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
-import { PLANET_TYPES } from './empire-rules.js';
+import { PLANET_TYPES, GALAXY } from './empire-rules.js';
 import { loadModel } from './model-art.js';
 import { createNebulaSky } from './nebula-art.js';
+import { createGalaxyCloud } from './galaxy-cloud.js';
 
 const STAR_COLOURS = {
   terran: 0x6ee7a8, ocean: 0x63b3ed, barren: 0x9aa7bb, volcanic: 0xf6ad55, ice: 0xc7e9ff, gas: 0xd6bcfa,
@@ -39,16 +40,16 @@ export function createStarMap({ canvas, container, onPick }) {
   container.append(labelRenderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x050810, 0.00035);
+  scene.fog = new THREE.FogExp2(0x050810, 0.00029);
 
-  const camera = new THREE.PerspectiveCamera(46, 1, 1, 6000);
-  camera.position.set(820, 620, 980);
+  const camera = new THREE.PerspectiveCamera(46, 1, 1, 7200);
+  camera.position.set(984, 744, 1176);
 
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.07;
   controls.minDistance = 120;
-  controls.maxDistance = 2600;
+  controls.maxDistance = 3120;
   controls.rotateSpeed = 0.55;
   controls.zoomSpeed = 0.8;
   controls.target.set(0, 0, 0);
@@ -61,103 +62,63 @@ export function createStarMap({ canvas, container, onPick }) {
   rim.position.set(-700, -300, -600);
   scene.add(rim);
 
-  // The sky: a shell of dim points, so a star map reads as a place rather than a diagram.
+  // The sky: a shell of dim stars, so a star map reads as a place rather than a diagram. A real
+  // field is not one colour — a few blue-white giants, many faint dwarfs, the odd warm one — so
+  // the points carry their own colours instead of a single tint.
   {
-    const count = 2200;
+    const count = 3000;
     const positions = new Float32Array(count * 3);
+    const colours = new Float32Array(count * 3);
     let seed = 0x51ace;
     const random = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 4294967296;
     };
+    const star = new THREE.Color();
     for (let i = 0; i < count; i += 1) {
       const u = random() * 2 - 1;
       const theta = random() * Math.PI * 2;
-      const r = 2200 + random() * 1400;
+      const r = 2400 + random() * 1600;
       const s = Math.sqrt(1 - u * u);
       positions[i * 3] = Math.cos(theta) * s * r;
       positions[i * 3 + 1] = u * r;
       positions[i * 3 + 2] = Math.sin(theta) * s * r;
+      // Mostly cold white, a third of them blue-white, one in twelve a warm orange: the colours
+      // a long exposure actually catches.
+      const roll = random();
+      if (roll < 0.34) star.setRGB(0.72, 0.83, 1);
+      else if (roll < 0.92) star.setRGB(0.86, 0.9, 1);
+      else star.setRGB(1, 0.84, 0.68);
+      const brightness = 0.35 + random() * 0.65;
+      colours[i * 3] = star.r * brightness;
+      colours[i * 3 + 1] = star.g * brightness;
+      colours[i * 3 + 2] = star.b * brightness;
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    scene.add(new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0x7f92ad, size: 2.4, sizeAttenuation: false, transparent: true, opacity: 0.75 })));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    scene.add(new THREE.Points(geometry, new THREE.PointsMaterial({
+      vertexColors: true, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0.85,
+    })));
   }
 
-  // The galaxy itself: the Battleships arena's nebula sky (a galactic band and three
-  // drifting cloud sheets) wrapped around the star map, so the dark between planets is a
-  // galaxy rather than an empty black — and haze banks hung between the stars for depth.
-  const sky = createNebulaSky({ radius: 3400, rotation: 0.72 });
+  // The galaxy itself: the Battleships nebula sky (a galactic band and three drifting cloud
+  // sheets) wrapped around the star map, with the galaxy's own gas, light and dust inside it
+  // (`galaxy-cloud.js`) — so the dark between planets is a galaxy rather than an empty black.
+  const sky = createNebulaSky({ radius: 4080, rotation: 0.72 });
   scene.add(sky.wall, sky.layers);
 
-  const hazeGroup = new THREE.Group();
-  scene.add(hazeGroup);
-  const hazeTexture = (() => {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    const wash = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    wash.addColorStop(0, 'rgba(255,255,255,0.85)');
-    wash.addColorStop(0.42, 'rgba(255,255,255,0.3)');
-    wash.addColorStop(0.78, 'rgba(255,255,255,0.08)');
-    wash.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = wash;
-    ctx.fillRect(0, 0, size, size);
-    // A few holes and brighter knots, so a cloud is weather rather than a clean disc.
-    let seed = 0x9e3779b9;
-    const random = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-    for (let i = 0; i < 26; i += 1) {
-      const x = size * (0.2 + random() * 0.6);
-      const y = size * (0.2 + random() * 0.6);
-      const r = size * (0.04 + random() * 0.12);
-      const hole = ctx.createRadialGradient(x, y, 0, x, y, r);
-      const tint = random() < 0.5 ? '0,0,0,0.28' : '255,255,255,0.22';
-      hole.addColorStop(0, `rgba(${tint})`);
-      hole.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = hole;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.needsUpdate = true;
-    return texture;
-  })();
+  let cloud = null;
 
-  /** One galaxy's haze banks: seeded from the map's own seed, so every map has its weather. */
-  function buildHaze(seed) {
-    for (const child of [...hazeGroup.children]) {
-      child.material?.dispose?.();
-      hazeGroup.remove(child);
+  /** One galaxy's weather: the gas its worlds sit in, seeded from the map's own seed. */
+  function buildCloud(next) {
+    if (cloud) {
+      scene.remove(cloud.group);
+      cloud.dispose();
+      cloud = null;
     }
-    let state = ((Number(seed) || 1) * 2654435761) >>> 0 || 88172645;
-    const random = () => {
-      state = (state * 1664525 + 1013904223) >>> 0;
-      return state / 4294967296;
-    };
-    const palette = [0x274a86, 0x4a2a72, 0x1f5f6b, 0x6b2a5a, 0x2b3a8f];
-    for (let i = 0; i < 7; i += 1) {
-      const angle = random() * Math.PI * 2;
-      const radius = 200 + random() * 620;
-      const material = new THREE.SpriteMaterial({
-        map: hazeTexture,
-        color: palette[i % palette.length],
-        transparent: true,
-        opacity: 0.16 + random() * 0.14,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const sprite = new THREE.Sprite(material);
-      sprite.position.set(Math.cos(angle) * radius, (random() - 0.5) * 320, Math.sin(angle) * radius);
-      const scale = 500 + random() * 640;
-      sprite.scale.set(scale, scale, 1);
-      sprite.userData.pulse = random() * Math.PI * 2;
-      sprite.userData.base = material.opacity;
-      hazeGroup.add(sprite);
-    }
+    cloud = createGalaxyCloud({ seed: next.seed, systems: next.systems ?? [], radius: GALAXY.radius });
+    scene.add(cloud.group);
   }
 
   const laneGroup = new THREE.Group();
@@ -533,7 +494,7 @@ export function createStarMap({ canvas, container, onPick }) {
     if (key !== galaxyKey) {
       galaxyKey = key;
       buildGalaxy(next);
-      buildHaze(next.seed);
+      buildCloud(next);
     }
     paint(next, route);
     const system = selectedId ? next.systems.find((entry) => entry.id === selectedId) : null;
@@ -577,13 +538,9 @@ export function createStarMap({ canvas, container, onPick }) {
     const delta = Math.min(0.1, clock.getDelta());
     controls.update();
     sky.update(delta, camera);
+    cloud?.update(delta, camera);
     if (selection.visible) selection.lookAt(camera.position);
     const elapsed = clock.elapsedTime;
-    for (const sprite of hazeGroup.children) {
-      if (sprite.material) {
-        sprite.material.opacity = sprite.userData.base * (0.82 + 0.18 * Math.sin(elapsed * 0.25 + sprite.userData.pulse));
-      }
-    }
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 1.3);
     for (const line of relayLines) {
       line.soft.material.opacity = 0.11 + 0.08 * pulse;
@@ -623,7 +580,7 @@ export function createStarMap({ canvas, container, onPick }) {
       const length = offset.length() || 1;
       // A focus centres the star and keeps a galaxy-wide distance; closer than this and
       // the captain loses the lanes that make the map a map.
-      offset.multiplyScalar(Math.min(1, 1350 / length));
+      offset.multiplyScalar(Math.min(1, 1600 / length));
       camera.position.copy(target).add(offset);
     },
     /** Where a world sits on the glass, in the container's pixels — for a pointer probe. */
@@ -644,7 +601,11 @@ export function createStarMap({ canvas, container, onPick }) {
       window.removeEventListener('resize', resize);
       controls.dispose();
       sky.dispose();
-      hazeTexture.dispose();
+      if (cloud) {
+        scene.remove(cloud.group);
+        cloud.dispose();
+        cloud = null;
+      }
       renderer.dispose();
     },
   };

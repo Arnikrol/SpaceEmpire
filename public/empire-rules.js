@@ -196,12 +196,20 @@ export function systemName(index) {
 const gapBetween = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 /**
+ * The galaxy's size (2026-12-01). The owner asked for the worlds to sit **20 % farther apart** —
+ * the map read as crowded — so the ball a galaxy is thrown into went 900 → 1 080 and the least
+ * gap two worlds may keep went 200 → 240. `TRAVEL_UNITS_PER_TURN` rose with it (260 → 312), so a
+ * hop across the same *relative* distance still costs the rounds it always did.
+ */
+export const GALAXY = Object.freeze({ radius: 1_080, minGap: 240 });
+
+/**
  * A galaxy the seed owns: stars spread through a flattened ball, each with one concrete
  * world. Nothing joins them but distance — a captain may fly anywhere, and the turns a
  * hop costs are proportional to how far it is (`travelTurns`). The minimum separation
  * keeps worlds from overlapping on the map and gives the tactical arena room.
  */
-export function generateGalaxy({ seed = 1, count = 26, radius = 900, homes = 2 } = {}) {
+export function generateGalaxy({ seed = 1, count = 26, radius = GALAXY.radius, homes = 2 } = {}) {
   const rng = makeRng(seed);
   const systems = [];
   const types = Object.keys(PLANET_TYPES);
@@ -213,7 +221,7 @@ export function generateGalaxy({ seed = 1, count = 26, radius = 900, homes = 2 }
       const r = Math.cbrt(rng.next()) * radius * 0.94;
       const s = Math.sqrt(Math.max(0, 1 - u * u));
       const candidate = { x: Math.cos(theta) * s * r, y: u * r * 0.55, z: Math.sin(theta) * s * r };
-      if (systems.every((other) => gapBetween(other, candidate) > 200)) point = candidate;
+      if (systems.every((other) => gapBetween(other, candidate) > GALAXY.minGap)) point = candidate;
       if (point) break;
     }
     if (!point) point = { x: rng.next() * 120, y: 0, z: rng.next() * 120 };
@@ -560,8 +568,11 @@ export function canAdvance(state, seatId) {
  * distance"*. A **relay gate** is the exception that makes the map a network: two linked
  * gates are one turn apart whatever the distance, so a long crossing is cut short through
  * the relays (`findPath` prices both kinds of leg and picks the cheaper route).
+ *
+ * It grew with the galaxy (see `GALAXY`): the worlds sit 20 % farther apart, and so does a
+ * turn's reach, so the map has more air without a crossing costing more rounds.
  */
-export const TRAVEL_UNITS_PER_TURN = 260;
+export const TRAVEL_UNITS_PER_TURN = 312;
 
 export const distanceBetween = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : 0);
 

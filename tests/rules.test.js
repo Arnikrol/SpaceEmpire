@@ -8,9 +8,10 @@ import {
   STATION_UNITS_PER_TURN,
   flyStations, stationProblem, stationTurns,
   BUILDINGS, ERAS, PLANET_TYPES, SHIPS, VICTORY_SYSTEMS,
-  aiOrders, applyBattleOutcome, applyOrders, buildOptions, canAdvance, eraMilestones, findPath, fleetPower, generateGalaxy,
+  aiOrders, applyBattleOutcome, applyOrders, buildOptions, canAdvance, distanceBetween, eraMilestones, findPath,
+  fleetPower, GALAXY, generateGalaxy,
   hasShipyard, militiaOf, migrateState, newGame, orderProblem, popCap, queueOrders, resolveBattle, resolveTurn,
-  seatOf, seatStrength, seatYields, systemOf, systemYield, travelTurns, victoryCheck, viewFor,
+  seatOf, seatStrength, seatYields, systemOf, systemYield, travelTurns, TRAVEL_UNITS_PER_TURN, victoryCheck, viewFor,
 } from '../public/empire-rules.js';
 
 /**
@@ -23,6 +24,35 @@ import {
  */
 
 const seedGame = (seed = 7, seats = ['Me', 'Rival']) => newGame({ seed, seats, human: [true, false] });
+
+test('the galaxy leaves air between its worlds — a fifth more, at the same price in turns', () => {
+  // The owner (2026-12-01): *"the galaxy map should have planets 20 % more far apart"*. The ball
+  // and the least gap both grew by that fifth; what a captain actually sees is the spacing to the
+  // next world, and the turns a hop costs must not grow with it.
+  const gaps = [];
+  const hops = [];
+  for (let seed = 1; seed <= 12; seed += 1) {
+    const { systems } = generateGalaxy({ seed, count: 26 });
+    for (const system of systems) {
+      let nearest = Infinity;
+      for (const other of systems) if (other !== system) nearest = Math.min(nearest, distanceBetween(system, other));
+      gaps.push(nearest);
+    }
+    for (let i = 0; i < systems.length; i += 1) {
+      for (let j = i + 1; j < systems.length; j += 1) {
+        hops.push(Math.max(1, Math.round(distanceBetween(systems[i], systems[j]) / TRAVEL_UNITS_PER_TURN)));
+      }
+    }
+    // The map is physically wider too: the old ball could not put a world past 846 u.
+    const reach = Math.max(...systems.map((point) => Math.hypot(point.x, point.y, point.z)));
+    assert.ok(reach > 846, `seed ${seed} reaches ${Math.round(reach)} u`);
+  }
+  const meanGap = gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length;
+  assert.ok(meanGap > 320, `worlds sit ${meanGap.toFixed(0)} u apart — the crowded map was about 284`);
+  assert.ok(Math.min(...gaps) >= GALAXY.minGap - 1, `the least gap holds: ${Math.round(Math.min(...gaps))} u`);
+  hops.sort((a, b) => a - b);
+  assert.ok(hops[Math.floor(hops.length / 2)] <= 3, 'a typical hop is still three rounds');
+});
 
 test('a seed names one galaxy, and every star can be reached from every other', () => {
   const a = generateGalaxy({ seed: 11, count: 24 });
