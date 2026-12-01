@@ -77,28 +77,36 @@ test('a rock on the line is flown round, and the hull still arrives on the mark'
   assert.ok(Math.abs(last.x - target.x) < 0.001, 'and still ended on the mark');
 });
 
-test('a rock that is hit pushes the hull out and reverses the approach', () => {
-  // A hull already through the surface and still driving in: the contact is a bounce, not a pass-through.
+test('a hull forced inside a rock is set on its skin and slides, never inside it', () => {
+  // Nothing in the game can order a hull into a rock — but a ram can push one at it, so the step
+  // itself holds the line: the box may not enter the body's skin and the inward drive is dropped.
   const body = { id: 'rock-2', x: 12000, y: 0, z: 0, r: 800 };
-  const flight = planFlight({ x: 0, y: 0, z: 0 }, { x: 24000, y: 0, z: 0 }, { yaw: Math.PI / 2 }, { bodies: [body], hullRadius: 300 });
+  const hull = 300;
+  const target = { x: 24000, y: 0, z: 0 };
+  const floor = body.r + hull * FLIGHT.bodySkin + FLIGHT.bodyPad;
+  const flight = planFlight({ x: 0, y: 0, z: 0 }, target, { yaw: Math.PI / 2 }, { bodies: [body], hullRadius: hull });
   flight.x = 11000;
   flight.vx = 3000;
-  // The rock is dead ahead on +x, so "away from it" is −x: the rebound must send the hull back.
   stepFlight(flight, 1 / 60);
-  assert.ok(flight.vx < 0, `the approach along the normal is reversed, got ${flight.vx}`);
-  assert.equal(flight.hits, 1);
-  assert.ok(flight.lastHit.speed > 0);
-  assert.equal(flight.lastHit.kind, 'rock');
-  // The arena's correction is soft (`correction 0.8`, `slop`), so the penetration is worked out over
-  // a few frames rather than snapped in one — which is exactly what keeps a bounce from popping.
-  const penetration = obbSphere(hullBoxOf(flight), { x: body.x, y: body.y, z: body.z }, body.r);
-  for (let frame = 0; frame < 12; frame += 1) stepFlight(flight, 1 / 60);
-  const stillTouching = obbSphere(hullBoxOf(flight), { x: body.x, y: body.y, z: body.z }, body.r);
-  assert.ok(stillTouching === null, 'and twelve frames later the box is clear of the rock');
-  assert.ok(!penetration || penetration.depth < 300, 'the first push took most of the penetration out');
+  const gap = Math.hypot(flight.x - body.x, flight.y - body.y, flight.z - body.z);
+  assert.ok(gap >= floor - 1e-6, `the hull is held at the skin, got ${gap} < ${floor}`);
+  assert.ok(flight.vx <= 1e-6, `the drive into the rock is gone, got ${flight.vx}`);
+  assert.equal(flight.hits, 0, 'so nothing is reported: a rock is not something a hull can hit');
+  assert.equal(flight.avoiding, true, 'and the instruments say it is steering round something');
+  assert.equal(obbSphere(hullBoxOf(flight), { x: body.x, y: body.y, z: body.z }, body.r), null,
+    'the hull box itself is outside the rock, not just its centre');
+  // And it never gets closer, whatever the helm asks for over the next second.
+  let closest = gap;
+  for (let frame = 0; frame < 60; frame += 1) {
+    stepFlight(flight, 1 / 60, { wallRadius: 73000 });
+    closest = Math.min(closest, Math.hypot(flight.x - body.x, flight.y - body.y, flight.z - body.z));
+    assert.equal(obbSphere(hullBoxOf(flight), { x: body.x, y: body.y, z: body.z }, body.r), null,
+      `frame ${frame}: the box stays out of the rock while it slides`);
+  }
+  assert.ok(closest >= floor - 1e-6, `it slides along the skin, closest ${closest}`);
 });
 
-test('a hull that hits a rock recovers and still flies its course to the mark', () => {
+test('a hull pushed into a rock still flies its course to the mark', () => {
   const body = { id: 'rock-3', x: 12000, y: 0, z: 0, r: 800 };
   const target = { x: 24000, y: 0, z: 0 };
   const flight = planFlight({ x: 0, y: 0, z: 0 }, target, { yaw: Math.PI / 2 }, { bodies: [body], hullRadius: 300 });
@@ -107,8 +115,8 @@ test('a hull that hits a rock recovers and still flies its course to the mark', 
   const poses = fly(flight, { wallRadius: 73000 }, 1 / 60, 4000);
   const last = poses[poses.length - 1];
   assert.equal(last.done, true, 'the autopilot still finishes the course');
-  assert.ok(flight.hits >= 1, 'after being made to hit the rock');
-  assert.ok(Math.abs(last.x - target.x) < 0.001, 'and ends on the mark the captain named');
+  assert.equal(flight.hits, 0, 'and a rock is flown round, never hit');
+  assert.ok(Math.abs(last.x - target.x) < 0.001, 'ending on the mark the captain named');
 });
 
 test('the shell of the sector is a wall, not a seam', () => {
@@ -220,7 +228,7 @@ test('a hull already on its mark flies nowhere', () => {
   assert.equal(stepFlight(flight, 1 / 60).done, true);
 });
 
-test('every legal course in a sector is flown to its mark, and almost none touches a rock', () => {
+test('every legal course in a sector is flown to its mark, and not one of them touches a rock', () => {
   // The real terrain of a sector: a world in the middle and a belt around it, at the game's own
   // scale. No captain can name a mark inside the world — the order rule refuses it — so the grid
   // is every legal mark a click could make, from five very different parking places.
@@ -253,7 +261,33 @@ test('every legal course in a sector is flown to its mark, and almost none touch
   }
   assert.ok(flown > 120, `the grid is wide enough to mean something, got ${flown}`);
   assert.equal(stuck, 0, 'no legal course is left unfinished');
-  assert.ok(contacts <= flown * 0.05, `the autopilot flies round the rocks, got ${contacts}/${flown} courses touching one`);
+  // The autopilot does not "usually" miss: a rock or a world is impossible to touch.
+  assert.equal(contacts, 0, `no course may touch a body, got ${contacts}/${flown}`);
+});
+
+test('a mark inside a rock or a world is slid out to its skin, and the course still ends there', () => {
+  const rock = { id: 'rock-4', x: 10000, y: 0, z: 0, r: 900 };
+  const world = { id: 'world', x: 0, y: 0, z: 24000, r: 3000 };
+  const hull = 400;
+  // Aimed at the rock's own centre — the worst a click can do.
+  const atRock = planFlight({ x: 0, y: 0, z: 0 }, { x: rock.x, y: 0, z: rock.z }, { yaw: Math.PI / 2 }, { bodies: [rock], hullRadius: hull });
+  const rockFloor = rock.r + hull * FLIGHT.bodySkin + FLIGHT.bodyPad;
+  const toRock = Math.hypot(atRock.to.x - rock.x, atRock.to.y - rock.y, atRock.to.z - rock.z);
+  assert.ok(Math.abs(toRock - rockFloor) < 1e-6, `the mark sits on the rock's skin, got ${toRock}`);
+  assert.ok(atRock.to.x < rock.x, 'and on the side the course came from');
+  const poses = fly(atRock, { wallRadius: 73000 });
+  assert.equal(poses[poses.length - 1].done, true, 'so a mark on an asteroid is a course that can be finished');
+  assert.equal(atRock.hits, 0, 'flown without touching anything');
+
+  // The same for a world, which is only a much larger body.
+  const atWorld = planFlight({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: world.z }, { yaw: 0 }, { bodies: [world], hullRadius: hull });
+  const worldFloor = world.r + hull * FLIGHT.bodySkin + FLIGHT.bodyPad;
+  const toWorld = Math.hypot(atWorld.to.x - world.x, atWorld.to.y - world.y, atWorld.to.z - world.z);
+  assert.ok(Math.abs(toWorld - worldFloor) < 1e-6, `the mark sits on the world's skin, got ${toWorld}`);
+  assert.ok(atWorld.to.z < world.z, 'on the near side of it');
+  const worldPoses = fly(atWorld, { wallRadius: 73000 }, 1 / 60, 6000);
+  assert.equal(worldPoses[worldPoses.length - 1].done, true, 'and that course finishes too');
+  assert.equal(atWorld.hits, 0, 'without touching the world');
 });
 
 test('the nose vector is the attitude the hull was given', () => {

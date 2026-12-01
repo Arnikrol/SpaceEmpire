@@ -18,6 +18,7 @@ import {
 } from './empire-rules.js';
 import { createStarMap } from './map3d.js';
 import { createBattleView } from './battle3d.js';
+import { holdClear } from './flight-model.js';
 import {
   ARC_LABELS, BATTLE, BATTLE_HULLS, bearsOn, CLASS_GUNS, FACE_LABELS, leadPoint, mountOf, PART_KEYS, PART_LABELS, SECTOR_SCALE, SHIELD_FACES, VERBS, WEAPONS,
   battlePlanOf, bearingFace, bodyRadiusOf, bodyUnder, courseNeedsTurn, coursePoints, dressHull, forwardOf,
@@ -615,9 +616,41 @@ function courseVerdict(point) {
       reason: `Inside the world — this system's planet reaches ${worldRadiusOf(system).toLocaleString('en-US')} u, so a course must lie beyond ${floor.toLocaleString('en-US')} u.`,
     };
   }
-  const to = stationMark(point, floor);
-  const problem = stationProblem(game.state, game.seat, { fleet: fleet.id, to });
-  return { fleet, to, ok: !problem, reason: problem };
+  // A rock or a world is not a place a course can end: the mark is slid out to the hull's own skin,
+  // which is exactly where the autopilot would stop. Without this the station the server stores is
+  // a point inside a rock, and the next repaint would draw the parked hull back inside it.
+  const held = stationMark(
+    holdClear(stationMark(point, floor), sectorBodies(system), hullRadiusOf(fleet), fleet.station),
+    floor,
+  );
+  const problem = stationProblem(game.state, game.seat, { fleet: fleet.id, to: held });
+  return { fleet, to: held, ok: !problem, reason: problem };
+}
+
+/** A sector's terrain is a pure function of its system, so it is built once and read by everyone. */
+const terrains = new Map();
+function terrainOf(system) {
+  if (!system) return null;
+  const key = `${system.id}|${system.size ?? ''}|${system.type ?? ''}`;
+  if (!terrains.has(key)) terrains.set(key, sectorTerrain(system));
+  return terrains.get(key);
+}
+
+/** The bodies of a sector a course may not end against: the world, and the belt inside the rim. */
+function sectorBodies(system) {
+  const terrain = terrainOf(system);
+  if (!terrain) return [];
+  return [
+    ...(terrain.planet ? [{ id: 'world', x: 0, y: 0, z: 0, r: terrain.planet.radius * 1.04 }] : []),
+    // A rock whose centre is past the rim cannot be reached, but one that pokes into the board can.
+    ...(terrain.rocks ?? []).filter((rock) => !rock.destroyed && Math.hypot(rock.x, rock.y, rock.z) - (rock.r ?? 0) < STATION_MAX),
+  ];
+}
+
+/** The room a fleet's biggest hull takes, in the same arithmetic the flight uses. */
+function hullRadiusOf(fleet) {
+  const biggest = (fleet?.ships ?? []).reduce((size, ship) => Math.max(size, hullLengthOf(ship.type)), 0);
+  return Math.max(34 * SECTOR_SCALE, biggest * 0.34);
 }
 
 /**
@@ -1474,7 +1507,7 @@ function sectorScene(state, systemId) {
   if (!system) return null;
   // The sector is the world the galaxy put here, with its own belt and gas banks — the same
   // battlefield a fight in this system would be fought over.
-  const terrain = sectorTerrain(system);
+  const terrain = terrainOf(system);
   const worldRadius = terrain.planet.radius;
   const here = state.fleets.filter((fleet) => fleet.system === systemId);
   const ships = [];

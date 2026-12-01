@@ -55,6 +55,15 @@ export const FLIGHT = Object.freeze({
   /** The autopilot's own numbers: how close is "there", and how much room it gives a rock. */
   arrive: 800,
   clearance: 1.7,
+  /**
+   * The skin a body is *held* at, whatever the helm does. The steering aim keeps a wide corridor
+   * (`clearance`), but a curved course can still cut a corner, so this is the floor under it: the
+   * swept radius of the hull's own box (its corner is `hypot(0.9, 0.45, 0.45) ≈ 1.1` hull radii from
+   * the centre) plus a pad, and a hull is never allowed inside it. Rocks and worlds are therefore
+   * not *usually* missed — they are impossible to touch, which is what an autopilot is for.
+   */
+  bodySkin: 1.15,
+  bodyPad: 80,
   /** The slowest the cockpit will fly the last stretch: a course ends in seconds, never in a crawl. */
   creep: 700,
   /**
@@ -126,6 +135,46 @@ export function noseOf(flight) {
   return { x: Math.sin(flight.yaw) * cos, y: Math.sin(flight.pitch), z: Math.cos(flight.yaw) * cos };
 }
 
+/** How far a hull's centre must stay from a body's centre: the body, the hull's own box, a pad. */
+const bodyFloor = (body, hull) => (body.r ?? 0) + hull * FLIGHT.bodySkin + FLIGHT.bodyPad;
+
+/**
+ * A mark a hull can actually sit on: one that a rock or a world has swallowed is slid out to the
+ * body's skin, along the line it was named from. A captain may click the asteroid; the course still
+ * ends beside it instead of circling a point it can never reach.
+ */
+export function holdClear(point, bodies = [], hullRadius = 0, from = null) {
+  let out = { x: point.x, y: point.y, z: point.z };
+  if (!bodies.length || hullRadius <= 0) return out;
+  for (const body of bodies) {
+    const floor = bodyFloor(body, hullRadius);
+    let dx = out.x - body.x;
+    let dy = out.y - body.y;
+    let dz = out.z - body.z;
+    let distance = Math.hypot(dx, dy, dz);
+    if (distance >= floor) continue;
+    if (distance < 1e-6) {
+      // The mark is the body's own centre: push it out along the course it was named from.
+      dx = (from?.x ?? 0) - body.x;
+      dy = (from?.y ?? 0) - body.y;
+      dz = (from?.z ?? 0) - body.z;
+      distance = Math.hypot(dx, dy, dz);
+      if (distance < 1e-6) {
+        dx = 0;
+        dy = 1;
+        dz = 0;
+        distance = 1;
+      }
+    }
+    out = {
+      x: body.x + (dx / distance) * floor,
+      y: body.y + (dy / distance) * floor,
+      z: body.z + (dz / distance) * floor,
+    };
+  }
+  return out;
+}
+
 /**
  * Plan a flight from where a hull is parked to the mark it was given.
  *
@@ -135,7 +184,8 @@ export function noseOf(flight) {
  */
 export function planFlight(from, to, attitude = {}, { profile = CLASS_PROFILE.fighter, bodies = [], hullRadius = 0, hullLength = 0 } = {}) {
   const start = { x: from.x ?? 0, y: from.y ?? 0, z: from.z ?? 0 };
-  const end = { x: to.x ?? 0, y: to.y ?? 0, z: to.z ?? 0 };
+  // A mark inside a rock or a world is not a place a hull can be: it is slid out to the skin.
+  const end = holdClear({ x: to.x ?? 0, y: to.y ?? 0, z: to.z ?? 0 }, bodies, hullRadius, start);
   const distance = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
   const arrived = distance <= FLIGHT.arrive;
   return {
@@ -290,6 +340,40 @@ function steer(flight, bearing, dt) {
 }
 
 /**
+ * Set a hull down on a body's skin if a step ever put it inside one. This is not the collision
+ * solver — that is for hull against hull — it is the autopilot's guarantee: a rock or a world is
+ * something a course flies *around*, never something it bounces off. The inward part of the
+ * velocity is dropped and the rest kept, so a hull that is pushed into a rock slides along it.
+ */
+function holdOff(flight) {
+  const bodies = flight.bodies ?? [];
+  const hull = flight.hullRadius ?? 0;
+  if (!bodies.length || hull <= 0) return;
+  for (const body of bodies) {
+    const floor = bodyFloor(body, hull);
+    const dx = flight.x - body.x;
+    const dy = flight.y - body.y;
+    const dz = flight.z - body.z;
+    const distance = Math.hypot(dx, dy, dz);
+    if (distance >= floor) continue;
+    // At the body's own centre there is no radial to push along; the nose is the way out.
+    const normal = distance > 1e-6
+      ? { x: dx / distance, y: dy / distance, z: dz / distance }
+      : noseOf(flight);
+    flight.x = body.x + normal.x * floor;
+    flight.y = body.y + normal.y * floor;
+    flight.z = body.z + normal.z * floor;
+    const inward = flight.vx * normal.x + flight.vy * normal.y + flight.vz * normal.z;
+    if (inward < 0) {
+      flight.vx -= normal.x * inward;
+      flight.vy -= normal.y * inward;
+      flight.vz -= normal.z * inward;
+    }
+    flight.avoiding = true;
+  }
+}
+
+/**
  * Advance a flight by `dt` seconds: the arena's drive, the arena's mass, and the arena's rocks.
  *
  * `world` is `{ wallRadius }` — the shell a course may not cross — and the flight carries its own
@@ -343,6 +427,10 @@ export function stepFlight(flight, dt, { wallRadius = 0, hulls = [] } = {}) {
   flight.x += flight.vx * step;
   flight.y += flight.vy * step;
   flight.z += flight.vz * step;
+  // The autopilot's hard floor: a body is never entered, whatever the helm or a nudge did. The hull
+  // is set down on the skin and the inward part of its velocity is dropped, so it slides along the
+  // rock instead of bouncing off it — the collision solver stays underneath for hull against hull.
+  holdOff(flight);
   flight.speed = Math.hypot(flight.vx, flight.vy, flight.vz);
   flight.throttle = clamp01(Math.abs(along) / Math.max(1e-6, FLIGHT.maxSpeed * flight.profile.speed));
 
