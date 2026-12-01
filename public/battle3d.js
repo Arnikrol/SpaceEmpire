@@ -1008,7 +1008,14 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     const spot = rawPoint(lastPointer);
     if (spot) onCoursePoint?.(spot, { aiming: true });
   }
+  /**
+   * The ships' model files, and the nose correction each one needs. Most Sketchfab hulls are not
+   * authored nose-along-+x: a model whose long axis is z, or whose bow faces aft, flies sideways or
+   * backwards unless `manifest.json` says how far to turn it. `noseDeg` is that correction in
+   * degrees, applied to the art alone so the plume, the ring and the hit target stay in hull space.
+   */
   const models = new Map(); // hull type -> loaded scene
+  const noseDeg = new Map(); // hull type -> yaw correction in degrees
   const planetMeshes = new Map(); // planet type -> meshes from the manifest's planet file
   let battle = null;
   let selectedShip = null;
@@ -1359,6 +1366,7 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     try {
       const manifest = await fetch('./models/manifest.json', { cache: 'no-store' }).then((answer) => (answer.ok ? answer.json() : null));
       if (!manifest) return;
+      for (const [type, degrees] of Object.entries(manifest.nose ?? {})) noseDeg.set(type, Number(degrees) || 0);
       const jobs = Object.entries(manifest.ships ?? {}).map(async ([type, file]) => {
         if (!file) return;
         const art = await loadModel(`./models/${file}`);
@@ -1521,12 +1529,22 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
       const length = hullLengthOf(ship.type) * scale;
       const fitted = art ? fitModel(art, length) : proceduralHull(ship.type, seatColour, length);
       fitted.userData.hullLength = length;
-      // A hull whose death has already played (this view kept open on the wreck) is not drawn
-      // again: the pieces are still out there.
-      if (wrecked.has(ship.id) && hullOf(ship) <= 0) fitted.visible = false;
+      // Art authored off its own +x is turned here, inside a wrapper: the plume, the ownership
+      // ring and the hit target are all placed in hull space and must not turn with it.
+      const correction = art ? Number(noseDeg.get(ship.type)) || 0 : 0;
+      const hullArt = correction
+        ? (() => {
+          fitted.rotation.y = (correction * Math.PI) / 180;
+          const turned = new THREE.Group();
+          turned.add(fitted);
+          turned.userData.hullLength = length;
+          return turned;
+        })()
+        : fitted;
+      if (wrecked.has(ship.id) && hullOf(ship) <= 0) hullArt.visible = false;
       const plume = makePlume(length);
-      fitted.add(plume);
-      group.add(fitted);
+      hullArt.add(plume);
+      group.add(hullArt);
 
       // Ownership: a ring on the deck in the seat's colour, and a hit target that does not
       // depend on the model's silhouette.
@@ -1596,12 +1614,14 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
       const node = {
         group,
         hit,
-        fitted,
+        // The wrapper the art lives in: posing this is what points the hull, so it must be the
+        // same object whether or not the art needed a nose correction.
+        fitted: hullArt,
         plume,
         length,
         throttle: 0,
         base: { x: ship.x, y: ship.y, z: ship.z, yaw: Number(ship.yaw) || 0, pitch: Number(ship.pitch) || 0, roll: 0 },
-        handle: { group: fitted },
+        handle: { group: hullArt },
         actor: actorFor(ship.id),
       };
       nodes.set(ship.id, node);
@@ -2670,9 +2690,32 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
         lift: courseLift,
       };
     },
+    /**
+     * A class's art as the view would draw it: the box it fills and which of its own axes is the
+     * long one. Art whose long axis is z, or whose bow faces aft, needs a `nose` correction in the
+     * manifest — this is how that is measured instead of guessed.
+     */
+    async modelBox(type) {
+      const manifest = await fetch('./models/manifest.json', { cache: 'no-store' }).then((answer) => (answer.ok ? answer.json() : null)).catch(() => null);
+      const file = manifest?.ships?.[type];
+      if (!file) return { type, file: null, loaded: false };
+      const art = await loadModel(`./models/${file}`);
+      if (!art) return { type, file, loaded: false };
+      const box = new THREE.Box3().setFromObject(art);
+      const size = box.getSize(new THREE.Vector3());
+      const round = (value) => Math.round(value * 100) / 100;
+      const axes = [round(size.x), round(size.y), round(size.z)];
+      return {
+        type,
+        file,
+        loaded: true,
+        size: axes,
+        longest: ['x', 'y', 'z'][axes.indexOf(Math.max(...axes))],
+        nose: Number(manifest?.nose?.[type]) || 0,
+      };
+    },
     /** Where the eye is and what it looks at, and how much world one pixel covers — a probe. */
-    view() {
-      const distance = camera.position.distanceTo(controls.target);
+    view() {      const distance = camera.position.distanceTo(controls.target);
       const scale = canvas.clientHeight ? worldPerPixel() : 0;
       return {
         eye: camera.position.toArray().map((value) => Math.round(value)),

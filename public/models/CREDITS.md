@@ -14,46 +14,47 @@ or without art; dropping the file in is the whole installation.
 | cruiser | `bships/bs-cruiser.glb` | the Battleships fleet |
 | dreadnought | `bships/bs-dreadnought.glb` | the Battleships fleet |
 | militia (colony batteries) | `bships/bs-unsa.glb` | the Battleships fleet |
+| miner | `ships/miner.glb` (363 KiB) | Industrial Ship, Argon_Matt |
+| transport | `ships/transport.glb` (750 KiB) | Space Cargo Ship Transporter, dradnon |
+| research | `ships/research.glb` (2.4 MiB) | Valley Forge — Greenhouse Space Freighter, janitor |
+| frigate | `ships/frigate.glb` (50 KiB) | Bastian Destroyer, downloaded by the owner |
+| carrier | `ships/carrier.glb` (4.1 MiB) | SDF Carrier, Xaxary |
+| battleship | `ships/battleship.glb` (1.8 MiB) | Space Battleship Aquamarine, kirikom9000 |
+| titan | `ships/titan.glb` (1.1 MiB) | Capital Ship Mnemnosyne, JKnight |
 
-## Wanted — seven slots, already wired
+All twelve classes have art. The seven downloaded hulls were 264 MB as `.glb` and are 10.2 MB in the
+repo after one pass of
 
-Save each download at the path in the **save as** column; `manifest.json` already names it, so no
-code or manifest change is needed. All seven are confirmed downloadable and **CC Attribution** on
-the Sketchfab API (`isDownloadable: true`), checked 2026-12-01.
+```
+npx --yes @gltf-transform/cli optimize <download>.glb ships/<class>.glb \
+  --compress draco --texture-compress webp --texture-size 1024 --simplify false
+```
 
-| class | model | save as | author | link |
-| --- | --- | --- | --- | --- |
-| miner | Industrial Ship (concept by Alexander Preuss) | `ships/miner.glb` | Argon_Matt | https://sketchfab.com/3d-models/industrial-ship-concept-by-alexander-preuss-e60ba9d4e7374dbd9a4dc6a0422ebe2c |
-| transport | Space Cargo Ship Transporter | `ships/transport.glb` | dradnon | https://sketchfab.com/3d-models/space-cargo-ship-transporter-76c18dcb6a0043d6ab05ed9f9c26330b |
-| research | Valley Forge — Greenhouse Space Freighter | `ships/research.glb` | janitor | https://sketchfab.com/3d-models/valley-forge-greenhouse-space-freighter-35e40bd143d34277b61e5647c27440a9 |
-| frigate | 3I/ATLAS | `ships/frigate.glb` | vaportrash | https://sketchfab.com/3d-models/3iatlas-1296cb171df2427ba92e60b6f4c070fd |
-| carrier | SDF Carrier / spaceship | `ships/carrier.glb` | Xaxary | https://sketchfab.com/3d-models/sdf-carrier-spaceship-02c3db177a424cae80f479a3b15eb3e5 |
-| battleship | Space Battleship Aquamarine | `ships/battleship.glb` | kirikom9000 | https://sketchfab.com/3d-models/space-battleship-aquamarine-c508be042d9a4d358359623f6be34bc3 |
-| titan | Capital Ship Mnemnosyne Low Poly | `ships/titan.glb` | JKnight | https://sketchfab.com/3d-models/capital-ship-mnemnosyne-low-poly-82624e295f59498e99c14a6e98133ab5 |
+which keeps geometry intact and caps textures at 1024 px. Draco and WebP are both already supported
+by the loader (`DRACOLoader` is wired in `model-art.js`, and three's `GLTFLoader` reads
+`EXT_texture_webp`), so nothing else changed.
 
-### Turning a Sketchfab download into the file the game wants
+## Orientation — the `nose` table
 
-Sketchfab hands out a **glTF** folder (`scene.gltf`, `scene.bin`, `textures/`) unless a `.glb` is
-offered. Either shape works:
+`fitModel` scales a hull by its **longest axis** and the view points a hull's local **+x** along its
+heading, so a model authored along another axis is drawn broadside. Measured with
+`__empire.modelBox(type)` (which returns the box as loaded) plus a decompressed vertex profile
+(gltf-transform + a 20-bin cross-section scan): five of the six Battleships hulls and three of the new
+ones are long on **z**, one new one on **-x**. `manifest.json` now records the correction per class
+(`corvette`, `colony`, `cruiser`, `dreadnought`, `militia`, `miner`, `battleship`, `titan` → 90°,
+`frigate` → 180°), and `battle3d` applies it to the art alone, inside a wrapper, so the plume, the
+ownership ring and the hit target stay in hull space.
 
-* **`.glb` offered** — save it straight at the path above.
-* **glTF folder** — convert it to one file (no install, needs Node):
-  `npx --yes gltf-pipeline -i scene.gltf -o miner.glb -d`
-  (keeping `-d` means Draco compression, which the loader already handles), then save the `.glb`
-  at the path above. Alternatively keep the folder as `ships/miner/scene.gltf` and point the
-  manifest at that path — `GLTFLoader` resolves the relative `.bin` and textures itself.
-
-Nothing else to do: the model is measured on load and scaled so its **longest axis** matches the
-class's length, then centred, so author units and offsets do not matter. If a hull ends up flying
-sideways, its nose is not on its own `+x`; set that class's correction in `manifest.json` under
-`nose` (degrees, added to the drawn yaw).
+A 90° error is a hull flying broadside; a 180° error is one flying stern-first. If a class looks
+stern-first in play, add or subtract 180 to its `nose` value — it is one number, no code.
 
 ## Credits for the About panel
 
 CC Attribution allows commercial use as long as the author is credited. The line to show:
 
 > Hull art: "Industrial Ship" by Argon_Matt · "Space Cargo Ship Transporter" by dradnon ·
-> "Valley Forge — Greenhouse Space Freighter" by janitor · "3I/ATLAS" by vaportrash ·
-> "SDF Carrier / spaceship" by Xaxary · "Space Battleship Aquamarine" by kirikom9000 ·
-> "Capital Ship Mnemnosyne Low Poly" by JKnight — all via Sketchfab, CC Attribution.
+> "Valley Forge — Greenhouse Space Freighter" by janitor · "SDF Carrier / spaceship" by Xaxary ·
+> "Space Battleship Aquamarine" by kirikom9000 · "Capital Ship Mnemnosyne Low Poly" by JKnight ·
+> "Bastian Destroyer" — all via Sketchfab, CC Attribution.
 > Planets: "Various Planets" by Feivelyn, CC Attribution. Warships: the Battleships fleet.
+

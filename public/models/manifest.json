@@ -42,20 +42,20 @@
       "planet_gas_cloud_01"
     ]
   },
-  "_nose": "A yaw correction in degrees, added when the model is drawn, for art whose nose does not point down its own +x.",
+  "_nose": "A yaw correction in degrees, added to the art alone, for models that are not authored nose-along +x: a hull whose own long axis is z is drawn broadside without it. Measured per file with gltf-transform + a vertex profile (models/CREDITS.md), and the sign checked in the sector.",
   "nose": {
     "scout": 0,
-    "corvette": 0,
-    "colony": 0,
-    "cruiser": 0,
-    "dreadnought": 0,
-    "militia": 0,
-    "miner": 0,
+    "corvette": 90,
+    "colony": 90,
+    "cruiser": 90,
+    "dreadnought": 90,
+    "militia": 90,
+    "miner": 90,
     "transport": 0,
     "research": 0,
-    "frigate": 0,
+    "frigate": 180,
     "carrier": 0,
-    "battleship": 0,
-    "titan": 0
+    "battleship": 90,
+    "titan": 90
   }
 }

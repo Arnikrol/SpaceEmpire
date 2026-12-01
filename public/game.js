@@ -21,7 +21,7 @@ import { createBattleView } from './battle3d.js';
 import {
   ARC_LABELS, BATTLE, BATTLE_HULLS, bearsOn, CLASS_GUNS, FACE_LABELS, leadPoint, mountOf, PART_KEYS, PART_LABELS, SECTOR_SCALE, SHIELD_FACES, VERBS, WEAPONS,
   battlePlanOf, bearingFace, bodyRadiusOf, bodyUnder, courseNeedsTurn, coursePoints, dressHull, forwardOf,
-  gunReady, gunReaches, hitChance, hullOf, insideNebula, maxHullOf, sectorTerrain, shipRadiusOf, turnBudgetOf,
+  gunReady, gunReaches, hitChance, hullLengthOf, hullOf, insideNebula, maxHullOf, sectorTerrain, shipRadiusOf, turnBudgetOf,
 } from './tactical-rules.js';
 import { swarmMarks } from './selection.js';
 import { inviteBase, inviteLink } from './invite-address.js';
@@ -1498,10 +1498,12 @@ function sectorScene(state, systemId) {
       const flown = course ? 1 - (course.left ?? 0) / Math.max(1, course.total ?? 1) : 1;
       // A squadron is not a point: every hull keeps a berth of its own around the fleet's mark, or
       // a fleet that has been sent somewhere draws its hulls on top of each other and the second
-      // one reads as missing.
+      // one reads as missing. The ring has to scale with the hulls in it — a destroyer is six
+      // times a fighter's length, and a ring sized for fighters buries a squadron of capitals.
       const ring = Math.max(1, list.length);
       const phi = (index / ring) * Math.PI * 2 + seat;
-      const spread = list.length > 1 ? 45 * SECTOR_SCALE : 0;
+      const biggest = list.reduce((size, hull) => Math.max(size, hullLengthOf(hull.type)), 0);
+      const spread = list.length > 1 ? Math.max(45 * SECTOR_SCALE, Math.round(biggest * 0.55)) : 0;
       const offX = Math.round(Math.cos(phi) * spread);
       const offZ = Math.round(Math.sin(phi) * spread);
       const offY = Math.round(((index % 3) - 1) * spread * 0.35);
@@ -2244,6 +2246,10 @@ window.__empire = {
   /** Where the eye is: the shot's eye, target, distance and world-per-pixel — a probe. */
   view() {
     return battleView?.view() ?? null;
+  },
+  /** A class's art measured as drawn: box, long axis and nose correction — a probe. */
+  modelBox(type) {
+    return battleView?.modelBox(type) ?? Promise.resolve(null);
   },
   /** Draw the course the console would draw to a point, and say whether the rule allows it. */
   aim(point) {
