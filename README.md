@@ -203,6 +203,21 @@ ground is drawn, including a terrain that arrives after the map opened. Units on
 act yet — this is the editor's first pass. Camera: right-drag orbits, middle-drag pans, the
 wheel zooms, exactly as in a sector.
 
+**Every menu shows the thing, not its name.** The owner's rule (2026-12-01): *"everything should be
+represented in a menu by a render of the resource"*. So a palette tile is the render first and the name
+under it, and the base's build list, every hull card in the inspector, and the hull's own menu carry the
+same picture. `public/resource-render.js` is one offscreen studio: a hidden 192×144 canvas with a key
+light, a cool rim, a hemisphere bounce and a `RoomEnvironment` probe, tone-mapped. A subject is the
+downloaded art when `models/manifest.json` names a file for it — the thirteen hull classes and the
+capital — and a low-poly kit built in the module when it does not, so the mine, the steel works, the
+water refinery, the power plant, the reactor, the lab, the habitat, the yard, the shield generator, the
+station and the ground army (riflemen, scout car, tank, bomber) all have a face. Subjects are measured
+mesh by mesh — a hull's four-vertex shadow catcher or a `Skybox` ten times the ship is hidden and left
+out of the box, or the ship becomes a speck — and framed by their **projected** box, so a long hull
+drawn three-quarters on still fills its tile. A picture is rendered once and kept in memory and
+`localStorage` under a versioned key (older versions pruned), so a rebuilt menu paints instantly; a
+browser without WebGL keeps the frames and the words.
+
 **A world with no base opens on its colony ship's menu.** The hull that settles a world is broken up
 into its base, so the surface is where that happens: the right-hand panel says what the hull becomes
 (60 alloys of work and 18 metals, straight out of `BUILDINGS.mainbase`), how many actions it has, and

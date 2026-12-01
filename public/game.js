@@ -31,6 +31,7 @@ import { inviteBase, inviteLink } from './invite-address.js';
 import { CONTROL_GROUPS } from './controls.js';
 import { MAX_TIER, PATHS, nextRefit, tierFor } from './progression.js';
 import { blankOrders, syncOrders } from './orders.js';
+import { paintPictures } from './resource-render.js';
 
 const $ = (id) => document.getElementById(id);
 const SESSION_KEY = 'space-empire.session';
@@ -184,6 +185,10 @@ function openUnitMenu(type) {
   const guns = tierGuns(type, tier).map((id) => WEAPONS[id]?.label ?? id).join(' · ');
   const next = nextRefit(type, tier);
   $('unit-body').innerHTML = `
+    <div class="unit-hero">
+      <span class="picture-frame" data-picture="ship:${type}"></span>
+      <div><b>${ship.label}</b><p>${path.skill.label} · ${guns || 'no guns'}</p></div>
+    </div>
     <div class="unit-grid">
       <div class="unit-stat"><b>${ship.hull}</b>hull pool</div>
       <div class="unit-stat"><b>${(stats.shield ?? 0) + (tier ? 0 : 0)}</b>shield, all faces</div>
@@ -206,6 +211,7 @@ function openUnitMenu(type) {
         : `<span class="tier">${step.cost} science</span>`}</div>
       </div>`;
   }).join('')}</div>`;
+  paintPictures($('unit-body'));
   $('unit-menu').classList.remove('hidden');
   $('unit-body').querySelectorAll('[data-refit]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -489,10 +495,11 @@ function buildPalette() {
   const holdsBase = (system?.buildings ?? []).includes('mainbase');
   for (const building of PLACEABLE_BUILDINGS) {
     const button = document.createElement('button');
-    button.className = 'chip-btn';
+    button.className = 'chip-btn tile';
     button.type = 'button';
     button.dataset.place = `building:${building.key}`;
-    button.textContent = building.label;
+    // Every tile is a render of what it builds, not a label (see resource-render.js).
+    button.innerHTML = `<span class="picture-frame" data-picture="building:${building.key}"></span><span class="chip-label">${building.label}</span>`;
     // Everything but the capital is a scene marker until the colony builds it: the palette paints the
     // colony the captain is planning, the base card is what actually pays for it.
     button.disabled = building.key === 'mainbase' && (fixed || !holdsBase);
@@ -514,10 +521,10 @@ function buildPalette() {
   for (const [key, ship] of Object.entries(SHIPS)) {
     if ((ship.era ?? 0) > seat.era) continue;
     const button = document.createElement('button');
-    button.className = 'chip-btn';
+    button.className = 'chip-btn tile';
     button.type = 'button';
     button.dataset.place = key;
-    button.textContent = ship.label;
+    button.innerHTML = `<span class="picture-frame" data-picture="ship:${key}"></span><span class="chip-label">${ship.label}</span>`;
     button.title = ship.desc;
     button.addEventListener('click', () => arm(key, `${ship.label} armed — click the ground to place one.`));
     box.append(button);
@@ -525,10 +532,10 @@ function buildPalette() {
   // The ground army is placed the same way, from the same list the colony builds it out of.
   for (const [key, unit] of Object.entries(GROUND)) {
     const button = document.createElement('button');
-    button.className = 'chip-btn';
+    button.className = 'chip-btn tile';
     button.type = 'button';
     button.dataset.place = `unit:${key}`;
-    button.textContent = unit.label;
+    button.innerHTML = `<span class="picture-frame" data-picture="unit:${key}"></span><span class="chip-label">${unit.label}</span>`;
     button.title = unit.desc;
     button.addEventListener('click', () => arm(`unit:${key}`, `${unit.label} armed — click the ground to place one.`));
     box.append(button);
@@ -544,6 +551,7 @@ function buildPalette() {
   });
   box.append(stop);
   if (armedKey) box.querySelectorAll('[data-place]').forEach((other) => other.classList.toggle('on', other.dataset.place === armedKey));
+  paintPictures(box);
 }
 
 function showControls(open) {
@@ -2361,6 +2369,7 @@ function hullRow(ship, { tier = 0, chosen = false, ap = null } = {}) {
   if (ap) bits.push(`${ap.left}/${ap.total} actions`);
   if (ship.type === 'colony') bits.push('becomes the main base');
   return `<button class="hull${chosen ? ' chosen' : ''}${left <= 0 ? ' wreck' : ''}" type="button" data-hull="${ship.id ?? ''}">
+    <span class="picture-frame" data-picture="ship:${ship.type}"></span>
     <span class="hull-name">${type.label}</span>
     <span class="hull-bar"><i class="${pct < 34 ? 'low' : pct < 67 ? 'mid' : ''}" style="width:${pct}%"></i></span>
     <span class="hull-note">${bits.join(' · ')}</span>
@@ -2415,7 +2424,8 @@ function baseCard(system) {
   build.className = 'options';
   for (const option of buildOptions(state, game.seat, system.id)) {
     const button = document.createElement('button');
-    button.innerHTML = `<span>${option.label}<small>${option.desc}${option.ore ? ` · ${option.ore} ore` : ''}</small></span><b>${option.cost}</b>`;
+    button.innerHTML = `<span class="picture-frame" data-picture="${option.kind}:${option.key}"></span>`
+      + `<span>${option.label}<small>${option.desc}${option.ore ? ` · ${option.ore} ore` : ''}</small></span><b>${option.cost}</b>`;
     button.disabled = sealed || colony.left < ACTION_COSTS.build.ap;
     button.title = colony.left < ACTION_COSTS.build.ap
       ? 'This colony has already acted this turn.'
@@ -2424,6 +2434,7 @@ function baseCard(system) {
     build.append(button);
   }
   card.append(build);
+  paintPictures(build);
   const actions = document.createElement('div');
   actions.className = 'actions';
   const advance = document.createElement('button');
@@ -2518,6 +2529,7 @@ function renderInspector() {
     });
     if (!rows.length) hulls.insertAdjacentHTML('beforeend', '<p class="note">No hulls of yours here.</p>');
   }
+  paintPictures(hulls);
 
   // The orders of the hull(s) in hand: one set, given to the whole swarm when several are marked.
   const fleet = markedFleet(state) ?? state.fleets.find((entry) => entry.id === ui.fleet)

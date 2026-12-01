@@ -1123,3 +1123,46 @@ now *shown* as a goal.
 "bombed flat" is untested on the wire; the ground army's effect on a *landing* (as opposed to bombardment) is
 not wired — a landing still only checks the world's habitability; and no Sketchfab model has been added yet:
 the buildings and units are still procedural markers on the ground.
+
+## Every menu shows the thing, not its name (2026-12-01)
+
+The owner's rule: *"everything should be represented in a menu by a render of the resource"*. A palette of
+labels is a palette of labels: a captain cannot tell a steel works from a water refinery by reading. Every tile
+of the planet's palette, every row of the base's build list, every hull card in the inspector and the hull's own
+menu now carries a **picture** of what it offers.
+
+**One studio, `public/resource-render.js`.** A hidden 192×144 WebGL canvas with a key light, a cool rim, a
+hemisphere bounce and a `RoomEnvironment` probe, tone-mapped. A subject is the downloaded art when
+`models/manifest.json` names a file for it — the thirteen hull classes and the capital — and a low-poly kit
+built in the module when it does not: the mine's headframe and wheel, the steel works with its furnace and
+chimney, the water refinery's tanks and pipes, the power plant's cooling towers, the reactor's dome and ring,
+the lab's dish, the habitat's ring, the yard's gantry, the shield generator's coil and bubble, the station's
+wheel, and the ground army — four riflemen in a file, a scout car, a tank, a bomber.
+
+**Measured like a thing, not like a file.** Each mesh is measured on its own: a flat four-vertex plane, a part
+named after a shadow or a skybox, or a part three times the next and almost none of the vertices is hidden and
+left out of the box — the battleship's shadow catcher and the research ship's `Skybox` were shrinking both
+ships to specks in frames fitted to their backdrops. The subject is then parked on the frame (structures and
+ground units standing on `y = 0`) and scaled by its **projected** box in the camera's own axes, so a long hull
+drawn three-quarters on still fills its tile.
+
+**Once per subject.** Memory first, then `localStorage` under
+`space-empire.pictures.v<version>.<kind>.<key>`; a version bump drops the last version's pictures and older
+keys are pruned on the next paint. Renders are queued through the one WebGL context, so eighteen tiles opening
+together still cost one studio. `paintPictures(root)` fills every `[data-picture]` frame under a menu; a frame
+with no picture keeps its own background, and a browser without WebGL keeps its frames and its words.
+
+**The menus wired**: the planet palette (BUILD structures; PLACE hull classes and ground units — the render
+first, the name under it, grouped by its own `BUILD` / `PLACE` labels), the base card's build list in both of
+its homes (the planet panel and the inspector's World card), the hull rows in the inspector and in a battle,
+and the hull's own menu, which opens on a hero render.
+
+**Verified live** (throwaway room `LVDY`, 1024×768): 18 palette tiles painted, the hull card and the hull
+menu's hero painted, and a client-side base showed **15 build options with their renders**; no console errors,
+and the palette's rect clears both the planet panel and the hint. `npm test` → **192/192**, one new UI test
+(the menus carry `data-picture` frames, one painter, the kept pictures, and the backdrop rule).
+
+**Not verified / not done** — the base list was checked against a client-side base in the throwaway room rather
+than one founded by a full live match; planets, resources and the era ladder still print as words and numbers,
+not pictures; and the palette's tiles are still the *editor's* markers — the same pictures would serve a real
+build menu the day placing them costs the colony's alloys.

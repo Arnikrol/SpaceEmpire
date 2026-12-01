@@ -73,6 +73,35 @@ test('the planet is its own 3D map, with an editor palette', () => {
   }
 });
 
+/**
+ * The owner's rule (2026-12-01): *"everything should be represented in a menu by a render of the
+ * resource"* — a menu's tile is a picture of what it offers, drawn once, kept, and rebuilt with the
+ * menu; a thing with no downloaded art still gets a face.
+ */
+test('a menu offers a render of the resource, not only its name', () => {
+  const game = readFileSync(new URL('../public/game.js', import.meta.url), 'utf8');
+  const render = readFileSync(new URL('../public/resource-render.js', import.meta.url), 'utf8');
+  // The planet's palette: every structure, hull class and ground unit is a frame for a picture.
+  assert.match(game, /data-picture="building:\$\{building\.key\}"/, 'the BUILD row paints its tiles');
+  assert.match(game, /data-picture="ship:\$\{key\}"/, 'so does the PLACE row, per hull class');
+  assert.match(game, /data-picture="unit:\$\{key\}"/, 'and the ground army with it');
+  // The base's build list (the planet panel and the inspector's World card are the same card) and every hull.
+  assert.match(game, /data-picture="\$\{option\.kind\}:\$\{option\.key\}"/, 'every build option shows what it builds');
+  assert.match(game, /data-picture="ship:\$\{ship\.type\}"/, 'and a hull card shows its own hull');
+  assert.ok((game.match(/paintPictures\(/g) ?? []).length >= 4, 'every rebuilt menu asks for its pictures again');
+  // One studio for every menu, and a picture kept per subject.
+  assert.match(render, /export function pictureOf/, 'one picture per subject');
+  assert.match(render, /export async function paintPictures/, 'one painter for every menu');
+  assert.match(render, /localStorage\.setItem\(STORE/, 'a picture is kept in the browser');
+  assert.match(render, /function buildingArt/, 'a structure with no GLB still gets a face');
+  assert.match(render, /function unitArt/, 'and so does a ground unit');
+  // A downloaded hull is not only the hull: a shadow catcher or a skybox must not be measured as the ship,
+  // or the ship is a speck in a frame fitted to its backdrop (the battleship and the research ship were).
+  assert.match(render, /shadow\|skybox\|backdrop\|environment/, 'the parts are measured one by one');
+  assert.match(css, /\.picture-frame\s*\{/, 'a frame holds the picture');
+  assert.match(css, /\.chip-btn\.tile\s*\{/, 'and a palette tile is the render first');
+});
+
 test('a downloaded ground takes over the planet map, and its absence falls back', () => {
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
   const manifest = JSON.parse(readFileSync(new URL('../public/models/manifest.json', import.meta.url), 'utf8'));
