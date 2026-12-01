@@ -68,17 +68,14 @@ in a `models/terrains/<type>.glb` slot takes over from it** the moment the file 
 type with several files gives worlds of that type different ground: a world picks its variant from
 its own id, then falls through the rest of its list if one is missing.
 
-All twelve files below are in the repo. Each was **converted from specular-glossiness to
+Nine files are in the repo. Three were tried and dropped as **unusable** (the owner, 2026-12-01: *"terran and terran 3 ocean those are not usable lets just remove those"*): 	errain.glb (3D Terrain Hill), 	erran-3.glb (Mount Kirkjufell) and ocean.glb (Low Poly Island) — a terran world now draws Hero Mountain and an ocean world falls back to the seeded height field until a better sea arrives. Each remaining file was **converted from specular-glossiness to
 metallic-roughness** (`gltf-transform metalrough`) before optimisation — three r160 dropped the old
 `KHR_materials_pbrSpecularGlossiness` extension, so an unconverted file loads with its textures
 silently dropped and the ground renders grey. If a new terrain looks flat, that is the cause.
 
 | slot | planet type | model | author | link |
 | --- | --- | --- | --- | --- |
-| `terrains/terran.glb` | Terran (green, hills) | 3D Terrain Hill | Andre Andrian | https://sketchfab.com/3d-models/3d-terrain-hill-06b61ca4c4d14ea5bd71250345f43597 |
-| `terrains/terran-2.glb` | Terran | Hero Mountain | solararchitect | https://sketchfab.com/3d-models/hero-mountain-83b3fd690ea44e988d086d5165a5f2ca |
-| `terrains/terran-3.glb` | Terran | Mount Kirkjufell, Iceland | matousekfoto | https://sketchfab.com/3d-models/mount-kirkjufell-iceland-0040efa3f31943ac8ee4caa0e653d6aa |
-| `terrains/ocean.glb` | Ocean (islands, sea) | Low Poly Island | EdwiixGG | https://sketchfab.com/3d-models/low-poly-island-5942986ea47e42a2a6e1586d5e795280 |
+| `terrains/terran-2.glb` | Terran (green, hills) | Hero Mountain | solararchitect | https://sketchfab.com/3d-models/hero-mountain-83b3fd690ea44e988d086d5165a5f2ca |
 | `terrains/barren.glb` | Barren (rock, dust) | Mars HiRISE 032864_1595 | OrganicComputer | https://sketchfab.com/3d-models/032864-1595-overview-mars-hirise-af7f8284f00b4c66979a4b52a9fcd15b |
 | `terrains/barren-2.glb` | Barren | Rocky Desert V2 | artfromheath | https://sketchfab.com/3d-models/rocky-desert-v2-terrain-a5d1a33f61cf44f98fa2b83c85288f51 |
 | `terrains/barren-3.glb` | Barren | Red Sculpted Plains | artfromheath | https://sketchfab.com/3d-models/red-sculpted-plains-terrain-0ca66411447946afbb02613fcf44f1e5 |
@@ -87,6 +84,7 @@ silently dropped and the ground renders grey. If a new terrain looks flat, that 
 | `terrains/ice.glb` | Ice (snow, glacier) | Snowy Mountain | artfromheath | https://sketchfab.com/3d-models/snowy-mountain-terrain-9fa3c56fd32746bcb0e06cd2c4229ca0 |
 | `terrains/ice-2.glb` | Ice | Snowy Mountain V2 | artfromheath | https://sketchfab.com/3d-models/snowy-mountain-v2-terrain-4c70cd82edd44951b7af6c144545df34 |
 | `terrains/ice-3.glb` | Ice | Rocky Glacier — Snowy Landscape | artfromheath | https://sketchfab.com/3d-models/rocky-glacier-snowy-landscape-terrain-9cc3e45bc7d24231b2cea8b75216feb1 |
+| — | Ocean | *(no ground left: the one sea tried was dropped as unusable, so an ocean world keeps the procedural field)* | | |
 | — | Gas giant | *(no ground: a gas world has no surface, so it keeps the procedural field)* | | |
 
 The seat's **capital** has its own slot: `models/buildings/mainbase.glb` — "Space Station V"
@@ -102,7 +100,7 @@ npx --yes @gltf-transform/cli optimize tmp.glb public/models/terrains/<type>.glb
   --compress draco --texture-compress webp --texture-size 1024 --simplify true --simplify-ratio 0.2
 ```
 
-Sixty-megabyte downloads come out at 0.2–2.2 MB (all twelve together are 12 MB): Draco for the
+Sixty-megabyte downloads come out at 0.2–2.2 MB (the nine in the repo together are 10 MB): Draco for the
 geometry, WebP at 1 024 px for the textures, `--simplify-ratio` 0.2 (0.18 for the 700k-face ones).
 The loader already reads Draco and WebP, so nothing else needs to change — drop the file in, open
 the planet map, and the ground is the downloaded terrain, fitted to the map's **300 000 units** (fifty

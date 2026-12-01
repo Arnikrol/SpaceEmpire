@@ -64,14 +64,28 @@ test('a downloaded ground takes over the planet map, and its absence falls back'
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
   const manifest = JSON.parse(readFileSync(new URL('../public/models/manifest.json', import.meta.url), 'utf8'));
   // One slot list per planet type the rules know: a file dropped there is the whole installation,
-  // and a type with several (three terrans, three ices) gives worlds of that type different ground.
+  // and a type with several (three barrrens, three ices) gives worlds of that type different ground.
   for (const type of ['terran', 'ocean', 'barren', 'volcanic', 'ice', 'gas']) {
     assert.ok(Array.isArray(manifest.terrains[type]), `${type} has a terrain slot list`);
   }
-  assert.equal(manifest.terrains.terran.length, 3, 'three terran grounds');
+  assert.equal(manifest.terrains.terran.length, 1, 'one terran ground: the other two were dropped as unusable');
   assert.equal(manifest.terrains.ice.length, 3, 'three ice grounds');
+  assert.deepEqual(manifest.terrains.ocean, [], 'no ocean ground left: the one tried was dropped, so the field stands in');
   for (const slot of manifest.terrains.terran) {
     assert.match(slot, /^terrains\/[a-z0-9-]+\.glb$/, `${slot} is a file in models/terrains`);
+  }
+  // The view carries its own copy of the slot lists; it must name exactly what the manifest names,
+  // or a world asks for a file that was removed (the three dropped grounds proved that).
+  const manifestSlots = Object.values(manifest.terrains).flat();
+  for (const slot of manifestSlots) {
+    assert.ok(planet.includes(`'models/${slot}'`), `the view asks for ${slot}`);
+  }
+  for (const [, slot] of planet.matchAll(/'models\/(terrains\/[a-z0-9-]+\.glb)'/g)) {
+    assert.ok(manifestSlots.includes(slot), `${slot} is a slot the manifest names`);
+  }
+  for (const gone of ['terrain.glb', 'terran-3.glb', 'ocean.glb']) {
+    assert.ok(!planet.includes(gone), `${gone} is not asked for any more`);
+    assert.ok(!manifestSlots.some((slot) => slot.endsWith(`/${gone}`)), `${gone} is not in the manifest`);
   }
   // A missing file must not break the map: the height field is drawn first and the art replaces it.
   assert.match(planet, /function requestTerrainArt/, 'the view asks for the art');

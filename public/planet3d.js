@@ -19,8 +19,8 @@ import { fitOptions, loadTerrainOverrides, overrideFor } from './terrain-overrid
 
 /** Where a downloaded ground would be: the manifest's `terrains` slots name the files per type. */
 const TERRAIN_SLOTS = Object.freeze({
-  terran: ['models/terrains/terran.glb', 'models/terrains/terran-2.glb', 'models/terrains/terran-3.glb'],
-  ocean: ['models/terrains/ocean.glb'],
+  terran: ['models/terrains/terran-2.glb'],
+  ocean: [],
   barren: ['models/terrains/barren.glb', 'models/terrains/barren-2.glb', 'models/terrains/barren-3.glb'],
   volcanic: ['models/terrains/volcanic.glb', 'models/terrains/volcanic-2.glb'],
   ice: ['models/terrains/ice.glb', 'models/terrains/ice-2.glb', 'models/terrains/ice-3.glb'],

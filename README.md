@@ -120,7 +120,7 @@ The left button only ever picks.
 A world has its own map, at the scale of a strategy game rather than a diorama: three hundred
 thousand units of ground on a four-hundred-cell grid — fifty times the first pass's six thousand, so
 the capital is a place inside a country rather than the whole of it — drawn from a **downloaded
-terrain per planet type** (`models/terrains/*.glb`, twelve files with variants — a world picks by its
+terrain per planet type** (`models/terrains/*.glb`, nine files with variants — a world picks by its
 own id) with a seeded height field as the floor when there is no file. The ground is squashed
 twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs. `Open the
 planet map` sits on the **Main base** card of the inspector.
@@ -136,7 +136,7 @@ act yet — this is the editor's first pass. Camera: right-drag orbits, middle-d
 wheel zooms, exactly as in a sector.
 
 `Terrains` in that toolbar opens the **terrain workbench** (`terrain-editor.html`, a dev page, not
-part of the game): every ground the manifest names — twelve files and the capital — drawn one at a
+part of the game): every ground the manifest names — nine files and the capital — drawn one at a
 time by the *same* `fitTerrain` the planet map uses, with `Check all` walking the whole list and
 reporting triangles per file. A ground that arrives turned, too big or sunk into the sea is fixed by
 numbers (`scale`, `yaw`, `pitch`, `lift`, `fit by`), saved to `models/terrain-overrides.json` (loopback
@@ -456,7 +456,7 @@ file, because a name without a file is a 404 on every load.
 
 **Grounds** — `terrains/` holds the planet map's own ground, one or more files per planet
 type; a world picks its variant from its id and the list falls through on a 404, so two
-terran worlds do not share one hill. The twelve files are 12 MB together, cut from 18–62 MB
+terran worlds do not share one hill. The nine files are 10 MB together, cut from 18–62 MB
 downloads by `gltf-transform` — and **converted to metallic-roughness first**, because three
 r160 dropped `KHR_materials_pbrSpecularGlossiness` and an unconverted file loads with its
 textures silently dropped. `buildings/mainbase.glb` is the capital's art, fitted by its

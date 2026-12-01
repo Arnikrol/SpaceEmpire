@@ -20,8 +20,8 @@
   "_planets": "various_planets.glb holds ten separate worlds, one mesh per material. Each planet type names the meshes it is built from, in order: the surface first, then any cloud shell.",
   "_terrains": "The ground the planet map (public/planet3d.js) stands on: one or more GLB per planet type under terrains/, tried in order — a world picks its variant by its own id, and a missing file falls through to the next, then to the view's seeded height field, so the map is complete with or without art. Keep each under ~150k triangles and 2k textures: the whole ground is one mesh in a browser. models/CREDITS.md names the author and link of every file here.",
   "terrains": {
-    "terran": ["terrains/terran.glb", "terrains/terran-2.glb", "terrains/terran-3.glb"],
-    "ocean": ["terrains/ocean.glb"],
+    "terran": ["terrains/terran-2.glb"],
+    "ocean": [],
     "barren": ["terrains/barren.glb", "terrains/barren-2.glb", "terrains/barren-3.glb"],
     "volcanic": ["terrains/volcanic.glb", "terrains/volcanic-2.glb"],
     "ice": ["terrains/ice.glb", "terrains/ice-2.glb", "terrains/ice-3.glb"],
