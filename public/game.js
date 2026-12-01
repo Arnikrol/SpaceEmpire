@@ -624,7 +624,7 @@ function courseVerdict(point) {
       fleet: null,
       to: point,
       ok: false,
-      reason: 'Mark a hull in the sector (or Shift-drag a box over several, or pick a fleet in the panel), then click where it should fly.',
+      reason: 'Mark a hull in the sector — or drag a box over several, holding Shift once hulls are marked — then click where it should fly.',
     };
   }
   const radius = Math.hypot(point.x, point.y ?? 0, point.z);
@@ -1330,7 +1330,7 @@ function renderBattle() {
     // The standing instruction is teaching, not feedback: it goes up once when the sector opens
     // and never again, or every "Course laid" the captain earns would be wiped by the next paint.
     if (!ui.sectorHint) {
-      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull (or Shift-drag a box over several; a box picks the fleet it covers), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Close returns to the galaxy.');
+      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, or drag a box over several (hold Shift once hulls are marked), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Close returns to the galaxy.');
       ui.sectorHint = true;
     }
     return;
