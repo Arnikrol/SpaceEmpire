@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CLASS_PROFILE, FLIGHT, FLIGHT_GEARS, attitudeTo, gearForDistance, noseOf,
+  CLASS_PROFILE, FLIGHT, FLIGHT_GEARS, attitudeTo, gearForDistance, hullBoxOf, noseOf,
   planFlight, shortWay, stepFlight, steerPoint,
 } from '../public/flight-model.js';
+import { obbSphere } from '../public/collision.js';
 
 /** Fly a plan to the end, a sixtieth of a second at a time, and keep every pose. */
 function fly(flight, world = {}, dt = 1 / 60, limit = 3000) {
@@ -84,11 +85,17 @@ test('a rock that is hit pushes the hull out and reverses the approach', () => {
   flight.vx = 3000;
   // The rock is dead ahead on +x, so "away from it" is −x: the rebound must send the hull back.
   stepFlight(flight, 1 / 60);
-  const distance = Math.hypot(flight.x - body.x, flight.y - body.y, flight.z - body.z);
-  assert.ok(distance >= body.r + 300 - 1e-6, `push out to the surface, got ${distance}`);
   assert.ok(flight.vx < 0, `the approach along the normal is reversed, got ${flight.vx}`);
   assert.equal(flight.hits, 1);
   assert.ok(flight.lastHit.speed > 0);
+  assert.equal(flight.lastHit.kind, 'rock');
+  // The arena's correction is soft (`correction 0.8`, `slop`), so the penetration is worked out over
+  // a few frames rather than snapped in one — which is exactly what keeps a bounce from popping.
+  const penetration = obbSphere(hullBoxOf(flight), { x: body.x, y: body.y, z: body.z }, body.r);
+  for (let frame = 0; frame < 12; frame += 1) stepFlight(flight, 1 / 60);
+  const stillTouching = obbSphere(hullBoxOf(flight), { x: body.x, y: body.y, z: body.z }, body.r);
+  assert.ok(stillTouching === null, 'and twelve frames later the box is clear of the rock');
+  assert.ok(!penetration || penetration.depth < 300, 'the first push took most of the penetration out');
 });
 
 test('a hull that hits a rock recovers and still flies its course to the mark', () => {
@@ -111,6 +118,56 @@ test('the shell of the sector is a wall, not a seam', () => {
   stepFlight(flight, 1 / 60, { wallRadius: 70000 });
   assert.ok(Math.hypot(flight.x, flight.y, flight.z) <= 70000 - 500 + 1e-6, 'the hull stays inside the shell');
   assert.ok(flight.vx <= 0.0001, 'the outward part of its velocity is gone');
+});
+
+test('two hulls on converging courses ram: the arena solves it once and both bounce', () => {
+  // Head-on: the arena's own OBB/OBB manifold and impulse, solved by the lower id only.
+  const a = planFlight({ x: 0, y: 0, z: 0 }, { x: 60000, y: 0, z: 0 }, { yaw: Math.PI / 2 }, { hullRadius: 400 });
+  const b = planFlight({ x: 30000, y: 0, z: 0 }, { x: -60000, y: 0, z: 0 }, { yaw: -Math.PI / 2 }, { hullRadius: 400 });
+  a.id = 'f1-0';
+  b.id = 'f1-1';
+  a.x = 2000;
+  b.x = 2700;
+  a.vx = 3000;
+  b.vx = -3000;
+  const hulls = [a, b];
+  let rams = 0;
+  for (let frame = 0; frame < 30; frame += 1) {
+    stepFlight(a, 1 / 60, { hulls });
+    stepFlight(b, 1 / 60, { hulls });
+    if (a.lastHit?.kind === 'ship' || b.lastHit?.kind === 'ship') rams += 1;
+  }
+  assert.ok(rams > 0, 'the two hulls met');
+  // One solve per pair: the hit is reported by the lower id, and both were thrown apart by it.
+  assert.ok(a.hits >= 1, 'the lower id carries the report');
+  assert.ok(a.vx < 0, `the head-on hull is thrown back, got ${a.vx}`);
+  assert.ok(b.vx > 0, `and the other is thrown the other way, got ${b.vx}`);
+  assert.notEqual(b.lastHit?.kind, 'ship', 'the pair is not solved twice');
+});
+
+test('a ram leaves the hull tumbling, and the tumble decays', () => {
+  const a = planFlight({ x: 0, y: 0, z: 0 }, { x: 60000, y: 0, z: 0 }, { yaw: Math.PI / 2 }, { hullRadius: 400 });
+  const b = planFlight({ x: 30000, y: 0, z: 0 }, { x: -60000, y: 0, z: 0 }, { yaw: -Math.PI / 2 }, { hullRadius: 400 });
+  a.id = 'f1-0';
+  b.id = 'f1-1';
+  a.x = 2000;
+  b.x = 2700;
+  a.vx = 4000;
+  b.vx = -1000;
+  const hulls = [a, b];
+  let peakTumble = 0;
+  let peakSpin = 0;
+  for (let frame = 0; frame < 40; frame += 1) {
+    stepFlight(a, 1 / 60, { hulls });
+    stepFlight(b, 1 / 60, { hulls });
+    peakTumble = Math.max(peakTumble, Math.abs(a.tumble.z));
+    peakSpin = Math.max(peakSpin, Math.abs(a.spin.z));
+  }
+  assert.ok(peakTumble > 0.001, `the contact torque spun the hull, peak tumble ${peakTumble}`);
+  assert.ok(peakSpin > 0.001, `the solver left angular velocity behind, peak spin ${peakSpin}`);
+  // No more contacts: the two are apart now, so what remains is the spin bleeding off.
+  for (let frame = 0; frame < 120; frame += 1) stepFlight(a, 1 / 60, { hulls: [] });
+  assert.ok(Math.abs(a.spin.z) < peakSpin * 0.2, 'and the spin bleeds off within two seconds');
 });
 
 test('the gears are the arena order, and a short hop is not flown at full impulse', () => {

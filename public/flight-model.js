@@ -21,6 +21,7 @@
  * Pure numbers, no renderer, so every claim here is a test in `tests/flight-model.test.js`.
  */
 import { SECTOR_SCALE } from './scale.js';
+import { obbOBB, obbSphere, resolveCollisionPair, sphereSphere, vec } from './collision.js';
 
 /**
  * The scene is the arena at `SECTOR_SCALE`; the drive is the arena's own table drawn at six times
@@ -56,6 +57,19 @@ export const FLIGHT = Object.freeze({
   clearance: 1.7,
   /** The slowest the cockpit will fly the last stretch: a course ends in seconds, never in a crawl. */
   creep: 700,
+  /**
+   * The arena's contact numbers, in its own units: ship against ship is a springier, more glancing
+   * bounce than ship against rock, and a hit past these speeds is a *bump* worth a spark and a
+   * shake. The thresholds are the arena's (`> 0.25` and `> 0.5` of its units a second), scaled with
+   * everything else — so the same nibble that would not have made the arena flinch does not here.
+   */
+  bumpShip: 0.25 * FLIGHT_SCALE,
+  bumpRock: 0.5 * FLIGHT_SCALE,
+  shipBounce: Object.freeze({ restitution: 0.55, friction: 0.18, torque: 0.7 }),
+  rockBounce: Object.freeze({ restitution: 0.5, friction: 0.25, torque: 0.5 }),
+  /** How fast a hull's tumble bleeds off after a hit, and how hard a bump can spin it (arena rad/s). */
+  tumbleDecay: 2.4,
+  maxTumble: 2.4,
 });
 
 /**
@@ -119,7 +133,7 @@ export function noseOf(flight) {
  * thrust. `profile` is the class band; `bodies` are the rocks and the world the autopilot has to
  * fly around, each `{ x, y, z, r }`; `hullRadius` is how much room the hull itself takes.
  */
-export function planFlight(from, to, attitude = {}, { profile = CLASS_PROFILE.fighter, bodies = [], hullRadius = 0 } = {}) {
+export function planFlight(from, to, attitude = {}, { profile = CLASS_PROFILE.fighter, bodies = [], hullRadius = 0, hullLength = 0 } = {}) {
   const start = { x: from.x ?? 0, y: from.y ?? 0, z: from.z ?? 0 };
   const end = { x: to.x ?? 0, y: to.y ?? 0, z: to.z ?? 0 };
   const distance = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
@@ -147,8 +161,14 @@ export function planFlight(from, to, attitude = {}, { profile = CLASS_PROFILE.fi
     profile,
     bodies,
     hullRadius,
+    // The hull's own frame, so a contact is solved against the shape the captain sees: an
+    // OBB box as long as the model and as wide as its collision radius, not a single sphere.
+    hullLength: hullLength > 0 ? hullLength : Math.max(1, hullRadius * 2),
+    spin: { x: 0, y: 0, z: 0 },
+    tumble: { x: 0, y: 0, z: 0 },
     hits: 0,
     lastHit: null,
+    lastHitAt: 0,
     phase: arrived ? 'done' : 'run',
     done: arrived,
   };
@@ -275,9 +295,12 @@ function steer(flight, bearing, dt) {
  * `world` is `{ wallRadius }` — the shell a course may not cross — and the flight carries its own
  * `bodies`. The return value is the pose the view draws: position, attitude, bank, throttle, gear.
  */
-export function stepFlight(flight, dt, { wallRadius = 0 } = {}) {
+export function stepFlight(flight, dt, { wallRadius = 0, hulls = [] } = {}) {
   if (flight.phase === 'done') return poseOf(flight);
   const step = Math.max(0, Math.min(Number(dt) || 0, 0.1));
+  flight.flown = (flight.flown ?? 0) + step;
+  flight.lastHit = null;
+  flight.bumpCooldown = Math.max(0, (flight.bumpCooldown ?? 0) - step);
 
   const aim = steerPoint(flight);
   flight.bearing = attitudeTo(flight, aim);
@@ -323,7 +346,24 @@ export function stepFlight(flight, dt, { wallRadius = 0 } = {}) {
   flight.speed = Math.hypot(flight.vx, flight.vy, flight.vz);
   flight.throttle = clamp01(Math.abs(along) / Math.max(1e-6, FLIGHT.maxSpeed * flight.profile.speed));
 
-  contact(flight, wallRadius);
+  contact(flight, wallRadius, hulls);
+
+  // A bump leaves the hull tumbling: the solver's contact torque spins it, and the spin bleeds off
+  // the way the arena's angular damping does, so a scrape is a wobble and a crash is a tumble.
+  if (flight.spin) {
+    const decay = Math.exp(-FLIGHT.tumbleDecay * step);
+    flight.tumble.x = (flight.tumble.x + flight.spin.x * step) * decay;
+    flight.tumble.y = (flight.tumble.y + flight.spin.y * step) * decay;
+    flight.tumble.z = (flight.tumble.z + flight.spin.z * step) * decay;
+    flight.spin.x *= decay;
+    flight.spin.y *= decay;
+    flight.spin.z *= decay;
+    const limit = FLIGHT.maxTumble;
+    for (const axis of ['x', 'y', 'z']) {
+      flight.tumble[axis] = clamp(flight.tumble[axis], -limit * 2, limit * 2);
+      flight.spin[axis] = clamp(flight.spin[axis], -limit, limit);
+    }
+  }
 
   if (Math.hypot(flight.to.x - flight.x, flight.to.y - flight.y, flight.to.z - flight.z) <= FLIGHT.arrive) {
     flight.phase = 'done';
@@ -337,57 +377,171 @@ export function stepFlight(flight, dt, { wallRadius = 0 } = {}) {
     flight.speed = 0;
     flight.throttle = 0;
     flight.roll = 0;
+    flight.spin = { x: 0, y: 0, z: 0 };
+    flight.tumble = { x: 0, y: 0, z: 0 };
   }
   return poseOf(flight);
 }
 
 /**
- * Rocks are solid and the shell is a wall — the arena's own two rules, on the same impulse model it
- * uses: the hull is pushed out of the penetration, and the part of its velocity going *into* the
- * body is reversed and damped, so a glancing hit slides along the rock and a square one rebounds.
+ * A hull's own box, in the arena's shape: a quaternion frame plus half extents. The long axis is
+ * the nose (+x), so a glancing hit near the bow spins the ship, just as the arena's OBB does.
  */
-function contact(flight, wallRadius) {
+function hullBox(flight) {
+  const hull = Math.max(1, flight.hullRadius ?? 1);
+  // The box fits *inside* the hull's own sphere, because that sphere is what the autopilot flies
+  // clear of: a box longer than the sphere would clip rocks the course had already avoided.
+  return {
+    center: { x: flight.x, y: flight.y, z: flight.z },
+    halfExtents: { x: hull * 0.9, y: hull * 0.45, z: hull * 0.45 },
+    quaternion: quaternionOf(flight),
+  };
+}
+
+/** The collision box a flight is solved with, for tests and for the view's contact probe. */
+export const hullBoxOf = (flight) => hullBox(flight);
+
+/** The rotation that takes a box's own +x onto the hull's nose, as a quaternion. */
+function quaternionOf(flight) {
+  const forward = noseOf(flight);
+  // axis = (+x) × forward, and the angle between them.
+  const axis = { x: 0, y: forward.z, z: -forward.y };
+  const angle = Math.acos(Math.max(-1, Math.min(1, forward.x)));
+  const axisLength = Math.hypot(axis.x, axis.y, axis.z);
+  if (axisLength < 1e-6) return forward.x >= 0 ? { x: 0, y: 0, z: 0, w: 1 } : { x: 0, y: 1, z: 0, w: 0 };
+  const half = Math.sin(angle / 2) / axisLength;
+  return { x: axis.x * half, y: axis.y * half, z: axis.z * half, w: Math.cos(angle / 2) };
+}
+
+/** A flight seen as a collision body: the arena's solver moves these three objects directly. */
+const bodyOf = (flight) => ({
+  position: { x: flight.x, y: flight.y, z: flight.z },
+  velocity: { x: flight.vx, y: flight.vy, z: flight.vz },
+  angular: flight.spin,
+});
+
+/** Write the solver's answer back onto the flight. */
+function applyBody(flight, body) {
+  flight.x = body.position.x;
+  flight.y = body.position.y;
+  flight.z = body.position.z;
+  flight.vx = body.velocity.x;
+  flight.vy = body.velocity.y;
+  flight.vz = body.velocity.z;
+  flight.speed = Math.hypot(flight.vx, flight.vy, flight.vz);
+}
+
+/**
+ * Rocks, the shell and the other hulls are solid, and they are solved with **the arena's own
+ * collision code**, not an approximation of it: `collision.js` is the module the Battleships arena
+ * flies with (`obbSphere` for a hull against a rock, `obbOBB` for hull against hull, and
+ * `resolveCollisionPair` for the impulse, the friction and the contact torque that makes a bump
+ * spin a ship). The numbers are the arena's too — a ship-to-ship hit is springier and more glancing
+ * than a rock, and the thresholds that decide what counts as a bump at all are the arena's.
+ *
+ * `others` are the courses being flown beside this one, so two hulls on converging courses actually
+ * meet. A pair is solved once, by the hull with the smaller id, and both are moved by it.
+ */
+function contact(flight, wallRadius, others = []) {
   const hull = flight.hullRadius ?? 0;
+  const body = bodyOf(flight);
+  const box = hullBox(flight);
+  let bumped = null;
+
+  // The shell: a boundary, not a body. The arena has no outer wall — SpaceEmpire's sector does —
+  // so this stays a clamp with the outward part of the velocity removed, and it is reported like
+  // any other contact so the view can shake on it.
   if (wallRadius > 0 && hull > 0) {
-    const radius = Math.hypot(flight.x, flight.y, flight.z);
+    const radius = Math.hypot(body.position.x, body.position.y, body.position.z);
     const limit = Math.max(1, wallRadius - hull);
     if (radius > limit) {
-      const scale = limit / radius;
-      flight.x *= scale;
-      flight.y *= scale;
-      flight.z *= scale;
-      const outward = { x: flight.x / limit, y: flight.y / limit, z: flight.z / limit };
-      const pushing = flight.vx * outward.x + flight.vy * outward.y + flight.vz * outward.z;
+      const press = limit / radius;
+      body.position.x *= press;
+      body.position.y *= press;
+      body.position.z *= press;
+      const outward = { x: body.position.x / limit, y: body.position.y / limit, z: body.position.z / limit };
+      const pushing = body.velocity.x * outward.x + body.velocity.y * outward.y + body.velocity.z * outward.z;
       if (pushing > 0) {
-        flight.vx -= outward.x * pushing;
-        flight.vy -= outward.y * pushing;
-        flight.vz -= outward.z * pushing;
+        body.velocity.x -= outward.x * pushing;
+        body.velocity.y -= outward.y * pushing;
+        body.velocity.z -= outward.z * pushing;
       }
-      flight.hits += 1;
+      bumped = {
+        kind: 'world',
+        speed: Math.abs(pushing),
+        normal: outward,
+        point: { ...body.position },
+      };
     }
   }
-  for (const body of flight.bodies ?? []) {
-    const reach = (body.r ?? 0) + hull;
-    const dx = flight.x - body.x;
-    const dy = flight.y - body.y;
-    const dz = flight.z - body.z;
-    const distance = Math.hypot(dx, dy, dz);
-    if (!(distance < reach) || distance < 1e-6) continue;
-    const normal = { x: dx / distance, y: dy / distance, z: dz / distance };
-    // Back out to the surface: nothing ever stays inside a rock.
-    flight.x = body.x + normal.x * reach;
-    flight.y = body.y + normal.y * reach;
-    flight.z = body.z + normal.z * reach;
-    const approach = flight.vx * normal.x + flight.vy * normal.y + flight.vz * normal.z;
-    if (approach < 0) {
-      const restitution = 1.45;
-      flight.vx -= normal.x * approach * restitution;
-      flight.vy -= normal.y * approach * restitution;
-      flight.vz -= normal.z * approach * restitution;
-      flight.lastHit = { speed: -approach, body: body.id ?? null };
-      flight.hits += 1;
+
+  // Rocks: OBB against sphere, the arena's `obbSphere`.
+  for (const rock of flight.bodies ?? []) {
+    const sphere = { x: rock.x, y: rock.y, z: rock.z };
+    if (!sphereSphere(body.position, hull + (rock.r ?? 0), sphere, 0)) continue;
+    const manifold = obbSphere(box, sphere, rock.r ?? 0);
+    if (!manifold) continue;
+    const staticBody = { position: sphere, velocity: vec(0, 0, 0) };
+    const result = resolveCollisionPair(body, staticBody, manifold, { ...FLIGHT.rockBounce, staticB: true });
+    if (result && result.relativeSpeed > (bumped?.speed ?? 0)) {
+      bumped = {
+        kind: 'rock',
+        id: rock.id ?? null,
+        speed: result.relativeSpeed,
+        normal: manifold.normal,
+        point: {
+          x: sphere.x + manifold.normal.x * (rock.r ?? 0),
+          y: sphere.y + manifold.normal.y * (rock.r ?? 0),
+          z: sphere.z + manifold.normal.z * (rock.r ?? 0),
+        },
+      };
     }
   }
+
+  // Other hulls: broad sphere, then OBB against OBB with the impact direction as the preference.
+  for (const other of others) {
+    if (!other || other === flight || other.phase === 'done') continue;
+    if (String(other.id) < String(flight.id)) continue; // one solve per pair, by the lower id
+    const otherHull = other.hullRadius ?? 0;
+    if (!sphereSphere(body.position, hull + otherHull, { x: other.x, y: other.y, z: other.z }, 0)) continue;
+    const otherBody = bodyOf(other);
+    const relative = {
+      x: otherBody.velocity.x - body.velocity.x,
+      y: otherBody.velocity.y - body.velocity.y,
+      z: otherBody.velocity.z - body.velocity.z,
+    };
+    const manifold = obbOBB(box, hullBox(other), relative);
+    if (!manifold) continue;
+    const result = resolveCollisionPair(body, otherBody, manifold, FLIGHT.shipBounce);
+    if (!result) continue;
+    applyBody(other, otherBody);
+    if (result.relativeSpeed > (bumped?.speed ?? 0)) {
+      bumped = {
+        kind: 'ship',
+        id: other.id ?? null,
+        speed: result.relativeSpeed,
+        normal: manifold.normal,
+        point: {
+          x: (body.position.x + otherBody.position.x) / 2,
+          y: (body.position.y + otherBody.position.y) / 2,
+          z: (body.position.z + otherBody.position.z) / 2,
+        },
+      };
+    }
+  }
+
+  applyBody(flight, body);
+  if (!bumped) return;
+  // The arena rate-limits its bump feedback (`flight.bump = 0.22`), because a hull resting against
+  // a rock would otherwise spark sixty times a second. Contact still counts; the *report* is what
+  // the cooldown guards.
+  if ((flight.bumpCooldown ?? 0) > 0) return;
+  const floor = bumped.kind === 'ship' ? FLIGHT.bumpShip : FLIGHT.bumpRock;
+  if (bumped.speed <= floor) return;
+  flight.bumpCooldown = 0.22;
+  flight.hits += 1;
+  flight.lastHit = bumped;
+  flight.lastHitAt = flight.flown ?? 0;
 }
 
 function poseOf(flight) {
@@ -397,11 +551,13 @@ function poseOf(flight) {
     z: flight.z,
     yaw: flight.yaw,
     pitch: flight.pitch,
-    roll: flight.roll,
+    // The bank is the turn; the tumble is what a hit left behind. A captain sees both.
+    roll: flight.roll + (flight.tumble?.z ?? 0),
     speed: flight.speed,
     throttle: flight.throttle,
     gear: FLIGHT_GEARS[flight.gear]?.name ?? 'FULL IMP',
     hits: flight.hits,
+    lastHit: flight.lastHit,
     done: flight.phase === 'done',
   };
 }

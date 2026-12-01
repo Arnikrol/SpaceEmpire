@@ -30,7 +30,7 @@ import { boxOf, hullsInBox } from './selection.js';
 import { createCombatVfx } from './vfx-combat.js';
 import { PLUME_ART } from './plume-art.js';
 import { plumeFor } from './plume-thrust.js';
-import { CLASS_PROFILE, FLIGHT_GEARS, planFlight, stepFlight } from './flight-model.js';
+import { CLASS_PROFILE, FLIGHT_GEARS, FLIGHT_SCALE, planFlight, stepFlight } from './flight-model.js';
 
 const SEAT_FALLBACK = { 0: 0x4fd1c5, 1: 0xf56565, 2: 0xecc94b, 3: 0xa78bfa };
 
@@ -917,6 +917,42 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   }
 
   /** Every course that was flying has landed: answer the captains waiting on them. */
+  /**
+   * A contact, felt exactly as the arena feels one (`bumpFeedback` and `shipBumpEffects`): the lens
+   * kicks with the speed that was thrown away, the glass flinches, and the touching face answers —
+   * **a shield ripples where the shield is up**, and bare hull throws sparks where it is not. A rock
+   * always throws sparks; a ram can ripple on both hulls.
+   */
+  function contactFeedback(flight, node) {
+    const hit = flight.lastHit;
+    if (!hit) return;
+    const speed = hit.speed / FLIGHT_SCALE; // the arena's units, so its numbers apply unchanged
+    addShake(Math.min(0.85, 0.18 + speed * 0.035));
+    const rock = hit.kind !== 'ship';
+    screenFlash(rock ? 0.12 : 0.18);
+    // The flight model works in plain vectors; the fx wants three's.
+    const point = new THREE.Vector3(hit.point.x, hit.point.y, hit.point.z);
+    const normal = hit.normal ? new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z) : null;
+    if (rock) {
+      combat.hullHit({ point, count: 10, scale: 1.2 });
+      return;
+    }
+    // A ram: each hull's face under the contact answers for itself.
+    let bare = false;
+    for (const id of [flight.id, hit.id]) {
+      const ship = battle?.ships?.find((entry) => entry.id === id);
+      const handleNode = nodes.get(id);
+      if (!ship || !handleNode) { bare = true; continue; }
+      const face = bearingFace(ship, { x: hit.point.x, y: hit.point.y, z: hit.point.z });
+      if ((ship.faces?.[face]?.value ?? 0) > 0) {
+        combat.shieldHit(handleNode.handle, { point, normal, duration: 0.8, color: SHIELD_COLOUR });
+      } else {
+        bare = true;
+      }
+    }
+    if (bare) combat.hullHit({ point, count: 14, scale: 1.2 });
+  }
+
   function settleFlights() {
     if (flights.size) return;
     const waiters = flightWaiters;
@@ -2494,6 +2530,10 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     nebulaField?.update(dt, camera);
     // The action channels ride on every hull's flight pose, and the effects engine advances.
     const bodies = sectorBodies();
+    const sectorBoard = Number(battle?.board) || BATTLE.arenaRadius;
+    // Every course in the air, so two hulls on converging courses actually meet: the arena solves a
+    // ram as OBB against OBB with the contact torque, and both hulls are moved by it.
+    const airborne = [...flights.values()];
     for (const [id, node] of nodes) {
       const channel = node.actor.update(dt);
       // A flame burns only as hard as the tick's flight makes it; a parked hull keeps the
@@ -2501,21 +2541,11 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
       node.throttle = Math.max(0, (node.throttle ?? 0) * Math.exp(-dt * 2.4));
       const flight = flights.get(id);
       if (flight) {
-        const hitsBefore = flight.hits;
-        stepFlight(flight, dt, { wallRadius: BATTLE.arenaRadius });
+        // The wall is the board the captain may mark on: a sector ends at its rim, a fight at the
+        // engagement sphere. Flying past either would put a hull where no course could follow it.
+        stepFlight(flight, dt, { wallRadius: sectorBoard, hulls: airborne });
         applyFlight(id, node);
-        // A contact is felt: the lens kicks with the speed that was thrown away, and the hull's
-        // own response is the bounce the drive then has to recover from.
-        if (flight.hits > hitsBefore) {
-          const speed = flight.lastHit?.speed ?? 0;
-          if (speed > 40 * SECTOR_SCALE) {
-            addShake(Math.min(0.55, speed / (60 * SECTOR_SCALE)));
-            const impact = node.group.position.clone();
-            combat.hullHit({ point: impact, count: 12 + Math.round(speed / (8 * SECTOR_SCALE)), scale: 1 });
-            combat.shockwave(impact, { color: 0xffb27a, size: 1.6, life: 0.5, intensity: 0.7 });
-          }
-          flight.lastHit = null;
-        }
+        if (flight.lastHit) contactFeedback(flight, node);
         if (flight.phase === 'done') flights.delete(id);
       }
       poseNode(node, channel);
@@ -2616,14 +2646,31 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
           ? { x: to.x + offset.x * shrink, y: (to.y ?? 0) + offset.y * shrink, z: to.z + offset.z * shrink }
           : { x: to.x, y: to.y ?? 0, z: to.z };
         const ship = battle?.ships?.find((entry) => entry.id === id);
+        // A mark on the rim itself is a legal mark but not a place a hull fits: the shell stops it a
+        // hull's radius short, and a course that can never be finished would fly until the console's
+        // safety bound. The course ends where the hull can actually sit.
+        const hullRadius = Math.max(34 * SECTOR_SCALE, node.length * 0.34);
+        const board = Number(battle?.board) || BATTLE.arenaRadius;
+        const room = Math.max(1, board - hullRadius - 1);
+        const reach = Math.hypot(mark.x, mark.y, mark.z);
+        if (reach > room) {
+          const press = room / reach;
+          mark.x *= press;
+          mark.y *= press;
+          mark.z *= press;
+        }
         // The hull's class sets how it flies, exactly as the arena's profile does, and its own
         // model sets how much room it takes when a rock is in the way.
         const profile = CLASS_PROFILE[classOf(ship?.type)] ?? CLASS_PROFILE.fighter;
-        flights.set(id, planFlight(base, mark, { yaw: base.yaw, pitch: base.pitch }, {
+        const flight = planFlight(base, mark, { yaw: base.yaw, pitch: base.pitch }, {
           profile,
           bodies: sectorBodies(),
-          hullRadius: Math.max(34 * SECTOR_SCALE, node.length * 0.34),
-        }));
+          hullRadius,
+          hullLength: node.length,
+        });
+        // The pair solver needs to know which two hulls these are, so a ram is resolved once.
+        flight.id = id;
+        flights.set(id, flight);
       }
       return new Promise((resolve) => {
         flightWaiters.push(resolve);
@@ -2650,6 +2697,7 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
         gear: FLIGHT_GEARS[flight.gear]?.name ?? 'FULL IMP',
         avoiding: Boolean(flight.avoiding),
         hits: flight.hits,
+        hit: flight.lastHit?.kind ?? null,
         throttle: Number(flight.throttle.toFixed(3)),
         speed: Math.round(flight.speed),
         x: Math.round(flight.x),
