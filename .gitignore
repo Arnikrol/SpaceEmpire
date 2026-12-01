@@ -39,3 +39,5 @@ public/models/maps/*.json
 # machine, like every other model. `heightmap.json` (the 512-grid the game actually reads) is tracked.
 public/models/terrains/studio/terrain.glb
 public/models/terrains/studio/textures/
+public/models/terrains/studio/heightmap.json
+public/models/planets/studio-planet.glb

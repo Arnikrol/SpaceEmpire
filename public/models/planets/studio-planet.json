@@ -1,0 +1,284 @@
+{
+  "app": "procedural-planets",
+  "mode": "planet",
+  "version": 2,
+  "params": {
+    "mode": "planet",
+    "renderVersion": 3,
+    "starTemperature": 5772,
+    "starTint": [
+      1,
+      0.98,
+      0.7
+    ],
+    "starBrightness": 1,
+    "starNoiseScale": 3,
+    "starTurbulence": 0.6,
+    "starGranules": 0.9,
+    "starFlowSpeed": 1,
+    "starFaculae": 0.8,
+    "starSpotsEnabled": true,
+    "starSpots": 0.4,
+    "starSpotScale": 2.4,
+    "starLimbDarken": 1,
+    "starBloom": 1,
+    "starPulseAmount": 0,
+    "starPulseSpeed": 1.2,
+    "starCoronaEnabled": true,
+    "starCoronaColor": [
+      1,
+      0.94,
+      0.86
+    ],
+    "starCoronaSize": 0.6,
+    "starCoronaStrength": 0.6,
+    "starFlares": 0.7,
+    "starProminences": 0.5,
+    "starChromoColor": [
+      1,
+      0.3,
+      0.22
+    ],
+    "gasBandCount": 18,
+    "gasContrast": 0.6,
+    "gasBandWarp": 0.5,
+    "gasWarp": 0.75,
+    "gasScale": 3,
+    "gasFlowSpeed": 1,
+    "gasPolarHaze": 0.55,
+    "gasLimb": 0.5,
+    "gasTilt": 8,
+    "gasStormsEnabled": true,
+    "gasGreatSpot": 0.65,
+    "gasStorms": 0.5,
+    "gasStormScale": 1,
+    "gasColorZone": [
+      0.82,
+      0.74,
+      0.6
+    ],
+    "gasColorBelt": [
+      0.56,
+      0.4,
+      0.29
+    ],
+    "gasColorAccent": [
+      0.68,
+      0.38,
+      0.23
+    ],
+    "gasColorStorm": [
+      0.7,
+      0.33,
+      0.2
+    ],
+    "gasColorPolar": [
+      0.52,
+      0.53,
+      0.56
+    ],
+    "gasAtmoColor": [
+      0.55,
+      0.68,
+      1
+    ],
+    "gasAtmoStrength": 0.15,
+    "gasAtmoHaze": 0.5,
+    "gasRingsEnabled": false,
+    "gasRingInner": 1.25,
+    "gasRingOuter": 2.25,
+    "gasRingOpacity": 1,
+    "gasRingColor": [
+      0.86,
+      0.8,
+      0.69
+    ],
+    "seed": 3710460768,
+    "radius": 2000,
+    "heightScale": 80,
+    "seaLevel": 0.42,
+    "noiseScale": 2.6,
+    "octaves": 6,
+    "persistence": 0.52,
+    "lacunarity": 2.05,
+    "warp": 0.65,
+    "ridge": 0.55,
+    "mountainScale": 2.4,
+    "craters": 0,
+    "craterScale": 6,
+    "continents": 0.75,
+    "sunAzimuth": 100,
+    "sunElevation": 18,
+    "sunIntensity": 1,
+    "ambient": 0.25,
+    "exposure": 1,
+    "toonEnabled": false,
+    "toonBands": 4,
+    "toonSoftness": 0.06,
+    "bandSoftness": 0.05,
+    "snowLine": 0.62,
+    "polarCaps": 0.55,
+    "biomeAmount": 1,
+    "tempBias": 0,
+    "moistureScale": 2,
+    "bioTundra": [
+      0.5,
+      0.48,
+      0.41
+    ],
+    "bioSteppe": [
+      0.53,
+      0.51,
+      0.35
+    ],
+    "bioTaiga": [
+      0.15,
+      0.22,
+      0.14
+    ],
+    "bioShrub": [
+      0.56,
+      0.5,
+      0.34
+    ],
+    "bioDesert": [
+      0.82,
+      0.68,
+      0.48
+    ],
+    "bioSavanna": [
+      0.56,
+      0.5,
+      0.28
+    ],
+    "bioJungle": [
+      0.09,
+      0.19,
+      0.07
+    ],
+    "colDeep": [
+      0.02,
+      0.075,
+      0.17
+    ],
+    "colShallow": [
+      0.3,
+      0.74,
+      0.74
+    ],
+    "colSand": [
+      0.78,
+      0.71,
+      0.56
+    ],
+    "colGrass": [
+      0.33,
+      0.4,
+      0.19
+    ],
+    "colForest": [
+      0.15,
+      0.24,
+      0.11
+    ],
+    "colRock": [
+      0.42,
+      0.38,
+      0.34
+    ],
+    "colSnow": [
+      0.93,
+      0.95,
+      0.97
+    ],
+    "colFoam": [
+      0.92,
+      0.95,
+      0.96
+    ],
+    "waterEnabled": true,
+    "waterOpacity": 0.78,
+    "waterClarity": 0.07,
+    "waveSize": 6,
+    "waveHeight": 0.35,
+    "waveSpeed": 1,
+    "waterSpec": 1,
+    "foamWidth": 0.25,
+    "foamAmount": 1,
+    "whitecaps": 0.3,
+    "waterEmissive": 0,
+    "cloudsEnabled": true,
+    "cloudCoverage": 0.45,
+    "cloudSoftness": 0.18,
+    "cloudDensity": 0.8,
+    "cloudScale": 3.2,
+    "cloudDetail": 0.7,
+    "cloudDetailScale": 1,
+    "cloudAltitude": 0.004,
+    "cloudThickness": 0.009,
+    "cloudSpeed": 0.6,
+    "cloudShadowStrength": 0.6,
+    "cloudQuality": 64,
+    "cloudResolution": 0.5,
+    "cloudColor": [
+      1,
+      1,
+      1
+    ],
+    "cloudShadow": [
+      0.78,
+      0.84,
+      0.95
+    ],
+    "cloudTowering": 0.55,
+    "cloudShear": 0.25,
+    "cloudSilverLining": 1,
+    "weatherEnabled": true,
+    "weatherSpeed": 1,
+    "stormCount": 2,
+    "hurricaneCount": 1,
+    "stormSize": 1,
+    "stormLifetime": 120,
+    "rainAmount": 0.5,
+    "rainColor": [
+      0.6,
+      0.64,
+      0.7
+    ],
+    "lightningAmount": 0.5,
+    "lightningBrightness": 1,
+    "lightningColor": [
+      0.78,
+      0.84,
+      1
+    ],
+    "weatherSystems": [],
+    "atmoEnabled": true,
+    "atmoColor": [
+      0.35,
+      0.6,
+      1
+    ],
+    "atmoStrength": 1,
+    "atmoHeight": 0.045,
+    "atmoHaze": 0.3,
+    "renderResolution": 1,
+    "upscaler": "bilinear",
+    "chunkRes": 32,
+    "maxDepth": 5,
+    "splitFactor": 2.4,
+    "analyticTerrainDepth": false,
+    "wireframe": false
+  },
+  "terrain": {
+    "mode": "procedural",
+    "graph": null
+  },
+  "paint": {
+    "version": 1,
+    "mapping": "cube-vertices",
+    "resolution": 256,
+    "encoding": "sparse-zlib-f32le",
+    "data": "eJxjAAIAAAQAAQ=="
+  }
+}

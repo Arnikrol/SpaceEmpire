@@ -704,9 +704,12 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     ground.add(water);
     pickTargets.push(water);
 
-    grid = new THREE.GridHelper(SCALE, 32, 0x24384e, 0x16263a);
-    grid.position.y = relief * 0.004;
-    ground.add(grid);
+    // A studio landscape is its own survey: the grid sat across the lakes and read as a net thrown over the water.
+    if (!worldGround.studio) {
+      grid = new THREE.GridHelper(SCALE, 32, 0x24384e, 0x16263a);
+      grid.position.y = relief * 0.004;
+      ground.add(grid);
+    }
     addFoliage(relief, field);
   }
 

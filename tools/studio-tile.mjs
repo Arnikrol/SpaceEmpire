@@ -6,12 +6,16 @@
  * the GLB's own buffers — no three.js, no dependencies — bins the vertices into a square height grid, and writes
  * `heightmap.json` beside the textures.
  *
- * Usage: node tools/studio-tile.mjs public/models/terrains/studio/terrain.glb
+ * Usage: node tools/studio-tile.mjs <terrain.glb> [grid]
+ *
+ * The grid defaults to 1024 — the studio mesh is 1024 × 1024, and the world it becomes is far bigger than the old
+ * 512-square board could shape. `heightmap.json` is generated, not committed (see .gitignore).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const file = process.argv[2] ?? 'public/models/terrains/studio/terrain.glb';
+const wanted = Number(process.argv[3]) || 1_024;
 const buffer = readFileSync(file);
 
 if (buffer.readUInt32LE(0) !== 0x46546c67) throw new Error('not a GLB (bad magic)');
@@ -66,7 +70,7 @@ for (const mesh of json.meshes ?? []) {
 if (!best) throw new Error('no POSITION accessor found');
 
 // The height grid: the studio's own mesh density, capped so the file stays small.
-const GRID = Math.min(512, Math.max(64, Math.round(Math.sqrt(best.positions.length / 3))));
+const GRID = Math.min(wanted, Math.max(64, Math.round(Math.sqrt(best.positions.length / 3))));
 const heights = new Float32Array(GRID * GRID);
 const counts = new Uint16Array(GRID * GRID);
 const { min, max } = best;
