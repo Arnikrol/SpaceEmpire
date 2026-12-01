@@ -552,7 +552,8 @@ test('a fleet flies about its sector out of combat, and the flight costs turns',
   const fleet = game.fleets.find((entry) => entry.seat === 0);
   assert.match(stationProblem(game, 0, { fleet: fleet.id, to: { x: 0, y: 0, z: 0 } }), /inside the world/, 'the middle of a world is not a station');
   assert.match(stationProblem(game, 0, { fleet: fleet.id, to: { x: 0, y: 0, z: 99000 } }), /outside the sector/);
-  const to = { x: 0, y: 0, z: 20000 };
+  // Clear of this system's world: the near limit follows the planet, so 20 000 is now inside it.
+  const to = { x: 0, y: 0, z: 30000 };
   assert.equal(stationProblem(game, 0, { fleet: fleet.id, to }), null, 'a point out in the sector is legal');
   const turns = stationTurns(null, to);
   assert.equal(turns, Math.ceil(Math.hypot(to.x, to.y, to.z) / STATION_UNITS_PER_TURN), "the flight is priced by the sector's own speed");
@@ -568,7 +569,7 @@ test('a fleet flies about its sector out of combat, and the flight costs turns',
     next = resolveTurn(next);
   }
   const arrived = next.fleets.find((entry) => entry.id === fleet.id);
-  assert.deepEqual(arrived.station, { x: 0, y: 0, z: 20000 }, 'the fleet is at its station');
+  assert.deepEqual(arrived.station, { x: 0, y: 0, z: 30000 }, 'the fleet is at its station');
   assert.equal(arrived.stationMove, null, 'and has no course left');
 });
 

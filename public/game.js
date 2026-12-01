@@ -13,7 +13,8 @@
 import {
   ERAS, PLANET_TYPES, SHIPS,
   beltOf, buildOptions, canAdvance, capacityOf, eraMilestones, findPath, hasShipyard, militiaOf, miningYield, popCap,
-  coursePoint, outOfRange, seatOf, seatYields, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
+  coursePoint, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
+  worldRadiusOf,
 } from './empire-rules.js';
 import { createStarMap } from './map3d.js';
 import { createBattleView } from './battle3d.js';
@@ -469,14 +470,15 @@ function onBattlePick(shipId) {
   const mine = ship.seat === game.seat;
   if (mine) {
     markHulls([shipId]);
-    // A sector opens on the whole world, not on a hull, so a click on one is the act that
-    // brings it close; a battle's mark already reframes through `select`.
+    // A sector opens on the whole board, not on a hull, and it stays on it: the next click is a
+    // course, and a course can be laid anywhere in the sector. Framing the marked hull would
+    // shrink the glass to a few thousand units around it, and then no mark further than that
+    // could be named at all.
     if (!battle) {
       // Marking a hull in a peaceful sector also names its fleet, so the very next click into
       // space is a course for that fleet — mark, click, fly.
       const fleet = game.state.fleets.find((entry) => entry.id === String(shipId).split('-')[0]);
       if (fleet && fleet.seat === game.seat) ui.fleet = fleet.id;
-      battleView?.focus([shipId]);
       renderBattle();
       setHint(`${ship.label} marked${fleet ? ` · ${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : ''} — click where it should fly, or steer with the arrows and Enter. Close to return to the galaxy.`);
       return;
@@ -486,7 +488,6 @@ function onBattlePick(shipId) {
     return;
   }
   if (!battle) {
-    battleView?.focus([shipId]);
     renderBattle();
     setHint(`${ship.label} — a rival hull, ${hullOf(ship)} hull. Close to return to the galaxy.`);
     return;
@@ -591,10 +592,20 @@ function courseVerdict(point) {
       fleet,
       to: point,
       ok: false,
-      reason: `Out of range — the sector ends at ${STATION_MAX} u and that mark is ${Math.round(radius)} u out.`,
+      reason: `Out of range — the sector ends at ${STATION_MAX.toLocaleString('en-US')} u and that mark is ${Math.round(radius).toLocaleString('en-US')} u out.`,
     };
   }
-  const to = stationMark(point);
+  const system = game.state.systems?.find((entry) => entry.id === fleet.system) ?? null;
+  const floor = stationFloor(system);
+  if (radius < floor) {
+    return {
+      fleet,
+      to: point,
+      ok: false,
+      reason: `Inside the world — this system's planet reaches ${worldRadiusOf(system).toLocaleString('en-US')} u, so a course must lie beyond ${floor.toLocaleString('en-US')} u.`,
+    };
+  }
+  const to = stationMark(point, floor);
   const problem = stationProblem(game.state, game.seat, { fleet: fleet.id, to });
   return { fleet, to, ok: !problem, reason: problem };
 }
@@ -1508,6 +1519,9 @@ function sectorScene(state, systemId) {
     // A sector is a close look at a world, so the world is the biggest thing on screen and
     // the hulls are drawn small against it. A battle keeps the hulls at full size.
     world: { type: terrain.planet.type, radius: worldRadius, y: 0 },
+    // How far from the middle a course may lie: the sector's own rim, so the shot frames the whole
+    // board the captain can actually fly across.
+    board: STATION_MAX,
     terrain,
     hullScale: 1.34,
     ships,
@@ -1580,7 +1594,9 @@ window.addEventListener('keydown', (event) => {
       // The marked hull names its fleet, so the arrows steer whatever the captain just clicked.
       const fleet = markedFleet(game.state);
       const anchor = fleet?.station ?? fleet?.stationMove?.to ?? { x: 0, y: 0, z: 0 };
-      return { fleet, point: stationMark(coursePoint(anchor, ui.courseYaw ?? 0, ui.coursePitch ?? 0, ui.courseDistance ?? 14000)) };
+      const system = game.state.systems?.find((entry) => entry.id === fleet?.system) ?? null;
+      const floor = stationFloor(system);
+      return { fleet, point: stationMark(coursePoint(anchor, ui.courseYaw ?? 0, ui.coursePitch ?? 0, ui.courseDistance ?? 14000), floor) };
     };
     const say = (extra = '') => {
       const { fleet, point } = aimedPoint();
@@ -1589,14 +1605,15 @@ window.addEventListener('keydown', (event) => {
       const lift = battleView?.lift() ?? 0;
       // The director draws its course the same way the pointer does, so the captain can see the
       // line and its range while steering rather than only after Enter.
+      const problem = fleet ? stationProblem(game.state, game.seat, { fleet: fleet.id, to: point }) : null;
       if (fleet) {
-        const ok = !stationProblem(game.state, game.seat, { fleet: fleet.id, to: point });
-        battleView?.showCourse({ fleet: fleet.id, to: point, ok });
+        battleView?.showCourse({ fleet: fleet.id, to: point, ok: !problem });
       } else {
         battleView?.hideCourse();
       }
       const height = lift ? ` · held ${lift >= 0 ? '+' : ''}${lift.toLocaleString('en-US')} u` : '';
-      setHint(`${fleet ? `${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : 'No fleet picked'} · course ${yaw}° ${pitch >= 0 ? '+' : ''}${pitch}° ${(ui.courseDistance ?? 14000) / 1000}k u → ${Math.round(point.x)}, ${Math.round(point.y)}, ${Math.round(point.z)}${height} — Enter flies it, [ ] distance, arrows steer, PgUp/PgDn height.${extra}`);
+      const why = problem ? ` · ${problem}` : '';
+      setHint(`${fleet ? `${fleet.ships.length} hull${fleet.ships.length === 1 ? '' : 's'}` : 'No fleet picked'} · course ${yaw}° ${pitch >= 0 ? '+' : ''}${pitch}° ${(ui.courseDistance ?? 14000) / 1000}k u → ${Math.round(point.x)}, ${Math.round(point.y)}, ${Math.round(point.z)}${height}${why} — Enter flies it, [ ] distance, arrows steer, PgUp/PgDn height.${extra}`);
     };
     /** The director's mark, with the held altitude applied: a course is a point in space. */
     const aimedPoint = () => {
@@ -2201,6 +2218,10 @@ window.__empire = {
   /** The course indicator: shown or not, its colour, how many dots, and the mark. */
   course() {
     return battleView?.course() ?? null;
+  },
+  /** Where the eye is: the shot's eye, target, distance and world-per-pixel — a probe. */
+  view() {
+    return battleView?.view() ?? null;
   },
   /** Draw the course the console would draw to a point, and say whether the rule allows it. */
   aim(point) {

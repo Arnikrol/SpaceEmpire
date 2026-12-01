@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { outOfRange, stationMark, stationProblem, STATION_MIN, STATION_MAX, newGame } from '../public/empire-rules.js';
+import {
+  newGame, outOfRange, STATION_MAX, STATION_MIN, stationFloor, stationMark, stationProblem, worldRadiusOf,
+} from '../public/empire-rules.js';
 
 test('a click where the captain points is nudged into the band a course may occupy', () => {
   // Inside the world: pushed out along its own bearing.
@@ -20,9 +22,30 @@ test('a click where the captain points is nudged into the band a course may occu
 test('the nudged mark always satisfies the rule that refuses a bad one', () => {
   const state = newGame({ seed: 3, seats: ['Me', 'Rival'], human: [true, false] });
   const fleet = state.fleets.find((entry) => entry.seat === 0 && entry.ships.length);
+  const floor = stationFloor(state.systems.find((entry) => entry.id === fleet.system));
   for (const point of [{ x: 0, y: 0, z: 0 }, { x: 500, y: 900, z: -300 }, { x: 90000, y: 0, z: 0 }, { x: 12000, y: 0, z: -15000 }]) {
-    assert.equal(stationProblem(state, 0, { fleet: fleet.id, to: stationMark(point) }), null, `a click at ${JSON.stringify(point)} flies`);
+    const to = stationMark(point, floor);
+    assert.equal(stationProblem(state, 0, { fleet: fleet.id, to }), null, `a click at ${JSON.stringify(point)} flies`);
   }
+});
+
+test('a mark the pointer lays inside the world is refused by name, not nudged out of it', () => {
+  const state = newGame({ seed: 3, seats: ['Me', 'Rival'], human: [true, false] });
+  const fleet = state.fleets.find((entry) => entry.seat === 0 && entry.ships.length);
+  const system = state.systems.find((entry) => entry.id === fleet.system);
+  const reach = worldRadiusOf(system);
+  const floor = stationFloor(system);
+  assert.ok(floor > STATION_MIN, "the near limit follows this system's planet, not a fixed number");
+  // Just above the planet's own surface: the fixed near limit let this through and the autopilot
+  // then spent a minute grinding along the ground, so it is refused while it is still a mark.
+  const hug = { x: reach - 500, y: 0, z: 0 };
+  assert.match(stationProblem(state, 0, { fleet: fleet.id, to: hug }), /inside the world/);
+  // The clamp used for every other mark lifts that same click out to the near band.
+  const lifted = stationMark(hug, floor);
+  assert.equal(Math.round(Math.hypot(lifted.x, lifted.y, lifted.z)), floor + 1);
+  // A point clear of the planet flies.
+  const clear = { x: Math.round(reach * 1.4), y: 0, z: 0 };
+  assert.equal(stationProblem(state, 0, { fleet: fleet.id, to: clear }), null);
 });
 
 test('a mark past the rim is out of range, and one on the rim is not', () => {

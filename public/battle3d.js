@@ -325,6 +325,13 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
 
   /** The direction the default shot is taken from: three-quarters high, off one shoulder. */
   const SHOT_DIRECTION = new THREE.Vector3(0.55, 0.62, 0.56).normalize();
+/**
+ * A sector is aimed at, not fought in: a course is laid by naming a place on the fleet's own
+ * plane, so the opening shot looks down on that plane steeply enough for the ground to read as a
+ * disc the pointer can name any part of. From the fight's shallower angle the far half of the
+ * board lies behind the world's own silhouette, a few pixels wide, and cannot be clicked at all.
+ */
+const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   /** Set the first time the captain touches the orbit, so a late art load does not move his view. */
   let orbited = false;
 
@@ -333,6 +340,10 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
    * frame projects inside ±0.94. A sphere around the midpoint is what clips the near hull, so
    * the corners are tested, not the radius.
    */
+  /** The corner of a cube that touches a sphere: `fitShot` tests corners, so a round reach is
+   *  handed to it as the box that encloses the same sphere, or the shot is 1.7× too wide. */
+  const BOX_OF_SPHERE = 1 / Math.sqrt(3);
+
   function fitShot(points, direction = SHOT_DIRECTION) {
     if (!points.length) return { target: new THREE.Vector3(), distance: 900 };
     const target = points.reduce((sum, point) => sum.add(point), new THREE.Vector3()).multiplyScalar(1 / points.length);
@@ -380,10 +391,16 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   /** Put the camera on the fitted shot, keeping whatever direction the captain has orbited to. */
   function frameShot(ids = null, direction = null) {
     const points = shotPoints(ids);
-    // The world is in the shot too — it is the biggest thing on the map, and a shot fitted only to
-    // the hulls drives the camera into it.
+    // What is framed is the room the captain may fly in: a sector's board — the reach a course is
+    // allowed, `battle.board` — and a battle's hulls. The world is added when neither names a
+    // thing, because it is the biggest thing on the map and a shot fitted only to the hulls
+    // drives the camera into it.
     const world = battle?.world;
-    if (world && !ids) {
+    const board = battle?.kind === 'sector' ? Number(battle?.board) || 0 : 0;
+    if (!ids && board > 0) {
+      points.length = 0;
+      points.push({ x: 0, y: Number(world?.y) || 0, z: 0, size: board * BOX_OF_SPHERE });
+    } else if (!ids && world) {
       points.push({ x: 0, y: Number(world.y) || 0, z: 0, size: Number(world.radius) || 120 * SECTOR_SCALE });
     }
     const away = direction
@@ -1932,13 +1949,14 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   /** The fitted shot: the marked hull and its nearest enemy, or else the whole scene. */
   function resetShot() {
     const ship = battle?.ships?.find((entry) => entry.id === selectedShip);
-    if (ship && battle.kind !== 'sector') {
+    const sector = battle?.kind === 'sector';
+    if (ship && !sector) {
       const near = (battle.ships ?? [])
         .filter((entry) => entry.seat !== ship.seat && hullOf(entry) > 0)
         .sort((a, b) => Math.hypot(a.x - ship.x, a.y - ship.y, a.z - ship.z) - Math.hypot(b.x - ship.x, b.y - ship.y, b.z - ship.z))[0];
       frameShot(near ? [ship.id, near.id] : [ship.id], SHOT_DIRECTION);
     } else {
-      frameShot(null, SHOT_DIRECTION);
+      frameShot(null, sector ? SHOT_DIRECTION_SECTOR : SHOT_DIRECTION);
     }
   }
 
@@ -2331,14 +2349,16 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   function openScene() {
     if (!battle) return;
     const world = battle.world;
-    const points = shotPoints();
-    if (world) points.push({ x: 0, y: Number(world.y) || 0, z: 0, size: Number(world.radius) || 120 * SECTOR_SCALE });
+    // A sector is aimed at across a board, so the board is what is framed — the reach a course is
+    // allowed — and from an angle steep enough to lay a course on any part of the plane.
+    const board = battle.kind === 'sector' ? Number(battle.board) || 0 : 0;
+    const points = board > 0 ? [] : shotPoints();
+    if (board > 0) points.push({ x: 0, y: Number(world?.y) || 0, z: 0, size: board * BOX_OF_SPHERE });
+    else if (world) points.push({ x: 0, y: Number(world.y) || 0, z: 0, size: Number(world.radius) || 120 * SECTOR_SCALE });
     if (!points.length) return;
     const { target, distance } = fitShot(points);
-    // A sector is a close look at one world, so it takes a little more air than a fight does.
-    const air = battle.kind === 'sector' ? (Number(world?.radius) || 0) * 0.35 : 0;
     controls.target.copy(target);
-    camera.position.copy(target).addScaledVector(SHOT_DIRECTION, distance + air);
+    camera.position.copy(target).addScaledVector(board > 0 ? SHOT_DIRECTION_SECTOR : SHOT_DIRECTION, distance);
     controls.update();
   }
 
@@ -2588,6 +2608,18 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
         foot: courseFoot.visible,
         aiming: Boolean(courseAim?.live),
         lift: courseLift,
+      };
+    },
+    /** Where the eye is and what it looks at, and how much world one pixel covers — a probe. */
+    view() {
+      const distance = camera.position.distanceTo(controls.target);
+      const scale = canvas.clientHeight ? worldPerPixel() : 0;
+      return {
+        eye: camera.position.toArray().map((value) => Math.round(value)),
+        target: controls.target.toArray().map((value) => Math.round(value)),
+        distance: Math.round(distance),
+        // Nothing is on the glass once a scene is torn down, so there is no scale to report.
+        perPixel: scale ? Math.round(scale * 100) / 100 : null,
       };
     },
     /** Where every drawn hull sits right now, parked or flying — for the console probe. */

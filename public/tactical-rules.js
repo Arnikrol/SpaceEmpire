@@ -30,7 +30,7 @@
  * replays. Pure: no DOM, no clock, no network — the server owns the battle and the page only
  * paints it.
  */
-import { SHIPS, isCombatHull } from './empire-rules.js';
+import { SHIPS, isCombatHull, worldRadiusOf } from './empire-rules.js';
 import { SECTOR_SCALE } from './scale.js';
 export { SECTOR_SCALE };
 import { hullTechOf } from './progression.js';
@@ -475,7 +475,9 @@ const distanceToLane = (point) => {
 export function sectorTerrain(system = {}) {
   const roll = stream(hashSeed(`${system.id ?? 'sector'}|${system.type ?? ''}`));
   const size = Math.max(1, Math.min(5, Number(system.size) || 1));
-  const radius = Math.round(SECTOR.planetRadius + size * SECTOR.planetPerSize);
+  // The world's size is a rule, not a battlefield constant: `worldRadiusOf` in `empire-rules`
+  // owns it, so the near limit a course may not cross and the planet drawn here agree.
+  const radius = worldRadiusOf({ size });
   const clear = radius + 90 * SECTOR_SCALE;
   const rocks = [];
   const nebulas = [];

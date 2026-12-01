@@ -52,8 +52,10 @@ export const FLIGHT = Object.freeze({
   bankPerYaw: 1.05,
   bankMax: 0.6,
   /** The autopilot's own numbers: how close is "there", and how much room it gives a rock. */
-  arrive: 420,
+  arrive: 800,
   clearance: 1.7,
+  /** The slowest the cockpit will fly the last stretch: a course ends in seconds, never in a crawl. */
+  creep: 700,
 });
 
 /**
@@ -69,12 +71,12 @@ export const FLIGHT_GEARS = Object.freeze([
   Object.freeze({ name: 'FULL IMP', fraction: 1 }),
 ]);
 
-/** Which gear the autopilot takes for the distance it still has to fly. */
+/** Which gear the autopilot cruises in for the distance it still has to fly. */
 export function gearForDistance(distance) {
   if (distance > 26000) return 5;
   if (distance > 12000) return 4;
   if (distance > 4500) return 3;
-  if (distance > 1500) return 2;
+  if (distance > 1200) return 2;
   return 3;
 }
 
@@ -172,19 +174,26 @@ export function steerPoint(flight) {
   };
   let blocking = null;
   let deepest = 0;
+  const hull = flight.hullRadius ?? 0;
   for (const body of flight.bodies ?? []) {
+    const surface = (body.r ?? 0) + hull;
+    const toBody = Math.hypot(to.x - body.x, to.y - body.y, to.z - body.z);
+    // A mark that hugs the body is not something to fly *round*: it is the place to be.
+    if (toBody < surface + 2 * FLIGHT.arrive) continue;
     const rel = { x: body.x - flight.x, y: body.y - flight.y, z: body.z - flight.z };
     const ahead = rel.x * dir.x + rel.y * dir.y + rel.z * dir.z;
     if (ahead <= 0 || ahead > span) continue;
     const closest = { x: rel.x - dir.x * ahead, y: rel.y - dir.y * ahead, z: rel.z - dir.z * ahead };
     const gap = Math.hypot(closest.x, closest.y, closest.z);
-    const need = (body.r ?? 0) * FLIGHT.clearance + (flight.hullRadius ?? 0) * 1.2 + FLIGHT.arrive;
+    const need = (body.r ?? 0) * FLIGHT.clearance + hull * 1.2 + FLIGHT.arrive;
     // Once committed to a rock, a hull stays committed until the corridor is properly clear.
     if (gap >= need * (flight.avoiding ? 0.62 : 1)) continue;
     const depth = need - gap;
     if (depth > deepest) {
       deepest = depth;
-      blocking = { body, need };
+      // The orbit may never be wider than the gap left to the mark, or a course laid beside a
+      // world could only ever circle it.
+      blocking = { body, need: Math.max(surface + 2 * FLIGHT.arrive, Math.min(need, toBody - FLIGHT.arrive)) };
     }
   }
   flight.avoiding = Boolean(blocking);
@@ -275,8 +284,11 @@ export function stepFlight(flight, dt, { wallRadius = 0 } = {}) {
   steer(flight, flight.bearing, step);
 
   const remaining = Math.hypot(flight.to.x - flight.x, flight.to.y - flight.y, flight.to.z - flight.z);
+  const full = FLIGHT.maxSpeed * flight.profile.speed;
+  // The cruise band is chosen for the leg, so a short hop is not flown at full impulse and a haul
+  // is; braking still overrides it, and the strip prints the band the drive is on.
   flight.gear = gearForDistance(remaining);
-  const top = FLIGHT.maxSpeed * flight.profile.speed * FLIGHT_GEARS[flight.gear].fraction;
+  const top = full * FLIGHT_GEARS[flight.gear].fraction;
 
   // The drive: along the nose only, the lateral part bleeding off — the arena's `flightDrive`.
   const nose = noseOf(flight);
@@ -290,13 +302,14 @@ export function stepFlight(flight, dt, { wallRadius = 0 } = {}) {
 
   // Brake for the mark: the fastest speed from which the drive can still stop in what is left —
   // and the drive is only asked for while the nose is near the bearing, so a hull that has to
-  // swing wide bleeds its speed instead of carving a circle around the mark forever.
+  // swing wide bleeds its speed instead of carving a circle around the mark forever. On the last
+  // stretch the cockpit keeps a healthy closing speed, so a course ends in seconds, not in a creep.
   const error = Math.hypot(shortWay(flight.yaw, flight.bearing.yaw), flight.bearing.pitch - flight.pitch);
   const facing = clamp(Math.cos(error), 0, 1);
   const braking = Math.sqrt(2 * FLIGHT.accelBrake * Math.max(0, remaining - FLIGHT.arrive));
+  const closing = Math.max(remaining * 2.2, FLIGHT.creep);
   let wanted = Math.min(top, braking) * facing;
-  // Close enough to point at it: creep the last stretch rather than stall a hand's width short.
-  if (facing > 0.75) wanted = Math.max(wanted, Math.min(top, remaining * 0.9));
+  if (facing > 0.75) wanted = Math.max(wanted, Math.min(top, closing));
   let along = along0;
   const rate = wanted > along ? FLIGHT.accelForward : FLIGHT.accelBrake;
   along += Math.sign(wanted - along) * Math.min(Math.abs(wanted - along), rate * step);

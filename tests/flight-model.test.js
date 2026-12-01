@@ -113,7 +113,7 @@ test('the shell of the sector is a wall, not a seam', () => {
   assert.ok(flight.vx <= 0.0001, 'the outward part of its velocity is gone');
 });
 
-test('the gears are the arena order, and the autopilot picks a slower one for a short hop', () => {
+test('the gears are the arena order, and a short hop is not flown at full impulse', () => {
   assert.deepEqual(FLIGHT_GEARS.map((gear) => gear.name),
     ['FULL REV', 'ALL STOP', '1/4 IMP', '1/2 IMP', '3/4 IMP', 'FULL IMP']);
   assert.equal(gearForDistance(40000), 5);
@@ -122,7 +122,11 @@ test('the gears are the arena order, and the autopilot picks a slower one for a 
   assert.equal(gearForDistance(600), 3);
   const near = planFlight({ x: 0, y: 0, z: 0 }, { x: 5000, y: 0, z: 0 }, { yaw: Math.PI / 2 });
   const far = planFlight({ x: 0, y: 0, z: 0 }, { x: 50000, y: 0, z: 0 }, { yaw: Math.PI / 2 });
-  assert.ok(FLIGHT_GEARS[near.gear].fraction < FLIGHT_GEARS[far.gear].fraction, 'a hop is not flown at full impulse');
+  assert.ok(FLIGHT_GEARS[near.gear].fraction < FLIGHT_GEARS[far.gear].fraction, 'a hop cruises slower than a haul');
+  const poses = fly(near);
+  assert.ok(poses.every((pose) => pose.gear !== 'FULL IMP'), 'a hop never shows full impulse');
+  assert.ok(Math.max(...poses.map((pose) => pose.speed)) <= FLIGHT.maxSpeed * FLIGHT_GEARS[near.gear].fraction * 1.001,
+    'and it never exceeds the band it chose');
 });
 
 test('a warship is slower and turns wider than a fighter on the same course', () => {

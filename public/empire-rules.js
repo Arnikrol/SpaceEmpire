@@ -685,6 +685,26 @@ export function orderProblem(state, seatId, order) {
 export const STATION_UNITS_PER_TURN = 450 * SECTOR_SCALE;
 /** A station keeps clear of the world and inside the sector's own reach. */
 export const STATION_MIN = 300 * SECTOR_SCALE;
+
+/**
+ * The world a sector is built around. It is the same arithmetic the battlefield uses, and it lives
+ * here because it is a *rule*: a course may not be laid inside the world, so the near band a mark
+ * may occupy depends on how big this system's planet is (a size-5 one is 29 280 across).
+ */
+export const WORLD_RADIUS = Object.freeze({
+  base: 377 * SECTOR_SCALE,
+  perSize: 71 * SECTOR_SCALE,
+});
+
+export function worldRadiusOf(system) {
+  const size = Math.max(1, Math.round(Number(system?.size) || 1));
+  return Math.round(WORLD_RADIUS.base + size * WORLD_RADIUS.perSize);
+}
+
+/** The closest a course may come to the middle of the sector: the world itself, with a margin. */
+export function stationFloor(system) {
+  return Math.max(STATION_MIN, Math.round(worldRadiusOf(system) * 1.12));
+}
 export const STATION_MAX = 1900 * SECTOR_SCALE;
 
 /**
@@ -700,14 +720,14 @@ export const STATION_MAX = 1900 * SECTOR_SCALE;
  * near the planet or out by the rim used to be refused, which made flying feel broken. The mark
  * is nudged along its own bearing instead, and the rule then always agrees.
  */
-export function stationMark(point) {
+export function stationMark(point, near = STATION_MIN) {
   const x = Number(point?.x) || 0;
   const y = Number(point?.y) || 0;
   const z = Number(point?.z) || 0;
   const radius = Math.hypot(x, y, z);
-  if (!radius) return { x: STATION_MIN + 1, y: 0, z: 0 };
+  if (!radius) return { x: near + 1, y: 0, z: 0 };
   // One unit of headroom at each limit: rounding the axes separately can land a hair inside it.
-  const held = Math.min(STATION_MAX - 1, Math.max(STATION_MIN + 1, radius));
+  const held = Math.min(STATION_MAX - 1, Math.max(near + 1, radius));
   const scale = held / radius;
   return { x: Math.round(x * scale), y: Math.round(y * scale), z: Math.round(z * scale) };
 }
@@ -734,7 +754,10 @@ export function stationProblem(state, seatId, order) {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return 'That is not a point in the sector.';
   const radius = Math.hypot(x, y, z);
   if (radius > STATION_MAX) return 'That mark is outside the sector.';
-  if (radius < STATION_MIN) return 'That mark is inside the world — pick a point clear of it.';
+  // The near limit is the world, not a fixed number: this system's planet is what the mark may not
+  // be inside, and a size-5 world reaches 29 280 u across.
+  const system = state.systems?.find((entry) => entry.id === fleet.system) ?? null;
+  if (radius < stationFloor(system)) return 'That mark is inside the world — pick a point clear of it.';
   return null;
 }
 
