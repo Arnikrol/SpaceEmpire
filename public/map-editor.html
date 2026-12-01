@@ -1463,6 +1463,8 @@
         return { mode: state.mode, stars: state.systems.length, layers: state.layers.length, painted: layer() ? painted(layer()) : 0 };
       },
       camera: () => camera.position,
+      /** The camera itself, so a probe can project a star to the glass and click it. */
+      camera3d: () => camera,
       /** Paint, fill or block a layer the way a gesture would, history and all — for a probe or a test. */
       paint(x, y, gid = state.tile) {
         push();
