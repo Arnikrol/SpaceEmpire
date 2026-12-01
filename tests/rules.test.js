@@ -10,7 +10,7 @@ import {
   ACTION_COSTS, ACTION_POINTS, actionPools, hullKey, tierFor,
   BUILDINGS, ERAS, PLANET_TYPES, SHIPS, VICTORY_SYSTEMS,
   aiOrders, applyBattleOutcome, applyOrders, bombard, buildOptions, canAdvance, completeBuild, distanceBetween, eraMilestones, findPath,
-  fleetPower, GALAXY, generateGalaxy, goalsOf, colonyShieldMax, colonyShieldOf, groundDefence, mainBaseOf, COLONY_SHIELD, GROUND,
+  fleetPower, GALAXY, generateGalaxy, goalsOf, colonyShieldMax, colonyShieldOf, groundDefence, mainBaseOf, COLONY_SHIELD, GROUND, GROUND_STANCES,
   hasShipyard, militiaOf, migrateState, newGame, orderProblem, popCap, queueOrders, resolveBattle, resolveTurn,
   seatOf, seatStrength, seatYields, systemOf, systemYield, travelTurns, TRAVEL_UNITS_PER_TURN, victoryCheck, viewFor,
 } from '../public/empire-rules.js';
@@ -894,3 +894,46 @@ test('the ground army is laid down in a colony, and the goals read the state', (
   assert.equal(goals.find((goal) => goal.key === 'victory').done, false, 'the rival still lives');
   assert.ok(viewFor(game, 0).goals.length === goals.length, 'the console is handed the same list');
 });
+
+test('a ground unit has a skill, and its stance changes the fight that turn', () => {
+  const game = seedGame(23);
+  const base = mainBaseOf(game, 0);
+  base.ground = [
+    { key: 'infantry', hp: GROUND.infantry.hp },
+    { key: 'tank', hp: GROUND.tank.hp },
+    { key: 'plane', hp: GROUND.plane.hp },
+  ];
+  // Every ground class names at least one skill the console can offer.
+  for (const [key, unit] of Object.entries(GROUND)) {
+    assert.ok(unit.skills?.length, `${key} has a skill`);
+    for (const skill of unit.skills) assert.ok(GROUND_STANCES[skill.id], `${key}/${skill.id} has a stance`);
+  }
+  const plain = groundDefence(base);
+  const queued = queueOrders(game, 0, { ground: [{ system: base.id, index: 0, skill: 'digIn' }] });
+  assert.equal(queued.pending.ground.length, 1, 'the stance is on the sheet');
+  assert.equal(queued.pending.ground[0].skill, 'digIn');
+  assert.equal(ACTION_COSTS.ground.pool, 'colony', 'and it costs the colony its action');
+
+  // Dug in, the infantry answers half again as hard — but only for the turn it was ordered in.
+  const dug = resolveTurn(game);
+  const world = systemOf(dug, base.id);
+  const stance = world.ground[0].stance;
+  assert.equal(stance, 'digIn', 'the stance rode into the resolution');
+  assert.equal(world.ground[1].stance, null, 'and the units that were not ordered are untouched');
+  const withStance = groundDefence(world);
+  assert.ok(withStance > plain, `a dug-in world defends harder (${plain} -> ${withStance})`);
+  const after = resolveTurn(dug);
+  assert.equal(systemOf(after, base.id).ground[0].stance, null, 'and the stance is spent with the turn');
+});
+
+test('a bomber on the ground thins the salvo before it lands', () => {
+  const game = seedGame(29);
+  const base = mainBaseOf(game, 0);
+  base.ground = [{ key: 'plane', hp: GROUND.plane.hp, stance: 'strafe' }];
+  base.shield = colonyShieldMax(base);
+  const raider = { id: 'fS', seat: 1, system: base.id, ships: [{ type: 'battleship', hp: SHIPS.battleship.hull }], move: null };
+  const summary = bombard(game, 1, raider, base);
+  assert.equal(summary.power, Math.round(SHIPS.battleship.attack * 0.75), 'the sortie takes a quarter of the salvo');
+  assert.ok(summary.soaked <= summary.power, 'and what is left meets the shield');
+});
+

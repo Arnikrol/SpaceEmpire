@@ -11,7 +11,7 @@
  * never accepted.
  */
 import {
-  ACTION_COSTS, ACTION_POINTS, BUILDINGS, ERAS, GROUND, PLANET_TYPES, SHIPS,
+  ACTION_COSTS, ACTION_POINTS, BUILDINGS, ERAS, GROUND, GROUND_STANCES, PLANET_TYPES, SHIPS,
   beltOf, buildOptions, canAdvance, capacityOf, colonyShieldMax, colonyShieldOf, eraMilestones, findPath, groundDefence, hasShipyard,
   hullKey, militiaOf, miningYield, popCap,
   coursePoint, formationYaw, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
@@ -811,6 +811,20 @@ function queueDivert() {
     return;
   }
   ui.orders.divert = true;
+  sendOrders();
+}
+
+/** Put a unit into the stance its class knows — the colony's action pays for it. */
+function queueGroundStance(systemId, index, skill) {
+  if (!game) return;
+  const system = systemOf(game.state, systemId);
+  if (!system || system.owner !== game.seat) return;
+  if (colonyPoolOf(systemId).left < ACTION_COSTS.ground.ap) {
+    note(`${system.name} has already acted this turn — one colony action a turn.`, 'warn');
+    return;
+  }
+  ui.orders.ground = (ui.orders.ground ?? []).filter((order) => !(order.system === systemId && order.index === index));
+  ui.orders.ground.push({ system: systemId, index, skill });
   sendOrders();
 }
 
@@ -2406,6 +2420,37 @@ function hullRow(ship, { tier = 0, chosen = false, ap = null } = {}) {
  * The base's menu: its yard, what it can build, and the era it opens. One builder with two homes —
  * the inspector's World card, and the panel the planet map opens when the captain clicks the capital.
  */
+/**
+ * The army on the world, one card per unit, each with the skill its class can be ordered into (the owner,
+ * 2026-12-01: *"pododawaj menu każdej jednostki jej rozwój i skile"*). A stance costs the colony's action,
+ * so the card disables the buttons the moment that action is spent — the same rule the yard obeys.
+ */
+function groundArmy(system, colony, sealed) {
+  const box = document.createElement('div');
+  box.className = 'ground-army';
+  box.innerHTML = '<h4>Ground army</h4>';
+  (system.ground ?? []).forEach((unit, index) => {
+    const kind = GROUND[unit.key] ?? { label: unit.key, hp: 0, attack: 0, desc: '', skills: [] };
+    const ordered = (ui.orders.ground ?? []).find((order) => order.system === system.id && order.index === index);
+    const row = document.createElement('div');
+    row.className = 'ground-unit';
+    row.title = kind.desc;
+    row.innerHTML = `<span>${kind.label}</span><b>${Math.round(unit.hp ?? 0)}/${kind.hp} hp · ${kind.attack + (GROUND_STANCES[unit.stance]?.hurt ?? 0)} atk${unit.stance ? ` · ${GROUND_STANCES[unit.stance].label.toLowerCase()}` : ''}</b>`;
+    for (const skill of kind.skills ?? []) {
+      const button = document.createElement('button');
+      button.className = 'tiny' + (ordered?.skill === skill.id || unit.stance === skill.id ? ' on' : '');
+      button.type = 'button';
+      button.textContent = skill.label;
+      button.title = skill.desc;
+      button.disabled = sealed || Boolean(ordered) || colony.left < ACTION_COSTS.ground.ap;
+      button.addEventListener('click', () => queueGroundStance(system.id, index, skill.id));
+      row.append(button);
+    }
+    box.append(row);
+  });
+  return box;
+}
+
 function baseCard(system) {
   const state = game.state;
   const check = canAdvance(state, game.seat);
@@ -2418,19 +2463,12 @@ function baseCard(system) {
     ? `<p class="note">Colony shield <b>${colonyShieldOf(system)}/${colonyShieldMax(system)}</b> · ground defence <b>${groundDefence(system) + militiaOf(system)}</b> · army <b>${(system.ground ?? []).length}</b>${ui.orders.divert ? ' · power diverted to the shields' : ''}</p>`
     : '';
   // Every unit on the world reads as its own card: what it is, what it hits with, and what it is for.
-  const army = (system.ground ?? []).length
-    ? '<h4>Ground army</h4>'
-      + '<ul class="ground-list">'
-      + system.ground.map((unit) => {
-        const kind = GROUND[unit.key] ?? { label: unit.key, hp: 0, attack: 0, desc: '' };
-        return `<li title="${kind.desc}"><span>${kind.label}</span><b>${Math.round(unit.hp ?? 0)}/${kind.hp} hp · ${kind.attack} atk</b></li>`;
-      }).join('')
-      + '</ul>'
-    : '';
+  const army = (system.ground ?? []).length ? groundArmy(system, colony, sealed) : '';
   card.innerHTML = `<h3>Main base</h3><p class="note">${check.ok ? `Ready for ${check.next.name}.` : (check.why ?? '')}</p>`
     + shieldLine
-    + army
     + `<h4>Yard queue · ${colony.left}/${colony.total} colony action${colony.total === 1 ? '' : 's'}</h4>`;
+  // The army is a node, not markup: each unit's skill is a button with its own handler.
+  if (army) card.insertBefore(army, card.querySelector('h4'));
   const queue = document.createElement('ol');
   queue.className = 'queue';
   if (!system.colony.queue.length) queue.innerHTML = '<li class="dim"><b>empty</b></li>';

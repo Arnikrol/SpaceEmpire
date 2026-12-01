@@ -111,19 +111,36 @@ export const GROUND = Object.freeze({
   infantry: {
     label: 'Infantry', cost: 25, ore: 4, hp: 20, attack: 6, era: 0,
     desc: 'Riflemen: the cheapest way to hold a world.',
+    skills: [{ id: 'digIn', label: 'Dig in', desc: 'Half again the ground defence this turn — the cheapest order a colony can give.' }],
   },
   car: {
     label: 'Scout car', cost: 30, ore: 6, hp: 26, attack: 9, era: 0,
     desc: 'Wheels and a mounted gun: it gets there first.',
+    skills: [{ id: 'screen', label: 'Screen', desc: 'Screens the colony: a salvo that reaches the ground takes a fifth less.' }],
   },
   tank: {
     label: 'Tank', cost: 45, ore: 10, hp: 48, attack: 15, era: 0,
     desc: 'Armour that breaks a landing.',
+    skills: [{ id: 'saturate', label: 'Saturate', desc: 'Fires at a fleet overhead on the way in: +10 to what the world answers with.' }],
   },
   plane: {
     label: 'Bomber', cost: 60, ore: 12, hp: 30, attack: 20, era: 1,
     desc: 'Wings with bombs: the ground’s own answer to a ship overhead.',
+    skills: [{ id: 'strafe', label: 'Strafe', desc: 'A sortie against the hulls in orbit: the salvo they fire lands 25 % weaker.' }],
   },
+});
+
+/**
+ * What a unit's skill does for the turn (the owner, 2026-12-01: every unit wants *"its development and
+ * skills"*). A stance is ordered with the colony's action and read by the ground's fire, the shield and the
+ * salvo: `defence` scales what the ground answers with, `soak` scales what a salvo does to the army, `salvo`
+ * scales the hulls' salvo, and `hurt` is added to the answer.
+ */
+export const GROUND_STANCES = Object.freeze({
+  digIn: { label: 'Dug in', defence: 1.5, soak: 1, salvo: 1, hurt: 0 },
+  screen: { label: 'Screening', defence: 1, soak: 0.8, salvo: 1, hurt: 0 },
+  saturate: { label: 'Saturating', defence: 1, soak: 1, salvo: 1, hurt: 10 },
+  strafe: { label: 'Strafing', defence: 1, soak: 1, salvo: 0.75, hurt: 0 },
 });
 
 /** The colony shield: what a bombardment has to chew through before the ground is touched. */
@@ -146,9 +163,28 @@ export function colonyShieldOf(system) {
 
 /** What the ground fires at a fleet overhead: its units, its station, and the militia. */
 export function groundDefence(system) {
-  const units = (system?.ground ?? []).reduce((sum, unit) => sum + (GROUND[unit.key]?.attack ?? 0), 0);
+  const units = (system?.ground ?? []).reduce((sum, unit) => {
+    const base = GROUND[unit.key]?.attack ?? 0;
+    const stance = GROUND_STANCES[unit.stance] ?? null;
+    return sum + base + (stance?.hurt ?? 0);
+  }, 0) * (stanceDefence(system));
   const stations = (system?.buildings ?? []).filter((key) => key === 'station').length;
-  return units + stations * (BUILDINGS.station.defence ?? 0);
+  return Math.round(units + stations * (BUILDINGS.station.defence ?? 0));
+}
+
+/** The best defensive multiplier any unit on the world was ordered into this turn. */
+function stanceDefence(system) {
+  return (system?.ground ?? []).reduce((best, unit) => Math.max(best, GROUND_STANCES[unit.stance]?.defence ?? 1), 1);
+}
+
+/** How much of a salvo the army shrugs off: a screening unit softens what reaches it. */
+function stanceSoak(system) {
+  return (system?.ground ?? []).reduce((best, unit) => Math.min(best, GROUND_STANCES[unit.stance]?.soak ?? 1), 1);
+}
+
+/** How much of the hulls' salvo an orbiting bomber denies — the sortie is flown before the shot lands. */
+function stanceDenial(system) {
+  return (system?.ground ?? []).reduce((best, unit) => Math.min(best, GROUND_STANCES[unit.stance]?.salvo ?? 1), 1);
 }
 
 
@@ -954,6 +990,7 @@ export const ACTION_POINTS = Object.freeze({ hull: 2, colony: 1, empire: 1 });
 export const ACTION_COSTS = Object.freeze({
   build: { label: 'Lay down', pool: 'colony', ap: 1 },
   cancel: { label: 'Cancel', pool: 'colony', ap: 1 },
+  ground: { label: 'Ground order', pool: 'colony', ap: 1 },
   move: { label: 'Course', pool: 'hull', ap: 1 },
   station: { label: 'Station course', pool: 'hull', ap: 1 },
   colonize: { label: 'Land a colony', pool: 'hull', ap: 1 },
@@ -965,7 +1002,8 @@ export const ACTION_COSTS = Object.freeze({
 
 /** The empty order sheet: one shape for the server's `pending` and the page's copy. */
 export const blankPending = () => ({
-  build: [], move: [], colonize: [], bombard: [], advance: false, cancel: [], refit: [], station: [], divert: false,
+  build: [], move: [], colonize: [], bombard: [], ground: [],
+  advance: false, cancel: [], refit: [], station: [], divert: false,
 });
 
 /** One key per hull of a fleet, stable for the turn: its own id when it carries one. */
@@ -1157,6 +1195,22 @@ export function queueOrders(state, seatId, orders = {}) {
     const course = pending.move.find((entry) => entry.fleet === fleet.id && entry.to === target.id);
     if (course) course.salvo = target.id;
     pending.bombard.push({ fleet: fleet.id, system: target.id });
+  }
+  // The ground's own orders: a unit is put into a stance for the turn, paid by its colony's action. The
+  // stance is cleared when the turn ends, so it is an order, not a permanent upgrade (2026-12-01).
+  for (const item of Array.isArray(orders.ground) ? orders.ground : []) {
+    const system = systemOf(state, item?.system);
+    if (!system || system.owner !== seatId || !system.colony) continue;
+    const index = Number(item?.index);
+    const unit = Number.isInteger(index) ? (system.ground ?? [])[index] : null;
+    if (!unit) continue;
+    const known = (GROUND[unit.key]?.skills ?? []).some((skill) => skill.id === item.skill);
+    if (!known || !GROUND_STANCES[item.skill]) continue;
+    if (!pay('colony', system.id, ACTION_COSTS.ground.ap)) {
+      refuse('ground', `${system.name} has already acted this turn.`);
+      continue;
+    }
+    pending.ground.push({ system: system.id, index, skill: item.skill });
   }
   // A refit is bought out of science, one step of one class's path at a time: the class has to
   // exist in the yard's reach (era) and the bank has to hold the price.
@@ -1433,7 +1487,9 @@ export function bombard(state, seatId, fleet, system) {
   if (!ships.length || !system?.colony) return null;
   // The mark the battle step reads: a world under a salvo is not also a tactical board this turn.
   system.bombarded = seatId;
-  const power = ships.reduce((sum, ship) => sum + (SHIPS[ship.type]?.attack ?? 0), 0);
+  // A bomber on the ground flies its sortie *before* the salvo lands, so the shot is already thinner.
+  const fired = Math.round(ships.reduce((sum, ship) => sum + (SHIPS[ship.type]?.attack ?? 0), 0) * stanceDenial(system));
+  const power = fired;
   const max = colonyShieldMax(system);
   const held = colonyShieldOf(system);
   const soaked = Math.min(held, power);
@@ -1444,12 +1500,14 @@ export function bombard(state, seatId, fleet, system) {
   // The shield is what stands between a fleet and the ground; while it holds, the ground is untouched.
   if (soaked) say(state, seatId, `${system.name}: the colony shield takes ${soaked} of ${power} — ${system.shield}/${max} still up.`);
 
-  // Then the army, cheapest first: a bombardment kills the units that are in the way.
+  // Then the army, cheapest first: a bombardment kills the units that are in the way, and a screening
+  // unit turns part of the salvo aside before it lands.
   const ground = system.ground ?? [];
+  const screen = stanceSoak(system);
   while (left > 0 && ground.length) {
     const order = ground.map((unit, index) => ({ unit, index, hp: GROUND[unit.key]?.hp ?? 1 })).sort((a, b) => a.hp - b.hp);
     const target = order[0];
-    const bite = Math.min(target.unit.hp ?? target.hp, left);
+    const bite = Math.min(target.unit.hp ?? target.hp, Math.round(left * screen));
     target.unit.hp = (target.unit.hp ?? target.hp) - bite;
     left -= bite;
     summary.ground += bite;
@@ -1707,6 +1765,13 @@ export function resolveTurn(state, { aiFor = null } = {}) {
     if (orders) {
       if (orders.divert) diverting.add(seat.id);
       for (const order of orders.bombard ?? []) salvos.push({ seat: seat.id, ...order });
+        // Ground stances apply for this turn only: every unit starts the new turn as it was, undug.
+        for (const system of next.systems) for (const unit of system.ground ?? []) unit.stance = null;
+        for (const order of orders.ground ?? []) {
+          const system = systemOf(next, order.system);
+          const unit = system?.ground?.[order.index];
+          if (unit && GROUND_STANCES[order.skill]) unit.stance = order.skill;
+        }
       applyOrders(next, seat.id, orders);
     }
     next.pending[seat.id] = blankPending();
