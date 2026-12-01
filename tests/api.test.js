@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../lib/app.js';
@@ -14,9 +14,9 @@ import { BATTLE } from '../public/tactical-rules.js';
  * both. Each is a test below, against the same server the browser talks to.
  */
 
-const start = async () => {
+const start = async ({ publicDir = null } = {}) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'space-empire-'));
-  const { server, store } = createApp({ dataDir: dir, publicUrlFile: path.join(dir, 'public-url.json') });
+  const { server, store } = createApp({ dataDir: dir, publicDir: publicDir ?? undefined, publicUrlFile: path.join(dir, 'public-url.json') });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const base = `http://127.0.0.1:${port}`;
@@ -330,5 +330,47 @@ test('a meeting with a captain becomes a battle they play by hand, not a dice ro
     }
   } finally {
     await api.close();
+  }
+});
+test('the terrain workbench has a table it can save to, on this machine only', async () => {
+  const publicDir = mkdtempSync(path.join(tmpdir(), 'space-empire-public-'));
+  mkdirSync(path.join(publicDir, 'models'), { recursive: true });
+  const file = path.join(publicDir, 'models', 'terrain-overrides.json');
+  writeFileSync(file, '{"terrains":{},"buildings":{}}\n');
+  const api = await start({ publicDir });
+  try {
+    const empty = await api.call('/api/dev/terrain');
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.json, { ok: true, terrains: {}, buildings: {} });
+
+    const saved = await api.call('/api/dev/terrain', {
+      method: 'POST',
+      body: {
+        terrains: { 'terrains/ice.glb': { scale: 1.2, yaw: 15, axis: 'longest', junk: 'no' } },
+        buildings: { 'buildings/mainbase.glb': { pitch: -12 } },
+      },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.terrains, 1);
+    assert.equal(saved.json.buildings, 1);
+
+    const table = JSON.parse(readFileSync(file, 'utf8'));
+    assert.deepEqual(table.terrains['terrains/ice.glb'], { scale: 1.2, yaw: 15, axis: 'longest' }, 'unknown fields are dropped');
+    assert.deepEqual(table.buildings['buildings/mainbase.glb'], { pitch: -12 });
+
+    // A row that changes nothing is not a row: back to "as the author left it".
+    await api.call('/api/dev/terrain', {
+      method: 'POST',
+      body: { terrains: { 'terrains/ice.glb': { scale: 1, lift: 0 } }, buildings: {} },
+    });
+    const cleared = await api.call('/api/dev/terrain');
+    assert.deepEqual(cleared.json.terrains, {}, 'a no-op row is dropped');
+    assert.equal(cleared.status, 200);
+
+    const missing = await api.call('/api/dev/nope');
+    assert.equal(missing.status, 404);
+  } finally {
+    await api.close();
+    rmSync(publicDir, { recursive: true, force: true });
   }
 });

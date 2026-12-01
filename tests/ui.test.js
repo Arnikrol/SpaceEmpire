@@ -82,7 +82,7 @@ test('a building can be set down on the ground, and the base is one of them', ()
   assert.match(planet, /if \(key === 'mainbase'\)/, 'the capital is the one that moves rather than duplicates');
   assert.match(planet, /armed\.startsWith\('building:'\)/, 'the palette arms a building as well as a hull');
   assert.match(planet, /function reseat\(\)/, 'everything standing on the world follows the ground that is drawn');
-  assert.match(planet, /fitTerrain\(source, BASE_SIZE, \{ rotateX: -Math\.PI \/ 2 \}\)/, 'the capital lies flat on the ground');
+  assert.match(planet, /fitTerrain\(source, BASE_SIZE, fitOptions\(overrideFor\(table, 'buildings', BUILDING_SLOTS\.mainbase\), \{ pitch: -90 \}\)\)/, 'the capital lies flat on the ground');
   assert.match(game, /PLACEABLE_BUILDINGS/, 'the palette lists the buildings');
   assert.match(game, /arm\(`building:\$\{building\.key\}`/, 'the palette arms a building, not a hull');
   for (const id of ['planet-base', 'planet-palette', 'planet-hint']) {
@@ -108,4 +108,26 @@ test('the capital is set down once, and clicking it opens its menu', () => {
   for (const id of ['planet-panel', 'planet-panel-body', 'planet-panel-close']) {
     assert.ok(html.includes(`id="${id}"`), `the base menu has ${id}`);
   }
+});
+
+test('the terrain workbench draws every ground the way the planet map does', () => {
+  const page = readFileSync(new URL('../public/terrain-editor.html', import.meta.url), 'utf8');
+  const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
+  const overrides = readFileSync(new URL('../public/terrain-overrides.js', import.meta.url), 'utf8');
+  const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  // The workbench is not a second renderer: it fits with the game's own `fitTerrain` + options.
+  assert.match(page, /import \{ fitTerrain, loadModel \} from '\.\/model-art\.js'/, 'the workbench uses the game loader');
+  assert.match(page, /import \{[^}]*fitOptions[^}]*\} from '\.\/terrain-overrides\.js'/, 'and the game fit options');
+  assert.match(page, /manifest\.terrains/, 'it lists what the manifest names, not a copy');
+  assert.match(page, /async function checkAll\(\)/, 'Check all walks every ground');
+  // The view reads the same table the workbench writes, for grounds and for the capital.
+  assert.match(planet, /loadTerrainOverrides\(\)/, 'the planet map reads the table');
+  assert.match(planet, /fitOptions\(overrideFor\(table, 'terrains', slot\)\)/, 'a ground is fitted through its row');
+  assert.match(planet, /fitOptions\(overrideFor\(table, 'buildings', BUILDING_SLOTS\.mainbase\), \{ pitch: -90 \}\)/, 'and so is the capital');
+  assert.match(overrides, /export function overrideFor/, 'one lookup, both spellings of a slot');
+  assert.match(overrides, /export async function loadTerrainOverrides/, 'and one reader');
+  // Reachable from the planet map, and the table ships as an empty file rather than a 404.
+  assert.match(index, /href="terrain-editor\.html"/, 'the planet toolbar opens the workbench');
+  const table = JSON.parse(readFileSync(new URL('../public/models/terrain-overrides.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(table).sort(), ['buildings', 'terrains']);
 });

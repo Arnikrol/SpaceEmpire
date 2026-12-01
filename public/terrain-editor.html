@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>SPACE EMPIRE — terrains</title>
+<style>
+  :root {
+    --bg: #05070e;
+    --panel: rgba(12, 20, 36, 0.94);
+    --line: rgba(120, 160, 220, 0.22);
+    --ink: #e8f0ff;
+    --dim: #9ab0d6;
+    --hot: #ffb15c;
+    --good: #8ef0b0;
+    --bad: #ff8fa3;
+    --teal: #5fe3d0;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); }
+  body {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr) 310px;
+    font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  aside { background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  #list-panel { border-width: 0 1px 0 0; }
+  #fields-panel { border-width: 0 0 0 1px; overflow-y: auto; }
+  h1 { margin: 14px 14px 4px; font-size: 14px; letter-spacing: 0.14em; text-transform: uppercase; }
+  h2 { margin: 0; font-size: 13px; letter-spacing: 0.06em; }
+  .hint { margin: 8px 14px; color: var(--dim); font-size: 11px; }
+  .hint code { color: var(--ink); }
+  .chip { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+  .chip.tool { color: var(--hot); border-color: rgba(255, 177, 92, 0.55); margin-left: 4px; }
+  .chip.dirty { color: var(--hot); border-color: rgba(255, 177, 92, 0.5); }
+  #list { list-style: none; margin: 6px 0 0; padding: 0 8px 12px; overflow-y: auto; flex: 1; }
+  #list .group { margin: 10px 4px 4px; font-size: 9px; letter-spacing: 0.2em; color: var(--dim); text-transform: uppercase; }
+  #list li { margin: 2px 0; }
+  #list button {
+    width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer;
+    background: rgba(16, 26, 46, 0.8); border: 1px solid transparent; border-radius: 8px;
+    padding: 6px 8px; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; align-items: center;
+  }
+  #list button:hover { border-color: var(--line); }
+  #list button[aria-current="true"] { border-color: var(--hot); background: rgba(40, 30, 18, 0.5); }
+  #list small { color: var(--dim); font-size: 10px; display: block; }
+  #list .tick { color: var(--good); font-size: 11px; }
+  #list .tick.fail { color: var(--bad); }
+  #list .tick.none { color: var(--dim); opacity: 0.35; }
+  #stage { position: relative; min-width: 0; }
+  #view { width: 100%; height: 100%; display: block; }
+  #overlay {
+    position: absolute; left: 14px; right: 14px; bottom: 14px;
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    pointer-events: none;
+  }
+  #overlay .row { pointer-events: auto; display: flex; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+  #reading { position: absolute; left: 14px; top: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 11px; color: var(--dim); max-width: 46%; }
+  #reading b { color: var(--ink); }
+  button, input[type="number"], select {
+    font: inherit; color: var(--ink); background: rgba(20, 32, 54, 0.9);
+    border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
+  }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: rgba(255, 177, 92, 0.6); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { border-color: rgba(105, 200, 255, 0.5); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 14px 6px; }
+  .row { display: flex; gap: 8px; padding: 8px 14px; flex-wrap: wrap; }
+  fieldset { margin: 6px 14px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+  legend { color: var(--dim); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; padding: 0 4px; }
+  fieldset label { display: grid; gap: 2px; font-size: 11px; color: var(--dim); }
+  fieldset input[type="number"], fieldset select { width: 100%; }
+  fieldset .check { display: flex; align-items: center; gap: 6px; grid-column: span 2; color: var(--ink); }
+  #status { min-height: 2.6em; }
+  #status.good { color: var(--good); }
+  #status.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<aside id="list-panel">
+  <h1>space empire · terrains <span class="chip tool">dev tool</span></h1>
+  <p class="hint">Not part of the game: a workbench for checking every ground the planet map can draw,
+    and for the numbers that fit it. <b>←</b> and <b>→</b> step through them.</p>
+  <p class="hint">Every number is what the planet map applies: <b>scale</b> multiplies the fit
+    (1 = as fitted), <b>yaw</b> and <b>pitch</b> are degrees, <b>lift</b> is map units.</p>
+  <div class="row">
+    <button id="check-all" type="button">Check all</button>
+    <span id="checked" class="chip">0 / 0 checked</span>
+  </div>
+  <ul id="list"></ul>
+  <p id="load-state" class="hint">loading the manifest…</p>
+</aside>
+
+<main id="stage">
+  <canvas id="view"></canvas>
+  <div id="reading">nothing loaded</div>
+  <div id="overlay">
+    <div class="row" id="cameras">
+      <button data-view="hero" type="button">three-quarter</button>
+      <button data-view="top" type="button">top</button>
+      <button data-view="side" type="button">side</button>
+      <button data-view="ground" type="button">ground</button>
+    </div>
+    <div class="row">
+      <button id="prev" type="button">← prev</button>
+      <button id="next" type="button">next →</button>
+      <label class="hint" style="margin:0"> <input id="markers" type="checkbox" checked /> markers</label>
+      <label class="hint" style="margin:0"> <input id="grid-on" type="checkbox" checked /> grid</label>
+    </div>
+  </div>
+</main>
+
+<aside id="fields-panel">
+  <header>
+    <h2 id="entry-title">no ground</h2>
+    <span id="dirty" class="chip">saved</span>
+  </header>
+  <p id="entry-meta" class="hint"></p>
+  <fieldset id="fields" disabled>
+    <legend>fit</legend>
+    <label>scale <input id="f-scale" type="number" step="0.05" min="0.2" max="4" /></label>
+    <label>lift <input id="f-lift" type="number" step="10" /></label>
+    <label>yaw ° <input id="f-yaw" type="number" step="5" /></label>
+    <label>pitch ° <input id="f-pitch" type="number" step="5" /></label>
+    <label>fit by
+      <select id="f-axis">
+        <option value="footprint">footprint (x/z)</option>
+        <option value="longest">longest axis</option>
+      </select>
+    </label>
+  </fieldset>
+  <div class="row">
+    <button id="reset-one" type="button">Reset this ground</button>
+    <button id="reset-all" type="button">Discard edits</button>
+  </div>
+  <div class="row">
+    <button id="save" class="primary" type="button">Save to game</button>
+    <button id="export" type="button">Download JSON</button>
+  </div>
+  <p id="status" class="hint"></p>
+  <p class="hint">The planet map fetches <code>models/terrain-overrides.json</code> at boot; saving writes
+    that file on this machine (<code>POST /api/dev/terrain</code>) and is refused from another machine on
+    the LAN.</p>
+</aside>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { fitTerrain, loadModel } from './model-art.js';
+import {
+  fitOptions, loadTerrainOverrides, normalizeOverride, overrideFor,
+} from './terrain-overrides.js';
+
+/**
+ * The owner's terrain workbench (2026-12-01): *"open an editor similar to what we used in battleships
+ * for setting flame position i want to check all of our planet maps"*.
+ *
+ * **A development tool, not part of the game** — `noindex`, linked only from the planet map, and its
+ * only product is the table the planet view reads (`models/terrain-overrides.json`). It draws a ground
+ * exactly as `planet3d.js` does: fitted to the map's six thousand units through the same
+ * `fitTerrain` + `fitOptions`, on the same grid, with the capital and three hull markers for scale.
+ *
+ * What it is *for*: seeing all twelve grounds one after another (`Check all` walks the manifest and
+ * marks what arrived), and moving a file that arrives wrong — turned, too big, sunk into the sea — by
+ * numbers instead of by code.
+ */
+
+const SCALE = 6000;
+const DEG = Math.PI / 180;
+const CAPITAL = 'buildings/mainbase.glb';
+const VIEWS = Object.freeze({
+  hero: [0.34, 0.95, 0.6],
+  top: [0.001, 1.35, 0.02],
+  side: [0.02, 0.35, 1.15],
+  ground: [0.55, 0.12, 0.75],
+});
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setClearColor(0x060a12, 1);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(48, 1, 2, 60_000);
+const orbit = new OrbitControls(camera, canvas);
+orbit.enableDamping = true;
+orbit.dampingFactor = 0.09;
+orbit.zoomToCursor = true;
+orbit.zoomSpeed = 1.8;
+orbit.minDistance = 260;
+orbit.maxDistance = 20_000;
+orbit.maxPolarAngle = Math.PI * 0.49;
+
+scene.add(new THREE.AmbientLight(0x93a7c4, 1.8));
+const sun = new THREE.DirectionalLight(0xfff0d8, 3);
+sun.position.set(SCALE * 0.55, SCALE * 0.9, SCALE * 0.35);
+scene.add(sun);
+const fillLight = new THREE.DirectionalLight(0xbfd4ff, 1.1);
+fillLight.position.set(-SCALE * 0.6, SCALE * 0.45, -SCALE * 0.5);
+scene.add(fillLight);
+scene.add(new THREE.HemisphereLight(0x9fc3ff, 0x1b2a1f, 0.8));
+// A neutral studio for the metals: the capital ring is `metalness: 1`, and without an environment a
+// metal has nothing to reflect and reads as a black hole in the ground.
+const studio = new THREE.PMREMGenerator(renderer);
+scene.environment = studio.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+scene.environmentIntensity = 0.55;
+
+const groundGroup = new THREE.Group();
+const markerGroup = new THREE.Group();
+scene.add(groundGroup, markerGroup);
+
+const grid = new THREE.GridHelper(SCALE, 20, 0x2b4460, 0x1a2c40);
+grid.position.y = 2.5;
+scene.add(grid);
+
+/** The scale references: the capital ring and three hull markers, all sat on the loaded ground. */
+const MARKER_SPOTS = Object.freeze([{ x: -1_050, z: 620 }, { x: -350, z: 950 }, { x: 350, z: 1_100 }, { x: 1_050, z: 1_250 }]);
+
+function buildMarkers(capitalSource) {
+  for (const child of [...markerGroup.children]) {
+    markerGroup.remove(child);
+    child.traverse?.((node) => { node.geometry?.dispose?.(); node.material?.dispose?.(); });
+  }
+  if (capitalSource) {
+    const ring = fitTerrain(capitalSource, 520, { pitchDeg: -90 });
+    ring.position.set(MARKER_SPOTS[0].x, 0, MARKER_SPOTS[0].z);
+    ring.userData.spot = MARKER_SPOTS[0];
+    markerGroup.add(ring);
+  }
+  const tints = [0x5fe3d0, 0x9fb3c8, 0xffb15c];
+  for (const [index, tint] of tints.entries()) {
+    const marker = new THREE.Mesh(
+      new THREE.CapsuleGeometry(26, 64, 4, 8),
+      new THREE.MeshStandardMaterial({ color: tint, emissive: tint, emissiveIntensity: 0.18, roughness: 0.55 }),
+    );
+    const spot = MARKER_SPOTS[index + 1];
+    marker.position.set(spot.x, 0, spot.z);
+    marker.userData.spot = spot;
+    markerGroup.add(marker);
+  }
+  markerGroup.visible = $('markers').checked;
+}
+
+/** Sit every marker on the ground that is drawn, exactly as the game's `reseat()` does. */
+function seatMarkers() {
+  const art = state.loaded.art;
+  if (!art) return;
+  art.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster();
+  const down = new THREE.Vector3(0, -1, 0);
+  for (const child of markerGroup.children) {
+    const spot = child.userData.spot;
+    if (!spot) continue;
+    ray.set(new THREE.Vector3(spot.x, SCALE * 1.5, spot.z), down);
+    const hit = ray.intersectObject(art, true)[0];
+    child.position.y = hit ? hit.point.y : 0;
+  }
+}
+
+const state = {
+  entries: [],
+  index: 0,
+  saved: { terrains: {}, buildings: {} },
+  draft: { terrains: {}, buildings: {} },
+  loaded: { group: null, key: null },
+  sources: new Map(),
+  capital: null,
+  busy: false,
+  focusY: 200,
+  cameraMoved: false,
+  view: 'hero',
+};
+/** Which grounds have been looked at, so "check all" leaves a record across reloads. */
+const seen = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('spaceempire.terrains.seen') ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+})();
+const markSeen = (key, ok, triangles = 0) => {
+  seen[key] = { ok, triangles, at: new Date().toISOString() };
+  localStorage.setItem('spaceempire.terrains.seen', JSON.stringify(seen));
+};
+
+const rowFor = (group, key) => overrideFor(state.draft, group, key);
+
+function setStatus(text, tone = '') {
+  $('status').textContent = text;
+  $('status').className = `hint ${tone}`;
+}
+
+function dirty() {
+  return JSON.stringify(state.draft) !== JSON.stringify(state.saved);
+}
+
+function paintDirty() {
+  $('dirty').textContent = dirty() ? 'unsaved' : 'saved';
+  $('dirty').className = `chip${dirty() ? ' dirty' : ''}`;
+}
+
+function trianglesOf(root) {
+  let count = 0;
+  root.traverse((node) => {
+    const geometry = node.geometry;
+    if (!geometry) return;
+    count += geometry.index ? geometry.index.count / 3 : (geometry.attributes.position?.count ?? 0) / 3;
+  });
+  return Math.round(count);
+}
+
+/** The art as the game draws it: same fit, same options, same floor at y = 0. */
+function drawGround(source, key) {
+  for (const child of [...groundGroup.children]) {
+    groundGroup.remove(child);
+    child.traverse?.((node) => { node.geometry?.dispose?.(); node.material?.dispose?.(); });
+  }
+  const [group, entryKey] = key === CAPITAL ? ['buildings', CAPITAL] : ['terrains', key];
+  const row = rowFor(group, entryKey);
+  const art = fitTerrain(source, SCALE, fitOptions(row, { pitch: key === CAPITAL ? -90 : 0 }));
+  if (!art) return;
+  art.name = key;
+  groundGroup.add(art);
+  state.loaded = { group, key: entryKey, art };
+  seatMarkers();
+  const box = new THREE.Box3().setFromObject(art);
+  const size = box.getSize(new THREE.Vector3());
+  const triangles = trianglesOf(art);
+  // A tall ground wants the eye aimed up its slope, not at its feet; and the first ground frames
+  // itself so the map is in the window the moment it arrives.
+  state.focusY = Math.max(200, Math.round(box.max.y * 0.42));
+  if (!state.cameraMoved) frameCamera(state.view);
+  $('reading').innerHTML = `<b>${key.split('/').pop()}</b><br>`
+    + `box ${Math.round(size.x)} × ${Math.round(size.y)} × ${Math.round(size.z)} u<br>`
+    + `floor y ${Math.round(box.min.y)} · top y ${Math.round(box.max.y)}<br>`
+    + `${triangles.toLocaleString('en-US')} triangles`;
+  markSeen(key, true, triangles);
+  paintList();
+  paintChecked();
+}
+
+async function loadOnce(key) {
+  if (!state.sources.has(key)) state.sources.set(key, await loadModel(`models/${key}`));
+  return state.sources.get(key);
+}
+
+async function selectEntry(key) {
+  if (!key) return;
+  const index = state.entries.findIndex((entry) => entry.key === key);
+  if (index < 0) return;
+  state.index = index;
+  paintList();
+  const entry = state.entries[index];
+  $('entry-title').textContent = entry.key.split('/').pop();
+  $('fields').disabled = false;
+  const row = normalizeOverride(rowFor(entry.group, entry.key)) ?? {};
+  $('f-scale').value = row.scale ?? 1;
+  $('f-lift').value = row.lift ?? 0;
+  $('f-yaw').value = row.yaw ?? 0;
+  $('f-pitch').value = row.pitch ?? 0;
+  $('f-axis').value = row.axis ?? 'footprint';
+  $('entry-meta').textContent = `${entry.group}${entry.type ? ` · ${entry.type}` : ''} · ${entry.key}`;
+  state.busy = true;
+  try {
+    const source = await loadOnce(entry.key);
+    if (!source) {
+      setStatus(`could not load models/${entry.key}`, 'bad');
+      markSeen(entry.key, false);
+      paintList();
+      paintChecked();
+      return;
+    }
+    drawGround(source, entry.key);
+    setStatus(`loaded ${entry.key}`);
+  } finally {
+    state.busy = false;
+  }
+}
+
+/** Write the fields into the draft — the art is re-fitted on every keystroke so the eye decides. */
+function commitFields({ redraw = true } = {}) {
+  const { group, key } = state.loaded;
+  if (!group || !key) return;
+  const row = normalizeOverride({
+    scale: $('f-scale').value,
+    lift: $('f-lift').value,
+    yaw: $('f-yaw').value,
+    pitch: $('f-pitch').value,
+    axis: $('f-axis').value,
+  });
+  if (row) state.draft[group][key] = row;
+  else delete state.draft[group][key];
+  paintDirty();
+  if (!redraw) return;
+  const source = state.sources.get(key);
+  if (source) drawGround(source, key);
+}
+
+async function boot() {
+  resize();
+  frameCamera('hero');
+  requestAnimationFrame(frame);
+  const [manifest, table] = await Promise.all([
+    fetch('models/manifest.json', { cache: 'no-store' }).then((response) => response.json()),
+    loadTerrainOverrides(),
+  ]);
+  state.saved = table;
+  state.draft = JSON.parse(JSON.stringify(table));
+  state.entries = [];
+  for (const [type, slots] of Object.entries(manifest.terrains ?? {})) {
+    for (const slot of slots) {
+      state.entries.push({ key: slot, group: 'terrains', type });
+    }
+  }
+  for (const key of Object.values(manifest.buildings ?? {})) {
+    state.entries.push({ key, group: 'buildings', type: 'capital' });
+  }
+  state.capital = await loadModel(`models/${CAPITAL}`);
+  buildMarkers(state.capital);
+  paintList();
+  paintDirty();
+  paintChecked();
+  $('load-state').textContent = `${state.entries.length} grounds · ${Object.keys(state.saved.terrains).length} tuned`;
+  // A ground picked while the manifest was still arriving must not be overwritten by the default.
+  if (state.loaded.key) return;
+  const first = new URLSearchParams(location.search).get('terrain');
+  await selectEntry(first && state.entries.some((entry) => entry.key === first) ? first : state.entries[0]?.key);
+}
+
+/** Cache of loaded sources, keyed by slot — `Check all` and the fields both reuse it. */
+
+function paintList() {
+  const list = $('list');
+  list.innerHTML = '';
+  let group = null;
+  for (const entry of state.entries) {
+    if (entry.type !== group) {
+      group = entry.type;
+      const heading = document.createElement('li');
+      heading.className = 'group';
+      heading.textContent = group ?? 'grounds';
+      list.append(heading);
+    }
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    const mark = seen[entry.key];
+    const tick = document.createElement('span');
+    tick.className = `tick ${mark ? (mark.ok ? '' : 'fail') : 'none'}`;
+    tick.textContent = mark ? (mark.ok ? '✓' : '✕') : '·';
+    const label = document.createElement('span');
+    label.innerHTML = `${entry.key.split('/').pop()}<small>${mark?.ok ? `${mark.triangles.toLocaleString('en-US')} triangles` : (mark ? 'did not load' : 'not checked')}</small>`;
+    const tuned = document.createElement('span');
+    tuned.className = 'chip';
+    tuned.textContent = rowFor(entry.group, entry.key) ? 'tuned' : '';
+    button.append(tick, label, tuned);
+    button.setAttribute('aria-current', String(state.entries[state.index]?.key === entry.key));
+    button.addEventListener('click', () => selectEntry(entry.key).catch(() => {}));
+    item.append(button);
+    list.append(item);
+  }
+}
+
+function paintChecked() {
+  const total = state.entries.length;
+  const done = state.entries.filter((entry) => seen[entry.key]?.ok).length;
+  $('checked').textContent = `${done} / ${total} checked`;
+}
+
+async function checkAll() {
+  if (state.busy) return;
+  state.busy = true;
+  $('check-all').disabled = true;
+  const failures = [];
+  for (const [index, entry] of state.entries.entries()) {
+    setStatus(`checking ${index + 1}/${state.entries.length} — ${entry.key}`);
+    const source = await loadModel(`models/${entry.key}`);
+    if (!source) {
+      failures.push(entry.key);
+      markSeen(entry.key, false);
+      paintList();
+      paintChecked();
+      continue;
+    }
+    const triangles = trianglesOf(source);
+    state.sources.set(entry.key, source);
+    markSeen(entry.key, true, triangles);
+    paintList();
+    paintChecked();
+  }
+  state.busy = false;
+  $('check-all').disabled = false;
+  setStatus(
+    failures.length
+      ? `${state.entries.length - failures.length} of ${state.entries.length} grounds loaded — missing: ${failures.join(', ')}`
+      : `all ${state.entries.length} grounds loaded`,
+    failures.length ? 'bad' : 'good',
+  );
+}
+
+function resize() {
+  const width = canvas.clientWidth || 1;
+  const height = canvas.clientHeight || 1;
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+}
+
+function frameCamera(view) {
+  state.view = view ?? state.view;
+  const [x, y, z] = VIEWS[state.view] ?? VIEWS.hero;
+  const distance = SCALE * 1.3;
+  const target = new THREE.Vector3(0, state.focusY, 0);
+  const direction = new THREE.Vector3(x, y, z).normalize().multiplyScalar(distance);
+  camera.position.copy(target).add(direction);
+  orbit.target.copy(target);
+  orbit.update();
+}
+orbit.addEventListener('start', () => { state.cameraMoved = true; });
+
+const clock = new THREE.Clock();
+function frame() {
+  clock.getDelta();
+  orbit.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// ---- wiring -------------------------------------------------------------------------------
+for (const id of ['scale', 'lift', 'yaw', 'pitch']) {
+  $(`f-${id}`).addEventListener('input', () => commitFields());
+}
+$('f-axis').addEventListener('change', () => commitFields());
+$('markers').addEventListener('change', () => { markerGroup.visible = $('markers').checked; });
+$('grid-on').addEventListener('change', () => { grid.visible = $('grid-on').checked; });
+$('check-all').addEventListener('click', () => checkAll().catch((error) => setStatus(`check failed: ${error.message}`, 'bad')));
+$('prev').addEventListener('click', () => step(-1));
+$('next').addEventListener('click', () => step(1));
+for (const button of document.querySelectorAll('#cameras button')) {
+  button.addEventListener('click', () => frameCamera(button.dataset.view));
+}
+$('reset-one').addEventListener('click', () => {
+  const { group, key } = state.loaded;
+  if (!group) return;
+  delete state.draft[group][key];
+  state.sources.delete(key);
+  paintDirty();
+  paintList();
+  selectEntry(key).catch(() => {});
+});
+$('reset-all').addEventListener('click', () => {
+  state.draft = JSON.parse(JSON.stringify(state.saved));
+  state.sources.clear();
+  paintDirty();
+  paintList();
+  if (state.loaded.key) selectEntry(state.loaded.key).catch(() => {});
+  setStatus('edits discarded — the game still has the saved file');
+});
+$('save').addEventListener('click', async () => {
+  setStatus('saving…');
+  try {
+    const response = await fetch('/api/dev/terrain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state.draft),
+    });
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok || !answer.ok) {
+      setStatus(`save refused: ${answer.error ?? response.status} — use Download JSON`, 'bad');
+      return;
+    }
+    state.saved = JSON.parse(JSON.stringify(state.draft));
+    paintDirty();
+    setStatus(`saved ${answer.terrains} ground row(s) and ${answer.buildings} building row(s) to ${answer.file}`, 'good');
+  } catch (error) {
+    setStatus(`save failed: ${error.message} — use Download JSON`, 'bad');
+  }
+});
+$('export').addEventListener('click', () => {
+  const blob = new Blob([`${JSON.stringify(state.draft, null, 2)}\n`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'terrain-overrides.json';
+  link.click();
+  URL.revokeObjectURL(url);
+  setStatus('downloaded terrain-overrides.json');
+});
+
+function step(direction) {
+  if (state.busy || !state.entries.length) return;
+  const next = (state.index + direction + state.entries.length) % state.entries.length;
+  selectEntry(state.entries[next].key).catch(() => {});
+}
+
+window.addEventListener('keydown', (event) => {
+  const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
+  if (event.key === 'ArrowLeft' && !typing) { step(-1); event.preventDefault(); }
+  if (event.key === 'ArrowRight' && !typing) { step(1); event.preventDefault(); }
+  if (event.key === '1') frameCamera('hero');
+  if (event.key === '2') frameCamera('top');
+  if (event.key === '3') frameCamera('side');
+  if (event.key === '4') frameCamera('ground');
+});
+window.addEventListener('resize', () => { resize(); });
+
+boot().catch((error) => {
+  setStatus(`boot failed: ${error.message}`, 'bad');
+  $('load-state').textContent = 'boot failed';
+});
+
+window.__terrainEditor = { state, selectEntry, checkAll, frameCamera, camera, orbit, scene };
+</script>
+</body>
+</html>

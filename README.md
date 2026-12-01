@@ -133,6 +133,13 @@ ground is drawn, including a terrain that arrives after the map opened. Units on
 act yet — this is the editor's first pass. Camera: right-drag orbits, middle-drag pans, the
 wheel zooms, exactly as in a sector.
 
+`Terrains` in that toolbar opens the **terrain workbench** (`terrain-editor.html`, a dev page, not
+part of the game): every ground the manifest names — twelve files and the capital — drawn one at a
+time by the *same* `fitTerrain` the planet map uses, with `Check all` walking the whole list and
+reporting triangles per file. A ground that arrives turned, too big or sunk into the sea is fixed by
+numbers (`scale`, `yaw`, `pitch`, `lift`, `fit by`), saved to `models/terrain-overrides.json` (loopback
+only), and the planet map applies that table as it loads.
+
 ### Sectors and battles
 
 Clicking a planet opens its **sector** in three dimensions — the world itself, and every
@@ -453,6 +460,11 @@ r160 dropped `KHR_materials_pbrSpecularGlossiness` and an unconverted file loads
 textures silently dropped. `buildings/mainbase.glb` is the capital's art, fitted by its
 footprint and laid flat. The recipe and the credit line for each file are in
 `models/CREDITS.md`.
+
+`models/terrain-overrides.json` is the fit table the **terrain workbench** writes and the
+planet map reads: `{ "terrains": { "terrains/terran-3.glb": { "scale": 1.25 } }, "buildings": {} }`.
+A missing or empty file means every ground is drawn exactly as authored, so the table is a
+tuning record, never a requirement.
 
 The six hull files are the Battleships arena's own fleet, copied into `models/bships/`
 with a `bs-` prefix: `bs-sabre` → scout, `bs-hydra` → corvette, `bs-lexington` → colony

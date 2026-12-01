@@ -113,3 +113,10 @@ three's own `PlaneGeometry` with the PNG in the height slot (Terraform, World Ma
 `gltf-transform` + a top-down render), which keeps our 80k-triangle field and drops the download to
 one or two images. That trade is worth it if four or five terrains load at once.
 
+**Checking them.** `public/terrain-editor.html` (opened from the planet map's `Terrains` button) draws
+every ground in the manifest — twelve files plus the capital — through the game's own `fitTerrain`, with
+`Check all` walking the list and reporting triangles per file (they run 50k–403k). A file that arrives
+turned, too big or sunk into the sea is corrected by numbers (`scale`, `yaw`, `pitch`, `lift`,
+`fit by`) and saved to `models/terrain-overrides.json`; the planet map reads that table at boot, so a
+save lands in play without a code change.
+

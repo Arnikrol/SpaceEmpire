@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PLANET_TYPES, SEAT_COLOURS } from './empire-rules.js';
 import { fitTerrain, loadModel } from './model-art.js';
+import { fitOptions, loadTerrainOverrides, overrideFor } from './terrain-overrides.js';
 
 /** Where a downloaded ground would be: the manifest's `terrains` slots name the files per type. */
 const TERRAIN_SLOTS = Object.freeze({
@@ -179,10 +180,16 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   let grid = null;
   /** The downloaded ground, when a `models/terrains/*.glb` has been dropped in. */
   let art = null;
+  /** Which file that ground came from — the workbench's key for its row. */
+  let artSlot = null;
   /** Which open() asked for the art on screen, so a slow load cannot paint over a newer world. */
   let artToken = 0;
   /** One load per planet type per session: a world revisited is instant. */
   const artCache = new Map();
+  /** The workbench's table: how each downloaded ground wants to be turned, sized and lifted. */
+  const overridesReady = loadTerrainOverrides();
+  let overrides = { terrains: {}, buildings: {} };
+  overridesReady.then((table) => { overrides = table; });
   let open = false;
   let armed = null;
   /** Has the captain moved the eye since this world opened? Then the opening shot must not re-aim it. */
@@ -252,12 +259,13 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
    * its sea step aside — the art brings its own — and the ground ray now tests the art, so placing a
    * hull still lands it on the terrain under the pointer.
    */
-  function applyTerrainArt(source) {
+  function applyTerrainArt(source, slot = null, table = overrides) {
     if (art) {
       ground.remove(art);
       art = null;
     }
-    art = fitTerrain(source, SCALE);
+    art = fitTerrain(source, SCALE, fitOptions(overrideFor(table, 'terrains', slot)));
+    artSlot = slot;
     ground.add(art);
     if (terrain) terrain.visible = false;
     if (water) water.visible = false;
@@ -314,14 +322,14 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       if (index >= order.length || token !== artToken || !open) return;
       const slot = order[index];
       if (!artCache.has(slot)) artCache.set(slot, loadModel(slot));
-      artCache.get(slot).then((source) => {
+      artCache.get(slot).then(async (source) => {
         // A slow download must not paint over a world the captain has already left.
         if (!source) {
           attempt(index + 1);
           return;
         }
         if (token !== artToken || !open) return;
-        applyTerrainArt(source);
+        applyTerrainArt(source, slot, await overridesReady);
       });
     };
     attempt(0);
@@ -355,7 +363,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   }
 
   /** Put the base art in a downloaded structure's place once its file has loaded. */
-  function applyBaseArt(source) {
+  function applyBaseArt(source, table = overrides) {
     for (const child of [...baseGroup.children]) {
       baseGroup.remove(child);
       child.geometry?.dispose?.();
@@ -364,7 +372,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     // A structure is fitted by its footprint — a base is a floor plan, not a long axis — and set on
     // its own ground line, so whatever the author's units were, it stands on the terrain. The ring
     // of the downloaded station is authored in the XY plane: laid into XZ it reads as a round base.
-    const wrapper = fitTerrain(source, BASE_SIZE, { rotateX: -Math.PI / 2 });
+    const wrapper = fitTerrain(source, BASE_SIZE, fitOptions(overrideFor(table, 'buildings', BUILDING_SLOTS.mainbase), { pitch: -90 }));
     baseGroup.add(wrapper);
     baseGroup.userData.procedural = false;
   }
@@ -547,7 +555,11 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       const slot = BUILDING_SLOTS.mainbase;
       if (slot) {
         if (!artCache.has(slot)) artCache.set(slot, loadModel(slot));
-        artCache.get(slot).then((source) => { if (source && open) applyBaseArt(source); });
+        artCache.get(slot).then(async (source) => {
+          if (!source) return;
+          const table = await overridesReady;
+          if (open) applyBaseArt(source, table);
+        });
       }
       resize();
       openingShot();
@@ -590,10 +602,11 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     units: () => units.map((unit) => ({ ...unit })),
     /** The ground as drawn: which file is in use, and the box it occupies — for a probe. */
     ground() {
-      if (!art) return { art: false, box: null };
+      if (!art) return { art: false, slot: null, box: null };
       const box = new THREE.Box3().setFromObject(art);
       return {
         art: true,
+        slot: artSlot,
         box: {
           min: box.min.toArray().map((value) => Math.round(value)),
           max: box.max.toArray().map((value) => Math.round(value)),

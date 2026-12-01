@@ -53,20 +53,30 @@ export function modelExtent(source) {
 /**
  * A terrain fitted to a square of ground: scaled by its **footprint** (not its longest axis, which
  * for a mountain range is the diagonal) and dropped so its lowest point sits on `y = 0`.
+ *
+ * The options are the workbench's vocabulary (`terrain-overrides.js`): `pitchDeg` and `yaw` turn the
+ * art, `scale` multiplies the fitted size, `lift` raises it, and `axis: 'longest'` fits by the longest
+ * axis instead of the footprint. `pitch` is applied first, so a model authored lying down is measured
+ * as it will be drawn.
  */
-export function fitTerrain(source, size, { rotateX = 0 } = {}) {
+export function fitTerrain(source, size, {
+  pitchDeg = 0, yaw = 0, scale = 1, lift = 0, axis = 'footprint',
+} = {}) {
   if (!source) return null;
   const art = source.clone(true);
-  if (rotateX) {
-    art.rotation.x = rotateX;
-    art.updateMatrixWorld(true);
-  }
+  if (pitchDeg) art.rotation.x = (pitchDeg * Math.PI) / 180;
+  if (yaw) art.rotation.y = yaw;
+  if (pitchDeg || yaw) art.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(art);
-  const footprint = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) || 1;
-  const scale = (Number(size) || 1) / footprint;
-  art.scale.setScalar(scale);
+  const width = box.max.x - box.min.x;
+  const depth = box.max.z - box.min.z;
+  const extent = axis === 'longest' ? Math.max(width, box.max.y - box.min.y, depth) : Math.max(width, depth);
+  const fitted = (Number(size) || 1) / (extent || 1);
+  const finalScale = fitted * (Number(scale) || 1);
+  art.scale.setScalar(finalScale);
   const middle = box.getCenter(new THREE.Vector3());
-  art.position.set(-middle.x * scale, -box.min.y * scale, -middle.z * scale);
+  // The art scales about its own origin, so the fitted box's centre and floor scale with it.
+  art.position.set(-middle.x * finalScale, -box.min.y * finalScale + (Number(lift) || 0), -middle.z * finalScale);
   const wrapper = new THREE.Group();
   wrapper.add(art);
   return wrapper;
