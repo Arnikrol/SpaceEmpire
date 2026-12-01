@@ -45,12 +45,16 @@ test('one inspector carries the hulls, and the old side menus are gone', () => {
 test('the planet is its own 3D map, with an editor palette', () => {
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
   const overrides = readFileSync(new URL('../public/terrain-overrides.js', import.meta.url), 'utf8');
-  // The map is a strategy map, and it is fifty times the first pass: the whole world scaled, terrain
-  // and everything standing on it (the owner, 2026-12-01).
-  assert.match(planet, /TERRAIN = Object\.freeze\(\{ size: 300_000, cells: 400/, 'a strategy-map-sized ground');
-  assert.match(planet, /const MAP_GROWTH = 50/, 'fifty times the first pass, as the owner asked');
-  assert.match(planet, /const BASE_SIZE = 520 \* MAP_GROWTH/, 'and the base grows with the world, so the topography is scaled, not flattened');
+  // The map is a strategy map, and it is four hundred times the first pass: fifty from the first ask, twenty
+  // from the second, with the whole world scaled — terrain and everything standing on it (the owner,
+  // 2026-12-01: *"lets make planet surface map 20 times current size in game and editor"*).
+  assert.match(planet, /TERRAIN = Object\.freeze\(\{ size: 6_000_000, cells: 400/, 'a strategy-map-sized ground, twenty times the fifty-times one');
+  assert.match(planet, /relief: 780_000/, 'the relief scales with the map, so the topography is stretched, not flattened');
+  assert.match(planet, /export const MAP_GROWTH = 1_000/, 'a thousand: fifty from the first pass, twenty from the second');
+  assert.match(planet, /const BASE_SIZE = 520 \* MAP_GROWTH/, 'and the base grows with the world, so the map reads the same at its new size');
   assert.match(planet, /const OPEN_REACH = SCALE \* 0\.98/, 'the opening shot keeps the first pass framing, in the bigger units');
+  assert.match(planet, /logarithmicDepthBuffer: true/, 'a six-million-unit ground needs the logarithmic depth buffer');
+  assert.match(planet, /300_000 \/ SCALE/, 'and a fog density that scales the other way, or the horizon vanishes');
   assert.match(overrides, /export const MAP_RELIEF = 1;/, 'the ground is not squashed: the topography is retained');
   assert.match(planet, /function heightField/, 'a seeded height field');
   assert.match(planet, /createPlanetView/, 'the view the console opens');

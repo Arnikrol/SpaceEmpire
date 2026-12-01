@@ -33,22 +33,30 @@ const BUILDING_SLOTS = Object.freeze({
 });
 
 /**
- * The ground's own size, in units. It started at 6 000 (200 tiles of 30 u) and the owner found the
- * world far too small for a planet (2026-12-01: *"all of the maps are wayy too small lets scale them
- * to 50 times their current size"*), so the map is **300 000 across** — fifty times the first pass.
+ * The ground's own size, in units. It started at 6 000 (200 tiles of 30 u); the owner found the world far
+ * too small for a planet (2026-12-01: *"all of the maps are wayy too small lets scale them to 50 times their
+ * current size"*), which made it 300 000, and then wanted room for a real campaign on it (*"lets make planet
+ * surface map 20 times current size in game and editor"*) — so it is **6 000 000 across**, four hundred
+ * times the first pass.
  *
- * Everything the map carries grew with it by the same fifty (`MAP_GROWTH` below): its relief, the
- * capital, a building, a hull marker and the camera's own distances. That is the point — the owner's
- * next word was *"i want you to retain the topography of the map just scale it"*, so the world is the
- * same world measured in bigger units, not a flat one.
+ * Everything the map carries grew with it by the same factor (`MAP_GROWTH` below): its relief, the capital,
+ * a building, a hull marker and the camera's own distances. That is the point — the owner's next word was
+ * *"i want you to retain the topography of the map just scale it"*, so the world is the same world measured
+ * in bigger units, not a flat one.
+ *
+ * The mesh keeps `cells: 400`, so the twenty-times map is the same number of triangles as before: the whole
+ * noise field is stretched, which is exactly "the same country, twenty times the room between towns".
  */
-export const TERRAIN = Object.freeze({ size: 300_000, cells: 400, seaLevel: 0.42, relief: 39_000 });
+export const TERRAIN = Object.freeze({ size: 6_000_000, cells: 400, seaLevel: 0.42, relief: 780_000 });
 
 const SCALE = TERRAIN.size;
 const CELLS = TERRAIN.cells;
 
-/** Fifty: the map, its relief and everything standing on it are the first pass, scaled up. */
-export const MAP_GROWTH = 50;
+/**
+ * A thousand: fifty from the first pass, twenty from the second. Every size, offset and light distance that
+ * stands on the ground is written as a multiple of it, so the map can grow again in one line.
+ */
+export const MAP_GROWTH = 1_000;
 
 /**
  * How far the opening shot reaches, in map units — the same framing the first pass had on its 6 000
@@ -146,13 +154,15 @@ function groundColour(height, slope, out) {
 }
 
 export function createPlanetView({ canvas, container, onCount = null, onBase = null, onBaseClick = null, onGround = null } = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, logarithmicDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x060a12, 1);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x0a1424, 0.0000012);
-  const camera = new THREE.PerspectiveCamera(48, 1, 1_000, 3_000_000);
+  // A fog tuned for a 300 000-unit map would be invisible on a 6 000 000-unit one: the density scales with
+  // the map's own size, so the horizon reads the same as it always did.
+  scene.fog = new THREE.FogExp2(0x0a1424, 0.0000012 * (300_000 / SCALE));
+  const camera = new THREE.PerspectiveCamera(48, 1, 1_000, 40_000_000);
 
   /**
    * The sector's camera, worn here too (golden source): right drag orbits, middle drag slides the
@@ -163,8 +173,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   controls.dampingFactor = 0.09;
   controls.zoomToCursor = true;
   controls.zoomSpeed = 1.8;
-  controls.minDistance = 300;
-  controls.maxDistance = 400_000;
+  controls.minDistance = 300 * (MAP_GROWTH / 50);
+  controls.maxDistance = 400_000 * (MAP_GROWTH / 50);
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
@@ -270,8 +280,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     ground.add(water);
     pickTargets.push(water);
 
-    // The coast has to read from above: a grid of thin lines every 300 u.
-    grid = new THREE.GridHelper(SCALE, 20, 0x2b4460, 0x1a2c40);
+    // The coast has to read from above: a grid of thin lines, forty of them a side now the map is four
+    // hundred times the first pass.
+    grid = new THREE.GridHelper(SCALE, 40, 0x2b4460, 0x1a2c40);
     grid.position.y = 2.5 * MAP_GROWTH;
     ground.add(grid);
   }

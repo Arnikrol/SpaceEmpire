@@ -413,6 +413,25 @@ test('the map editor saves a Tiled map into the game, on this machine only', asy
 
     const bad = await api.call('/api/dev/map', { method: 'POST', body: { name: 'bad', map: { width: 0, height: 0 } } });
     assert.equal(bad.status, 400, 'a map with no size is refused');
+
+    // A planet's surface map is 960 tiles a side on the twenty-times ground: the cap has to be above that.
+    const big = await api.call('/api/dev/map', {
+      method: 'POST',
+      body: {
+        name: 'wide',
+        map: {
+          width: 1024, height: 1, tilewidth: 32, tilesets: [{ tiles }],
+          layers: [{ name: 'surface', data: new Array(1024).fill(1) }],
+        },
+      },
+    });
+    assert.equal(big.status, 200, 'a thousand-tile-wide surface map is accepted');
+    const tooBig = await api.call('/api/dev/map', {
+      method: 'POST',
+      body: { name: 'toobig', map: { width: 1025, height: 1, tilesets: [{ tiles }], layers: [{ name: 's', data: [] }] } },
+    });
+    assert.equal(tooBig.status, 400, 'past the cap it is refused, so a huge body cannot fill the disk');
+
     const missing = await api.call('/api/dev/map?name=nope');
     assert.equal(missing.status, 404);
   } finally {

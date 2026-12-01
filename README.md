@@ -117,13 +117,18 @@ The left button only ever picks.
 
 ### The planet, up close
 
-A world has its own map, at the scale of a strategy game rather than a diorama: three hundred
-thousand units of ground on a four-hundred-cell grid — fifty times the first pass's six thousand, so
-the capital is a place inside a country rather than the whole of it — drawn from a **downloaded
-terrain per planet type** (`models/terrains/*.glb`, nine files with variants — a world picks by its
-own id) with a seeded height field as the floor when there is no file. The ground is squashed
-twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs. `Open the
-planet map` sits on the **Main base** card of the inspector.
+A world has its own map, at the scale of a strategy game rather than a diorama: **six million units**
+of ground on a four-hundred-cell grid — four hundred times the first pass's six thousand (fifty, then
+twenty more), so the capital is a place inside a country rather than the whole of it — drawn from a
+**downloaded terrain per planet type** (`models/terrains/*.glb`, nine files with variants — a world
+picks by its own id) with a seeded height field as the floor when there is no file. The ground is
+squashed twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs.
+`Open the planet map` sits on the **Main base** card of the inspector.
+
+Everything that stands on the ground is written as a multiple of `MAP_GROWTH` — a thousand now, fifty
+times twenty — so the base, the buildings, the hull markers and the camera's own distances keep the
+same share of the map as before. The mesh keeps four hundred cells a side, so the twenty-times map is
+the same number of triangles as the ten-times one: the same country with more room between towns.
 
 The capital's spot is chosen **once**: the palette's BUILD row arms it, a click on the ground
 sets it down, and after that the chip is disabled and neither a click nor a call can move it
@@ -157,7 +162,9 @@ the game itself) — two floors of the same game in one page:
 - **Surface.** The picked star's own ground, loaded from the manifest by planet kind and fitted by the
   planet map's own `fitTerrain` (with its overrides), with the tile map **painted straight onto the
   relief**: a 48 × 48 grid of quads, each laid on the highest ground it covers, so paint climbs the
-  ridges with the terrain. A map is a stack of **layers** (visibility, lock, painted-cell count) and the
+  ridges with the terrain. (The `Editor3D` project paints a planet's surface at the twenty-times size —
+  960 × 960 cells — and can seed it from a downloaded ground's own heights; this page stays the quick
+  two-dimensional one.) A map is a stack of **layers** (visibility, lock, painted-cell count) and the
   tools are Tiled's: **Stamp** with a brush from 1 to 8, **Rect**, **Fill**, **Erase**, **Pick**,
   **Pan**, plus undo/redo and the usual keys (`B R F E I H`, `[` `]`, `1`–`9`, `Ctrl+Z`, `Ctrl+G`). It
   writes `public/models/maps/<system>-surface.json` through `POST /api/dev/map`, reads one back, and
