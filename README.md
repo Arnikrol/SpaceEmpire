@@ -139,8 +139,9 @@ wheel zooms, exactly as in a sector.
 part of the game): every ground the manifest names — nine files and the capital — drawn one at a
 time by the *same* `fitTerrain` the planet map uses, with `Check all` walking the whole list and
 reporting triangles per file. A ground that arrives turned, too big or sunk into the sea is fixed by
-numbers (`scale`, `yaw`, `pitch`, `lift`, `fit by`), saved to `models/terrain-overrides.json` (loopback
-only), and the planet map applies that table as it loads.
+numbers (`scale`, `yaw`, `pitch`, `lift`, `fit by`), and one authored as a wide strip by `tile x` /
+`tile z` — copies side by side, mirrored so the ground meets; saved to `models/terrain-overrides.json`
+(loopback only), and the planet map applies that table as it loads.
 
 ### Sectors and battles
 
@@ -464,9 +465,14 @@ footprint and laid flat. The recipe and the credit line for each file are in
 `models/CREDITS.md`.
 
 `models/terrain-overrides.json` is the fit table the **terrain workbench** writes and the
-planet map reads: `{ "terrains": { "terrains/terran-3.glb": { "scale": 1.25 } }, "buildings": {} }`.
+planet map reads: `{ "terrains": { "terrains/barren.glb": { "tileX": 1, "tileZ": 2 } }, "buildings": {} }`.
 A missing or empty file means every ground is drawn exactly as authored, so the table is a
 tuning record, never a requirement.
+
+A ground authored as a wide strip is not left small: `tileX` / `tileZ` repeat it edge to edge,
+mirroring alternate copies so the heights meet at the seam, and the whole tiled block is fitted to
+the map — `terrains/barren.glb` is 1 × 2 for that reason (300 000 × 256 136 rather than
+300 000 × 138 452).
 
 The six hull files are the Battleships arena's own fleet, copied into `models/bships/`
 with a `bs-` prefix: `bs-sabre` → scout, `bs-hydra` → corvette, `bs-lexington` → colony

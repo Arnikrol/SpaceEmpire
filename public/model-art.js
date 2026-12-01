@@ -54,32 +54,79 @@ export function modelExtent(source) {
  * for a mountain range is the diagonal) and dropped so its lowest point sits on `y = 0`.
  *
  * The options are the workbench's vocabulary (`terrain-overrides.js`): `pitchDeg` and `yaw` turn the
- * art, `scale` multiplies the fitted size, `squash` multiplies the *height* alone (a map that grew
- * fifty times wide should not grow fifty-times-tall mountains), `lift` raises it, and
- * `axis: 'longest'` fits by the longest axis instead of the footprint. `pitch` is applied first, so a
- * model authored lying down is measured as it will be drawn.
+ * art, `scale` multiplies the fitted size, `squash` multiplies the *height* alone, `lift` raises it,
+ * `axis: 'longest'` fits by the longest axis instead of the footprint, and `tile` repeats the model
+ * edge to edge in x and z — a ground authored as a wide strip is copied alongside itself until it
+ * covers as much country as the square ones (the owner, 2026-12-01: *"copy paste the existing fragment
+ * and connect them untill it reaches size of other maps"*). Copies share geometry and material, so a
+ * tiled ground costs draw calls, not memory.
  */
 export function fitTerrain(source, size, {
-  pitchDeg = 0, yaw = 0, scale = 1, squash = 1, lift = 0, axis = 'footprint',
+  pitchDeg = 0, yaw = 0, scale = 1, squash = 1, lift = 0, axis = 'footprint', tile = [1, 1], tileOverlap = 0.15,
 } = {}) {
   if (!source) return null;
+  const tileX = Math.max(1, Math.round(Number(tile?.[0]) || 1));
+  const tileZ = Math.max(1, Math.round(Number(tile?.[1]) || 1));
   const art = source.clone(true);
   if (pitchDeg) art.rotation.x = (pitchDeg * Math.PI) / 180;
   if (yaw) art.rotation.y = yaw;
   if (pitchDeg || yaw) art.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(art);
+  const block = new THREE.Group();
+  block.add(art);
+  if (tileX > 1 || tileZ > 1) {
+    const own = new THREE.Box3().setFromObject(art);
+    const width = own.max.x - own.min.x;
+    const depth = own.max.z - own.min.z;
+    const stepX = width * (1 - Math.min(0.4, Math.max(0, Number(tileOverlap) || 0)));
+    const stepZ = depth * (1 - Math.min(0.4, Math.max(0, Number(tileOverlap) || 0)));
+    // A few per cent of overlap buries each copy's own raised rim under its neighbour's ground, and
+    // alternate copies are **mirrored** about the seam they share, so the ground either side of it has
+    // the same heights: a copy-pasted ground joins without a cliff. Mirroring flips the winding, so a
+    // mirrored copy wears a double-sided twin of each material (one twin per material, cached).
+    const twins = new Map();
+    const mirrorSafe = (copy) => {
+      copy.traverse((node) => {
+        if (!node.isMesh || !node.material) return;
+        const swap = (material) => {
+          if (!material) return material;
+          if (!twins.has(material)) {
+            const twin = material.clone();
+            twin.side = THREE.DoubleSide;
+            twins.set(material, twin);
+          }
+          return twins.get(material);
+        };
+        node.material = Array.isArray(node.material) ? node.material.map(swap) : swap(node.material);
+      });
+    };
+    for (let ix = 0; ix < tileX; ix += 1) {
+      for (let iz = 0; iz < tileZ; iz += 1) {
+        if (!ix && !iz) continue;
+        const copy = art.clone(true);
+        const flipX = ix % 2 === 1;
+        const flipZ = iz % 2 === 1;
+        if (flipX) copy.scale.x *= -1;
+        if (flipZ) copy.scale.z *= -1;
+        copy.position.x = flipX ? own.min.x + ix * stepX + own.max.x : own.min.x + ix * stepX - own.min.x;
+        copy.position.z = flipZ ? own.min.z + iz * stepZ + own.max.z : own.min.z + iz * stepZ - own.min.z;
+        if (flipX || flipZ) mirrorSafe(copy);
+        block.add(copy);
+      }
+    }
+  }
+  const box = new THREE.Box3().setFromObject(block);
   const width = box.max.x - box.min.x;
   const depth = box.max.z - box.min.z;
   const extent = axis === 'longest' ? Math.max(width, box.max.y - box.min.y, depth) : Math.max(width, depth);
   const fitted = (Number(size) || 1) / (extent || 1);
   const finalScale = fitted * (Number(scale) || 1);
   const rise = finalScale * (Number(squash) || 1);
-  art.scale.set(finalScale, rise, finalScale);
+  block.scale.set(finalScale, rise, finalScale);
   const middle = box.getCenter(new THREE.Vector3());
-  // The art scales about its own origin, so the fitted box's centre and floor scale with it.
-  art.position.set(-middle.x * finalScale, -box.min.y * rise + (Number(lift) || 0), -middle.z * finalScale);
+  // The block scales about its own origin, so the fitted box's centre and floor scale with it.
+  block.position.set(-middle.x * finalScale, -box.min.y * rise + (Number(lift) || 0), -middle.z * finalScale);
   const wrapper = new THREE.Group();
-  wrapper.add(art);
+  wrapper.add(block);
   return wrapper;
 }
 
@@ -172,3 +219,7 @@ export function applyGroundDetail(art, { tiles = 200, strength = 0.22 } = {}) {
   });
   return art;
 }
+
+
+
+

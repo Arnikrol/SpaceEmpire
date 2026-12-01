@@ -115,6 +115,8 @@ three's own `PlaneGeometry` with the PNG in the height slot (Terraform, World Ma
 `gltf-transform` + a top-down render), which keeps our 80k-triangle field and drops the download to
 one or two images. That trade is worth it if four or five terrains load at once.
 
+**A strip is tiled, not shrunk.** `terrains/barren.glb` (the Mars HiRISE panorama) is authored far wider than it is deep, and a footprint fit would have left it covering 41 536 of the map's 90 000 square units. The table now carries `tileX` / `tileZ` — one copy alongside another, mirrored so the ground meets — and barren is 1 × 2, which covers 300 000 × 256 136. The seam is a ridge, not a hole: the source model has its own raised rim, and copies of a rim make one.
+
 **Checking them.** `public/terrain-editor.html` (opened from the planet map's `Terrains` button) draws
 every ground in the manifest — twelve files plus the capital — through the game's own `fitTerrain`, with
 `Check all` walking the list and reporting triangles per file (they run 50k–403k). A file that arrives

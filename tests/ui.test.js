@@ -152,3 +152,18 @@ test('the terrain workbench draws every ground the way the planet map does', () 
   const table = JSON.parse(readFileSync(new URL('../public/models/terrain-overrides.json', import.meta.url), 'utf8'));
   assert.deepEqual(Object.keys(table).sort(), ['buildings', 'terrains']);
 });
+
+test('a ground authored as a strip is tiled until it covers the map', () => {
+  const art = readFileSync(new URL('../public/model-art.js', import.meta.url), 'utf8');
+  const overrides = readFileSync(new URL('../public/terrain-overrides.js', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../lib/app.js', import.meta.url), 'utf8');
+  const table = JSON.parse(readFileSync(new URL('../public/models/terrain-overrides.json', import.meta.url), 'utf8'));
+  // `fitTerrain` can repeat a model edge to edge, mirroring alternate copies so the heights meet.
+  assert.match(art, /tile = \[1, 1\], tileOverlap/, 'the fit takes a tile count');
+  assert.match(art, /const flipZ = iz % 2 === 1;/, 'alternate copies are mirrored about the seam');
+  assert.match(art, /twin\.side = THREE\.DoubleSide;/, 'and a mirrored copy wears a double-sided material');
+  // The table carries it, so the planet map and the workbench both read it.
+  assert.match(overrides, /row\.tileX = tileX;/, 'a row can say how a ground tiles');
+  assert.match(app, /row\.tileX = tileX;/, 'and a save keeps those fields');
+  assert.deepEqual(table.terrains['terrains/barren.glb'], { tileX: 1, tileZ: 2 }, 'barren, the strip, is tiled twice along z');
+});

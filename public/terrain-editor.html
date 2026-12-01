@@ -131,6 +131,8 @@
         <option value="longest">longest axis</option>
       </select>
     </label>
+    <label>tile x <input id="f-tile-x" type="number" step="1" min="1" max="8" /></label>
+    <label>tile z <input id="f-tile-z" type="number" step="1" min="1" max="8" /></label>
   </fieldset>
   <div class="row">
     <button id="reset-one" type="button">Reset this ground</button>
@@ -375,6 +377,8 @@ async function selectEntry(key) {
   $('f-yaw').value = row.yaw ?? 0;
   $('f-pitch').value = row.pitch ?? 0;
   $('f-axis').value = row.axis ?? 'footprint';
+  $('f-tile-x').value = row.tileX ?? 1;
+  $('f-tile-z').value = row.tileZ ?? 1;
   $('entry-meta').textContent = `${entry.group}${entry.type ? ` · ${entry.type}` : ''} · ${entry.key}`;
   state.busy = true;
   try {
@@ -403,6 +407,8 @@ function commitFields({ redraw = true } = {}) {
     yaw: $('f-yaw').value,
     pitch: $('f-pitch').value,
     axis: $('f-axis').value,
+    tileX: $('f-tile-x').value,
+    tileZ: $('f-tile-z').value,
   });
   if (row) state.draft[group][key] = row;
   else delete state.draft[group][key];
@@ -543,7 +549,7 @@ function frame() {
 }
 
 // ---- wiring -------------------------------------------------------------------------------
-for (const id of ['scale', 'lift', 'yaw', 'pitch']) {
+for (const id of ['scale', 'lift', 'yaw', 'pitch', 'tile-x', 'tile-z']) {
   $(`f-${id}`).addEventListener('input', () => commitFields());
 }
 $('f-axis').addEventListener('change', () => commitFields());

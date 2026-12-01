@@ -12,7 +12,7 @@
  */
 
 /** The numbers a row may carry, in the order the editor shows them. */
-export const OVERRIDE_FIELDS = Object.freeze(['scale', 'yaw', 'pitch', 'lift', 'axis']);
+export const OVERRIDE_FIELDS = Object.freeze(['scale', 'yaw', 'pitch', 'lift', 'axis', 'tileX', 'tileZ']);
 
 /**
  * The ground is **not** squashed: the owner's word on the fifty-times map was *"i want you to retain
@@ -36,6 +36,13 @@ export function normalizeOverride(raw) {
     if (Number.isFinite(value) && value !== 0 && !(key === 'scale' && value === 1)) row[key] = value;
   }
   if (AXES.has(raw.axis)) row.axis = raw.axis;
+  // A tiled ground: how many copies sit edge to edge in x and z. `[1, 1]` is "no tiling" — no row.
+  const tileX = Math.round(Number(raw.tileX));
+  const tileZ = Math.round(Number(raw.tileZ));
+  if (Number.isFinite(tileX) && Number.isFinite(tileZ) && tileX >= 1 && tileZ >= 1 && tileX * tileZ > 1 && tileX <= 8 && tileZ <= 8) {
+    row.tileX = tileX;
+    row.tileZ = tileZ;
+  }
   return Object.keys(row).length ? row : null;
 }
 
@@ -86,6 +93,7 @@ export function fitOptions(row, { pitch = 0, squash = MAP_RELIEF } = {}) {
     scale: Number(row?.scale) || 1,
     lift: Number(row?.lift) || 0,
     axis: row?.axis === 'longest' ? 'longest' : 'footprint',
+    tile: [Math.max(1, Math.round(Number(row?.tileX) || 1)), Math.max(1, Math.round(Number(row?.tileZ) || 1))],
     squash,
   };
 }

@@ -1,4 +1,9 @@
 {
-  "terrains": {},
+  "terrains": {
+    "terrains/barren.glb": {
+      "tileX": 1,
+      "tileZ": 2
+    }
+  },
   "buildings": {}
 }
