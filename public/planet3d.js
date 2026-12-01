@@ -17,6 +17,7 @@ import { BUILDINGS, GROUND, PLANET_TYPES, SEAT_COLOURS } from './empire-rules.js
 import { applyGroundDetail, fitModel, fitTerrain, loadModel } from './model-art.js';
 import { fitOptions, loadTerrainOverrides, overrideFor } from './terrain-overrides.js';
 import { studioModel } from './resource-render.js';
+import { buildScatter, createGroundMaterial, createWaterMaterial, makeGroundAtlas } from './surface-art.js';
 
 /** Where a downloaded ground would be: the manifest's `terrains` slots name the files per type. */
 const TERRAIN_SLOTS = Object.freeze({
@@ -147,6 +148,9 @@ const OPEN_REACH = SCALE * 0.012;
  * opens.
  */
 const worldGround = { heights: null, resolution: 0, seaLevel: 0.26, tiles: null, width: 0, height: 0, golden: null, forSystem: null, foliage: null };
+
+/** The detail atlas, built once a session: six 256-square tiles of generated grain on one 1024-square canvas. */
+let groundAtlas = null;
 
 /** The same ten tiles the editor paints with (`TILE_PALETTE`, one-based gids), as the colours the ground takes. */
 const TILE_COLOURS = Object.freeze({
@@ -302,6 +306,11 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, logarithmicDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x060a12, 1);
+  // A photographic eye: ACES rolls the highlights off instead of clipping them, which is what makes a sunlit coast
+  // and a water glint read as light rather than as white paint.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = false;
 
   const scene = new THREE.Scene();
   // A fog tuned for a 300 000-unit map would be invisible on a 6 000 000-unit one: the density scales with
@@ -523,16 +532,32 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       colours[index * 3 + 2] = colour.b;
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    geometry.setAttribute('aColour', new THREE.BufferAttribute(colours, 3));
+    // The tile each vertex paints with, as an attribute: the ground's detail texture is chosen per pixel from it.
+    const tileIndex = new Float32Array(position.count);
+    const DETAIL_BY_GID = { 1: 0, 2: 0, 3: 1, 4: 2, 5: 2, 6: 1, 7: 3, 8: 2, 9: 4, 10: 5 };
+    for (let index = 0; index < position.count; index += 1) {
+      const ix = index % stride;
+      const iy = Math.floor(index / stride);
+      tileIndex[index] = DETAIL_BY_GID[tileGidAt(ix / resolution, iy / resolution)] ?? 0;
+    }
+    geometry.setAttribute('aTile', new THREE.BufferAttribute(tileIndex, 1));
     geometry.computeVertexNormals();
-    terrain = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 }));
+    groundAtlas = groundAtlas ?? makeGroundAtlas();
+    terrain = new THREE.Mesh(geometry, createGroundMaterial(groundAtlas));
     terrain.name = 'ground';
     ground.add(terrain);
     pickTargets.push(terrain);
 
     const seaGeometry = new THREE.PlaneGeometry(SCALE, SCALE);
     seaGeometry.rotateX(-Math.PI / 2);
-    water = new THREE.Mesh(seaGeometry, new THREE.MeshStandardMaterial({
-      color: 0x1d5c86, transparent: true, opacity: 0.55, roughness: 0.25, metalness: 0.3,
+    // The height grid as a texture, so the sea knows how deep it is at every point and paints a shore.
+    const heightTexture = new THREE.DataTexture(heights, resolution + 1, resolution + 1, THREE.RedFormat, THREE.FloatType);
+    heightTexture.magFilter = THREE.LinearFilter;
+    heightTexture.minFilter = THREE.LinearFilter;
+    heightTexture.needsUpdate = true;
+    water = new THREE.Mesh(seaGeometry, createWaterMaterial({
+      heightTexture, relief, seaLevel, span: SCALE,
     }));
     water.position.y = 0;
     water.name = 'sea';
@@ -546,68 +571,21 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   }
 
   /**
-   * Trees and rocks on the authored ground — the `foliage` list the golden source carries, drawn as three instanced
-   * meshes so a wood costs three draw calls however many trunks stand in it.
-   *
-   * A tree is a trunk and a crown; the crown is what you see from the town shot, so the two meshes share one matrix
-   * list. A rock is a lump of ice-age granite, grey, scattered on the high ground by the same plan.
+   * Trees and rocks on the authored ground — the golden source's own \`foliage\` list, drawn by \`surface-art.js\` as
+   * instanced trunks, crowns, bushes and boulders: three draw calls for a wood, whatever stands in it.
    */
   function addFoliage(relief) {
     const list = worldGround.foliage ?? [];
-    const trees = list.filter((spot) => spot.kind === 'tree');
-    const rocks = list.filter((spot) => spot.kind !== 'tree');
-    if (!trees.length && !rocks.length) return;
+    if (!list.length) return;
     const stride = worldGround.resolution + 1;
     const sampleAt = (u, v) => {
       const ix = Math.min(stride - 1, Math.max(0, Math.round(u * (stride - 1))));
       const iz = Math.min(stride - 1, Math.max(0, Math.round(v * (stride - 1))));
-      return worldGround.heights[iz * stride + ix] ?? worldGround.seaLevel;
+      const height = worldGround.heights[iz * stride + ix] ?? worldGround.seaLevel;
+      return height <= worldGround.seaLevel ? 0 : (height - worldGround.seaLevel) * relief;
     };
-    const dummy = new THREE.Object3D();
-    // A tree is a fifth of a capital across and a rock a tenth: on a sixty-million-unit world anything smaller is a
-    // pixel, and the owner asked for *"some foliage"* he can see.
-    const trunkSize = BASE_SIZE * 0.1;
-    const crownSize = BASE_SIZE * 0.22;
-    const rockSize = BASE_SIZE * 0.1;
-    const build = (geometry, material, spots, size, lift) => {
-      const mesh = new THREE.InstancedMesh(geometry, material, spots.length);
-      let drawn = 0;
-      for (const spot of spots) {
-        const scale = (spot.scale ?? 1) * size;
-        const height = sampleAt(spot.x, spot.z);
-        if (height <= worldGround.seaLevel) continue;
-        dummy.position.set((spot.x - 0.5) * SCALE, (height - worldGround.seaLevel) * relief + scale * lift, (spot.z - 0.5) * SCALE);
-        dummy.rotation.set(0, spot.spin ?? 0, 0);
-        dummy.scale.setScalar(scale);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(drawn, dummy.matrix);
-        drawn += 1;
-      }
-      mesh.count = drawn;
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.frustumCulled = false;
-      ground.add(mesh);
-      return mesh;
-    };
-    if (trees.length) {
-      build(
-        new THREE.CylinderGeometry(0.28, 0.42, 2.2, 5),
-        new THREE.MeshStandardMaterial({ color: 0x4a3a28, roughness: 0.9 }),
-        trees, trunkSize, 1.1,
-      );
-      build(
-        new THREE.ConeGeometry(1.5, 4.2, 7),
-        new THREE.MeshStandardMaterial({ color: 0x2f5b33, roughness: 0.85 }),
-        trees, crownSize, 3.4,
-      );
-    }
-    if (rocks.length) {
-      build(
-        new THREE.IcosahedronGeometry(1.2, 0),
-        new THREE.MeshStandardMaterial({ color: 0x6c7076, roughness: 0.95 }),
-        rocks, rockSize, 0.7,
-      );
-    }
+    const scatter = buildScatter({ foliage: list, span: SCALE, capital: BASE_SIZE, sampleHeight: sampleAt });
+    ground.add(scatter);
   }
 
   /**
@@ -1217,7 +1195,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     const delta = Math.min(0.1, clock.getDelta());
     if (open) {
       controls.update();
-      if (water) water.material.opacity = 0.66 + Math.sin(clock.elapsedTime * 0.7) * 0.05;
+      // The sea's own clock: the wave shader reads `uTime`, and the swell is what makes water water.
+      if (water?.material?.uniforms?.uTime) water.material.uniforms.uTime.value = clock.elapsedTime;
+      else if (water) water.material.opacity = 0.66 + Math.sin(clock.elapsedTime * 0.7) * 0.05;
       orbitSky(delta);
       stepShots(delta);
       renderer.render(scene, camera);
