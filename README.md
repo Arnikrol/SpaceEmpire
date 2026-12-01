@@ -10,7 +10,7 @@ library on the server and a CDN-pinned three.js in the page.
 ```
 npm start            http://localhost:8080
 npm run host         the game plus a public tunnel, so a friend on another network can join
-npm test             the rules, the battles, the models and the HTTP surface (87 tests,
+npm test             the rules, the battles, the models and the HTTP surface (182 tests,
                      twenty of them real AI-vs-AI matches played to a decision)
 npm run play         a scripted captain that plays a whole match and can win it
 npm run models:check are the Sketchfab links in public/models/catalogue.json still alive?
@@ -25,7 +25,8 @@ Requires Node 22 or newer and a browser with WebGL2.
    the same seed gives the same map.
 3. Each turn: click a star to select it, queue what you want built there, pick a fleet and
    a destination star to fly it (the route prices itself), send the miner and transport out
-   to a belt, decide whether to advance an era, then **End turn**.
+   to a belt, decide whether to advance an era, then **End turn**. Every hull, every colony
+   and the empire has a limited pool of actions for the turn, so the sheet is a choice.
 4. The turn resolves when every human seat has ended theirs — the map moves once, at once,
    which is what makes it a turn-based game and not a race.
 5. **Copy invite** hands out a link with the room code. Its note says plainly whether that
@@ -42,7 +43,27 @@ Requires Node 22 or newer and a browser with WebGL2.
 | Movement | Fleets fly their route one leg a turn — a sublight hop priced by distance, or a relay jump between gates — and are drawn between the stars while they are under way. |
 | Contact | Where two flags meet, the fight is played by hand on a 3D battle map — it must be finished before the next turn. |
 | Rivals | Every non-human seat grows, expands and raids by the same rules. |
-| Turn ends | The turn counter moves, queues clear, and the next order sheet opens. |
+| Turn ends | The turn counter moves, every action pool refills, queues clear, and the next order sheet opens. |
+
+### Actions: one pool per resource
+
+A turn is not unlimited work. Every acting resource keeps **one pool of action points for
+the turn**, and every order it takes is paid from that same pool — movement and skills
+share a hull's points, a build and a cancellation share a colony's, an era advance and a
+refit share the empire's:
+
+| Pool | Holds | Pays for |
+| --- | --- | --- |
+| Each hull | 2 | A course to a star (1 point from every hull of the fleet), a sector course (1 from every hull), landing a colony (1 from the colony ship). A fleet is given one course a turn. |
+| Each colony | 1 | Laying down a build, or cancelling a queued one. |
+| The empire | 1 | Advancing an era, or buying one refit. |
+
+An order whose pool is already spent is left off the sheet and named on the console. The
+pools are spent as the sheet is written and **refill only when the turn ends** — and a turn
+resolves when every living human seat has ended theirs, so no captain gets a second turn's
+actions before the others have finished. The console prints what is left in each pool: a
+hull's actions on its card, a colony's in the base card, and all three at the head of the
+order sheet.
 
 ### Metals, yards and the class ladder
 
@@ -123,7 +144,12 @@ twenty more), so the capital is a place inside a country rather than the whole o
 **downloaded terrain per planet type** (`models/terrains/*.glb`, nine files with variants — a world
 picks by its own id) with a seeded height field as the floor when there is no file. The ground is
 squashed twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs.
-`Open the planet map` sits on the **Main base** card of the inspector.
+
+**The maps are a chain, and the wheel walks it**: pull in on the star map past its near stop and the
+selected star's **sector** opens; pull in there past its stop and the **surface map** opens; pull out
+past the whole planet and the sector takes over; pull out of the sector and the **galaxy** is back. No
+button switches views any more — each view's own zoom limit is the door (a battle is not on the chain:
+a fight keeps its own way out).
 
 Everything that is the **world** is written as a multiple of `MAP_GROWTH` — a thousand now, fifty times
 twenty — so its relief, its sea plane, its grid and the camera's reach keep the same share of the map as

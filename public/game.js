@@ -11,8 +11,8 @@
  * never accepted.
  */
 import {
-  ERAS, PLANET_TYPES, SHIPS,
-  beltOf, buildOptions, canAdvance, capacityOf, eraMilestones, findPath, hasShipyard, militiaOf, miningYield, popCap,
+  ACTION_COSTS, ACTION_POINTS, ERAS, PLANET_TYPES, SHIPS,
+  beltOf, buildOptions, canAdvance, capacityOf, eraMilestones, findPath, hasShipyard, hullKey, militiaOf, miningYield, popCap,
   coursePoint, formationYaw, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
   worldRadiusOf,
 } from './empire-rules.js';
@@ -177,6 +177,7 @@ function openUnitMenu(type) {
   const tier = tierFor(state, game.seat, type);
   const stats = BATTLE_HULLS[type] ?? {};
   const science = state.seats?.[game.seat]?.stock?.science ?? 0;
+  const empireLeft = empirePoolOf().left;
   $('unit-title').innerHTML = `${ship.label} <span>· ${path.skill.label}</span>`;
   $('unit-meta').textContent = ship.desc;
   const guns = tierGuns(type, tier).map((id) => WEAPONS[id]?.label ?? id).join(' · ');
@@ -200,17 +201,23 @@ function openUnitMenu(type) {
     return `<div class="refit ${taken ? 'taken' : isNext ? 'next' : ''}">
         <div><span class="tier">STEP ${index + 1}</span><b>${step.label}</b><p>${step.desc}</p></div>
         <div>${taken ? '<span class="tier">FITTED</span>'
-      : isNext ? `<button class="primary" type="button" data-refit="${type}" ${science >= step.cost ? '' : 'disabled'}>${step.cost} science</button>`
+      : isNext ? `<button class="primary" type="button" data-refit="${type}" ${science >= step.cost && empireLeft >= ACTION_COSTS.refit.ap ? '' : 'disabled'}>${step.cost} science</button>`
         : `<span class="tier">${step.cost} science</span>`}</div>
       </div>`;
   }).join('')}</div>`;
   $('unit-menu').classList.remove('hidden');
   $('unit-body').querySelectorAll('[data-refit]').forEach((button) => {
     button.addEventListener('click', () => {
+      if (empirePoolOf().left < ACTION_COSTS.refit.ap) {
+        setHint('The empire has already acted this turn — advance or refit, not both.');
+        return;
+      }
       ui.orders.refit = [...(ui.orders.refit ?? []), { type: button.dataset.refit }];
       $('unit-menu').classList.add('hidden');
       setHint(`${SHIPS[button.dataset.refit].label}: refit queued — it is fitted when the turn resolves.`);
       render();
+      // A refit is an order like the others: it has to reach the server, or End turn never fits it.
+      sendOrders();
     });
   });
 }
@@ -238,6 +245,8 @@ function openPlanet(systemId = ui.selected) {
       canvas: $('planet-canvas'),
       container: $('planet-stage'),
       onCount: (count) => { $('planet-count').textContent = String(count); },
+      // Zooming out past the whole planet is the way back to the galaxy: the button that used to do it is gone.
+      onLeave: () => closePlanet(),
       onBase: (base) => {
         // The capital is set down once: from here the world has a spot and the menu opens on it.
         ui.planetBases = ui.planetBases ?? {};
@@ -262,8 +271,8 @@ function openPlanet(systemId = ui.selected) {
     : system.colony ? 'colony, no base' : 'no base';
   $('planet-count').textContent = '0';
   $('planet-hint').textContent = base
-    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, the wheel zooms.'
-    : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, the wheel zooms.';
+    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, the wheel zooms — pull all the way out and the galaxy takes over.'
+    : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, the wheel zooms — pull all the way out and the galaxy takes over.';
   closeBasePanel();
   buildPalette();
   map?.setLabels(false);
@@ -440,7 +449,6 @@ function toggleFullscreen() {
 $('fullscreen').addEventListener('click', toggleFullscreen);
 $('panels-toggle').addEventListener('click', () => document.body.classList.toggle('panels-away'));
 $('unit-close').addEventListener('click', () => $('unit-menu').classList.add('hidden'));
-$('planet-close').addEventListener('click', closePlanet);
 $('planet-panel-close').addEventListener('click', closeBasePanel);
 $('planet-erase').addEventListener('click', () => {
   const gone = planet?.undo();
@@ -482,6 +490,29 @@ function hostNet() {
 
 /* -------------------------------------------------------------------- actions -- */
 
+/**
+ * The turn's action pools, as the server last reported them: one pool per acting resource
+ * (each hull, each colony, the empire), spent by the sheet in `pending`. The console reads
+ * them to print what is left and to keep a click the server would refuse from being made.
+ */
+const poolsOf = () => game?.state?.actions ?? null;
+const hullPoolOf = (fleet, ship, index) => poolsOf()?.hulls?.[hullKey(fleet, ship, index)]
+  ?? { left: ACTION_POINTS.hull, total: ACTION_POINTS.hull };
+const colonyPoolOf = (systemId) => poolsOf()?.colonies?.[systemId]
+  ?? { left: ACTION_POINTS.colony, total: ACTION_POINTS.colony };
+const empirePoolOf = () => poolsOf()?.empire ?? { left: ACTION_POINTS.empire, total: ACTION_POINTS.empire };
+/** A fleet is given one course a turn: a star course and a sector course are both courses. */
+const courseQueued = (fleetId) => [...(ui.orders.move ?? []), ...(ui.orders.station ?? [])]
+  .some((order) => order.fleet === fleetId);
+const fleetShortOfActions = (fleet, kind = 'move') => fleet.ships
+  .some((ship, index) => hullPoolOf(fleet, ship, index).left < ACTION_COSTS[kind].ap);
+/** Was the sector course this click wrote accepted? The flight must not run on a refused order. */
+const stationAccepted = (answer, fleetId, to) => Boolean(answer?.state?.pending?.[game.seat]?.station
+  ?.some((order) => order.fleet === fleetId
+    && Math.round(order.to?.x ?? 0) === Math.round(to?.x ?? 0)
+    && Math.round(order.to?.y ?? 0) === Math.round(to?.y ?? 0)
+    && Math.round(order.to?.z ?? 0) === Math.round(to?.z ?? 0)));
+
 // Every order sheet is posted in turn: a build and an End turn can be clicked in the same
 // breath, and the end-turn must wait for the sheet it is ending on to reach the server.
 let orderSend = Promise.resolve();
@@ -493,8 +524,11 @@ function sendOrders() {
       game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
       ui.orders = syncOrders(answer.state, session.seat);
       render();
+      if (answer.refused?.length) note(answer.refused[0], 'warn');
+      return answer;
     } catch (error) {
       note(error.message, 'warn');
+      return null;
     }
   });
   return orderSend;
@@ -504,12 +538,21 @@ function queueBuild(kind, key) {
   if (!ui.selected || !game) return;
   const system = systemOf(game.state, ui.selected);
   if (!system || system.owner !== game.seat) return;
+  if (colonyPoolOf(system.id).left < ACTION_COSTS.build.ap) {
+    note(`${system.name} has already acted this turn — one colony action a turn.`, 'warn');
+    return;
+  }
   ui.orders.build.push({ system: system.id, kind, key });
   sendOrders();
 }
 
 function cancelBuild(index) {
   if (!ui.selected) return;
+  const system = systemOf(game?.state, ui.selected);
+  if (colonyPoolOf(ui.selected).left < ACTION_COSTS.cancel.ap) {
+    note(`${system?.name ?? 'This colony'} has already acted this turn — one colony action a turn.`, 'warn');
+    return;
+  }
   ui.orders.cancel.push({ system: ui.selected, index });
   sendOrders();
 }
@@ -522,13 +565,33 @@ function queueMove() {
     note('That fleet is already there.', 'warn');
     return;
   }
+  if (courseQueued(fleet.id)) {
+    note('That fleet already has a course this turn.', 'warn');
+    return;
+  }
+  if (fleetShortOfActions(fleet, 'move')) {
+    note('A hull in that fleet has no action left this turn.', 'warn');
+    return;
+  }
   ui.orders.move.push({ fleet: fleet.id, to: ui.selected });
   sendOrders();
 }
 
 function queueColonize() {
   if (!ui.fleet) return;
-  ui.orders.colonize.push({ fleet: ui.fleet, system: game.state.fleets.find((fleet) => fleet.id === ui.fleet)?.system });
+  const fleet = game.state.fleets.find((entry) => entry.id === ui.fleet);
+  if (!fleet) return;
+  if ((ui.orders.colonize ?? []).some((order) => order.fleet === fleet.id)) {
+    note('That colony ship is already landing this turn.', 'warn');
+    return;
+  }
+  const index = fleet.ships.findIndex((ship) => SHIPS[ship.type]?.colonizer);
+  if (index < 0) return;
+  if (hullPoolOf(fleet, fleet.ships[index], index).left < ACTION_COSTS.colonize.ap) {
+    note('That colony ship has no action left this turn.', 'warn');
+    return;
+  }
+  ui.orders.colonize.push({ fleet: fleet.id, system: fleet.system });
   sendOrders();
 }
 
@@ -536,6 +599,10 @@ function queueAdvance() {
   const check = canAdvance(game.state, game.seat);
   if (!check.ok) {
     note(check.why, 'warn');
+    return;
+  }
+  if (empirePoolOf().left < ACTION_COSTS.advance.ap) {
+    note('The empire has already acted this turn — advance or refit, not both.', 'warn');
     return;
   }
   ui.orders.advance = true;
@@ -592,6 +659,19 @@ function ensureBattleView() {
     onCourse: onBattleCourse,
     onCoursePoint: onSectorCourse,
     onFlight: renderFlightStrip,
+    // The sector is the middle stop on a chain of maps (2026-12-01: *"galaxy scrolls into sector from sector
+    // into surface map"*): pulling in past its near stop opens the world, pulling out past its far stop returns
+    // to the galaxy. A fight is not on that chain — it keeps its own way out.
+    onZoomIn: () => {
+      if (!ui.sector || game?.state?.battle || planet?.isOpen) return;
+      openPlanet(ui.selected);
+    },
+    onZoomOut: () => {
+      if (!ui.sector || game?.state?.battle) return;
+      ui.sector = false;
+      ui.sectorHint = false;
+      render();
+    },
   });
   // The target bracket is a DOM overlay, so it is placed from the same frame the hulls move on.
   battleView.onFrame(updateTargetMarker);
@@ -803,7 +883,10 @@ function courseVerdict(point) {
     floor,
   );
   const problem = stationProblem(game.state, game.seat, { fleet: fleet.id, to: held });
-  return { fleet, to: held, ok: !problem, reason: problem };
+  const why = problem
+    ?? (courseQueued(fleet.id) ? 'That fleet already has a course this turn.' : null)
+    ?? (fleetShortOfActions(fleet, 'station') ? 'A hull in that fleet has no action left this turn.' : null);
+  return { fleet, to: held, ok: !why, reason: why };
 }
 
 /** A sector's terrain is a pure function of its system, so it is built once and read by everyone. */
@@ -895,7 +978,12 @@ async function onBattleGround(point) {
     render();
     // The course has to reach the server, or End turn flies nothing. `sendOrders` refuses while
     // the console is busy, so the flight takes the lock only after the order is on the wire.
-    await sendOrders();
+    const answer = await sendOrders();
+    if (!stationAccepted(answer, fleet.id, to)) {
+      setHint(answer?.refused?.[0] ?? 'The course was refused.');
+      render();
+      return;
+    }
     ui.busy = true;
     try {
       // The dots stay for the whole flight, so the hulls are always seen on the line they were
@@ -1479,7 +1567,7 @@ function renderBattle() {
     // The standing instruction is teaching, not feedback: it goes up once when the sector opens
     // and never again, or every "Course laid" the captain earns would be wiped by the next paint.
     if (!ui.sectorHint) {
-      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, or drag a box over several (hold Shift once hulls are marked), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Close returns to the galaxy.');
+      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, or drag a box over several (hold Shift once hulls are marked), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Zoom in on the world to open its surface; pull all the way out to return to the galaxy.');
       ui.sectorHint = true;
     }
     return;
@@ -1890,14 +1978,21 @@ window.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       const { fleet, point: aimed3d } = aimedPoint();
       const point = aimed3d;
-      const problem = !fleet ? 'Pick a fleet in the panel first.' : stationProblem(game.state, game.seat, { fleet: fleet.id, to: point });
+      const problem = !fleet ? 'Pick a fleet in the panel first.'
+        : stationProblem(game.state, game.seat, { fleet: fleet.id, to: point })
+        ?? (courseQueued(fleet.id) ? 'That fleet already has a course this turn.' : null)
+        ?? (fleetShortOfActions(fleet, 'station') ? 'A hull in that fleet has no action left this turn.' : null);
       if (problem) { setHint(problem); return; }
       ui.orders.station = [...(ui.orders.station ?? []), { fleet: fleet.id, to: point }];
       const turns = stationTurns(fleet.station, point);
       render();
       // Enter flies the course the director drew: the same flight and the same quiet turns a
       // click takes, so steering with the arrows never teleports either.
-      sendOrders().then(async () => {
+      sendOrders().then(async (answer) => {
+        if (!stationAccepted(answer, fleet.id, point)) {
+          setHint(answer?.refused?.[0] ?? 'The course was refused.');
+          return;
+        }
         ui.busy = true;
         try {
           battleView?.showCourse({ fleet: fleet.id, to: point, ok: true, locked: true });
@@ -2045,7 +2140,7 @@ const otherHumansWaiting = (state) => state.seats.some((seat) => seat.human && s
  * refit path. One row per hull, because the owner asked for **every hull's life on screen** and its
  * own menu (2026-12-01: *"we see each ship's life and can give it orders in a nested menu"*).
  */
-function hullRow(ship, { tier = 0, chosen = false } = {}) {
+function hullRow(ship, { tier = 0, chosen = false, ap = null } = {}) {
   const type = SHIPS[ship.type] ?? { label: ship.type, hull: ship.maxHp ?? ship.hp ?? 1 };
   const max = ship.maxHp ?? type.hull ?? 1;
   const left = Math.max(0, Math.round(ship.hp ?? max));
@@ -2054,6 +2149,7 @@ function hullRow(ship, { tier = 0, chosen = false } = {}) {
   const bits = [`${left}/${max} hull`];
   if (hold) bits.push(`${Math.round(ship.cargo ?? 0)}/${hold} ore`);
   if (tier) bits.push(`Mk ${tier + 1}`);
+  if (ap) bits.push(`${ap.left}/${ap.total} actions`);
   if (ship.type === 'colony') bits.push('founds a main base');
   return `<button class="hull${chosen ? ' chosen' : ''}${left <= 0 ? ' wreck' : ''}" type="button" data-hull="${ship.id ?? ''}">
     <span class="hull-name">${type.label}</span>
@@ -2072,12 +2168,16 @@ function hullRow(ship, { tier = 0, chosen = false } = {}) {
  * The base's menu: its yard, what it can build, and the era it opens. One builder with two homes —
  * the inspector's World card, and the panel the planet map opens when the captain clicks the capital.
  */
-function baseCard(system, { planetButton = false } = {}) {
+function baseCard(system) {
   const state = game.state;
   const check = canAdvance(state, game.seat);
+  const colony = colonyPoolOf(system.id);
+  const empire = empirePoolOf();
+  const sealed = Boolean(state.ready?.[game.seat]) || state.winner !== null;
   const card = document.createElement('div');
   card.className = 'base-card';
-  card.innerHTML = `<h3>Main base</h3><p class="note">${check.ok ? `Ready for ${check.next.name}.` : (check.why ?? '')}</p><h4>Yard queue</h4>`;
+  card.innerHTML = `<h3>Main base</h3><p class="note">${check.ok ? `Ready for ${check.next.name}.` : (check.why ?? '')}</p>`
+    + `<h4>Yard queue · ${colony.left}/${colony.total} colony action${colony.total === 1 ? '' : 's'}</h4>`;
   const queue = document.createElement('ol');
   queue.className = 'queue';
   if (!system.colony.queue.length) queue.innerHTML = '<li class="dim"><b>empty</b></li>';
@@ -2089,6 +2189,10 @@ function baseCard(system, { planetButton = false } = {}) {
     const cancel = document.createElement('button');
     cancel.className = 'tiny ghost';
     cancel.textContent = '✕';
+    cancel.disabled = sealed || colony.left < ACTION_COSTS.cancel.ap;
+    cancel.title = colony.left < ACTION_COSTS.cancel.ap
+      ? 'This colony has already acted this turn.'
+      : 'Cancel this item — it spends the colony’s action.';
     cancel.addEventListener('click', () => cancelBuild(index));
     li.append(cancel);
     queue.append(li);
@@ -2099,6 +2203,10 @@ function baseCard(system, { planetButton = false } = {}) {
   for (const option of buildOptions(state, game.seat, system.id)) {
     const button = document.createElement('button');
     button.innerHTML = `<span>${option.label}<small>${option.desc}${option.ore ? ` · ${option.ore} ore` : ''}</small></span><b>${option.cost}</b>`;
+    button.disabled = sealed || colony.left < ACTION_COSTS.build.ap;
+    button.title = colony.left < ACTION_COSTS.build.ap
+      ? 'This colony has already acted this turn.'
+      : 'Lay it down — it spends the colony’s action.';
     button.addEventListener('click', () => queueBuild(option.kind, option.key));
     build.append(button);
   }
@@ -2108,17 +2216,13 @@ function baseCard(system, { planetButton = false } = {}) {
   const advance = document.createElement('button');
   advance.className = 'primary';
   advance.textContent = check.ok ? `Advance to ${check.next.name}` : `Era ${ERAS[seatOf(state, game.seat).era].name}`;
-  advance.disabled = !check.ok || Boolean(state.ready?.[game.seat]) || state.winner !== null;
-  advance.title = check.ok ? `Spend ${check.next.cost} science.` : (check.why ?? '');
+  advance.disabled = !check.ok || sealed || empire.left < ACTION_COSTS.advance.ap;
+  advance.title = !check.ok ? (check.why ?? '')
+    : empire.left < ACTION_COSTS.advance.ap
+      ? 'The empire has already acted this turn — advance or refit, not both.'
+      : `Spend ${check.next.cost} science and the empire’s action.`;
   advance.addEventListener('click', queueAdvance);
   actions.append(advance);
-  if (planetButton) {
-    const look = document.createElement('button');
-    look.className = 'ghost';
-    look.textContent = 'Open the planet map';
-    look.addEventListener('click', () => openPlanet(system.id));
-    actions.append(look);
-  }
   card.append(actions);
   return card;
 }
@@ -2163,6 +2267,7 @@ function renderInspector() {
         rows.push({
           ship: { id, type: ship.type, hp: ship.hp, maxHp: SHIPS[ship.type]?.hull ?? ship.hp, cargo: ship.cargo },
           tier: tierFor(state, game.seat, ship.type),
+          ap: hullPoolOf(fleet, ship, index),
           isMarked: marked.has(id),
           pick: () => {
             ui.fleet = fleet.id;
@@ -2182,7 +2287,7 @@ function renderInspector() {
     sub.textContent = swarm > 1
       ? 'A swarm: every order below is given to all of them.'
       : 'Click a hull for its card, or drag a box over several.';
-    for (const row of rows) hulls.insertAdjacentHTML('beforeend', hullRow(row.ship, { tier: row.tier, chosen: row.isMarked }));
+    for (const row of rows) hulls.insertAdjacentHTML('beforeend', hullRow(row.ship, { tier: row.tier, chosen: row.isMarked, ap: row.ap }));
     hulls.querySelectorAll('[data-hull]').forEach((button, index) => {
       if (rows[index]) button.addEventListener('click', rows[index].pick);
     });
@@ -2196,24 +2301,37 @@ function renderInspector() {
     const box = document.createElement('div');
     box.className = 'hull-orders';
     const here = systemOf(state, fleet.system);
-    const canLand = fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer)
+    const landIndex = fleet.ships.findIndex((ship) => SHIPS[ship.type]?.colonizer);
+    const landing = landIndex >= 0
+      && (ui.orders.colonize ?? []).some((order) => order.fleet === fleet.id);
+    const canLand = landIndex >= 0
       && here?.owner === null
       && PLANET_TYPES[here?.type]?.habit;
     if (canLand) {
       const land = document.createElement('button');
       land.className = 'primary';
       land.textContent = 'Land here — found the main base';
-      land.title = 'The colony ship is spent; the main base is founded on this world.';
+      land.disabled = landing || hullPoolOf(fleet, fleet.ships[landIndex], landIndex).left < ACTION_COSTS.colonize.ap;
+      land.title = landing
+        ? 'That colony ship is already landing this turn.'
+        : `The colony ship is spent and spends ${ACTION_COSTS.colonize.ap} of its actions.`;
       land.addEventListener('click', () => { ui.fleet = fleet.id; queueColonize(); });
       box.append(land);
     }
     const path = ui.selected ? findPath(state, fleet.system, ui.selected) : null;
+    const course = courseQueued(fleet.id);
+    const short = fleetShortOfActions(fleet, 'move');
     const move = document.createElement('button');
     move.className = 'primary';
     move.textContent = path && ui.selected !== fleet.system
       ? `Fly to ${systemOf(state, ui.selected)?.name} (${path.cost} turn${path.cost === 1 ? '' : 's'}${path.relay ? ' · relay' : ''})`
       : 'Pick a target star on the map';
-    move.disabled = !path || ui.selected === fleet.system || Boolean(fleet.move);
+    move.disabled = !path || ui.selected === fleet.system || Boolean(fleet.move) || course || short;
+    move.title = course
+      ? 'That fleet already has a course this turn.'
+      : short
+        ? 'A hull in that fleet has no action left this turn.'
+        : `Every hull spends ${ACTION_COSTS.move.ap} of its actions to fly.`;
     move.addEventListener('click', queueMove);
     box.append(move);
     // Each class's own menu: what it is for, and the three refits it can still take.
@@ -2254,7 +2372,7 @@ function renderInspector() {
     : '<span class="dim">no colony</span>'}</div>`;
 
   if (mine && base) {
-    world.append(baseCard(system, { planetButton: true }));
+    world.append(baseCard(system));
   } else {
     const note = document.createElement('p');
     note.className = 'note';
@@ -2264,26 +2382,56 @@ function renderInspector() {
         ? 'Unclaimed: land a colony ship here to found a main base.'
         : 'Hostile: bring more attack than its militia plus any fleet in orbit.';
     world.append(note);
-    const look = document.createElement('button');
-    look.className = 'ghost';
-    look.textContent = 'Open the planet map';
-    look.addEventListener('click', () => openPlanet(system.id));
-    world.append(look);
   }
 }
 
 function renderOrders() {
   const box = $('orders');
   const pending = game.state.pending?.[game.seat] ?? ui.orders;
+  const actions = game.state.actions;
+  const pools = [];
+  if (actions) {
+    const sum = (poolsOfKind) => Object.values(poolsOfKind ?? {})
+      .reduce((total, pool) => ({ left: total.left + pool.left, total: total.total + pool.total }), { left: 0, total: 0 });
+    const hull = sum(actions.hulls);
+    const colony = sum(actions.colonies);
+    const empire = actions.empire ?? { left: ACTION_POINTS.empire, total: ACTION_POINTS.empire };
+    const row = (label, pool) => `<div class="pool${pool.left < 1 ? ' spent' : ''}">`
+      + `<span>${label}</span><b>${pool.left} / ${pool.total}</b>`
+      + `<i><em style="width:${pool.total ? Math.round((pool.left / pool.total) * 100) : 0}%"></em></i></div>`;
+    pools.push(`<div class="pools" title="One pool per resource: every hull, every colony and the empire acts from its own pool, and every order draws on it.">`
+      + `${row('Hull actions', hull)}${row('Colony actions', colony)}${row('Empire action', empire)}</div>`);
+  }
+  // Each row can be taken back before the turn ends: the pools are spent by the sheet, so a
+  // wrong click must be undoable without spending the turn on it.
   const rows = [];
-  for (const build of pending.build ?? []) rows.push(`${systemOf(game.state, build.system)?.name}: build <b>${build.label}</b>${build.ore ? ` · ${build.ore} ore` : ''}`);
-  for (const cancel of pending.cancel ?? []) rows.push(`${systemOf(game.state, cancel.system)?.name}: cancel #${cancel.index + 1}`);
+  const row = (label, undo) => rows.push({ label, undo });
+  for (const build of pending.build ?? []) {
+    row(`${systemOf(game.state, build.system)?.name}: build <b>${build.label}</b>${build.ore ? ` · ${build.ore} ore` : ''}`, () => {
+      const index = (ui.orders.build ?? []).findIndex((item) => item.system === build.system && item.kind === build.kind && item.key === build.key);
+      if (index >= 0) ui.orders.build.splice(index, 1);
+    });
+  }
+  for (const cancel of pending.cancel ?? []) {
+    row(`${systemOf(game.state, cancel.system)?.name}: cancel #${cancel.index + 1}`, () => {
+      const index = (ui.orders.cancel ?? []).findIndex((item) => item.system === cancel.system && item.index === cancel.index);
+      if (index >= 0) ui.orders.cancel.splice(index, 1);
+    });
+  }
   for (const move of pending.move ?? []) {
     const fleet = game.state.fleets.find((entry) => entry.id === move.fleet);
-    rows.push(`fleet at <b>${systemOf(game.state, fleet?.system)?.name ?? '?'}</b> → <b>${systemOf(game.state, move.to)?.name}</b>`
-      + `${move.relay ? ' · relay' : ''}`);
+    row(`fleet at <b>${systemOf(game.state, fleet?.system)?.name ?? '?'}</b> → <b>${systemOf(game.state, move.to)?.name}</b>`
+      + `${move.relay ? ' · relay' : ''}`, () => {
+      const index = (ui.orders.move ?? []).findIndex((item) => item.fleet === move.fleet && item.to === move.to);
+      if (index >= 0) ui.orders.move.splice(index, 1);
+    });
   }
-  for (const colony of pending.colonize ?? []) rows.push(`settle <b>${systemOf(game.state, colony.system)?.name ?? '?'}</b>`);
+  for (const colony of pending.colonize ?? []) {
+    row(`settle <b>${systemOf(game.state, colony.system)?.name ?? '?'}</b>`, () => {
+      const index = (ui.orders.colonize ?? []).findIndex((item) => item.fleet === colony.fleet);
+      if (index >= 0) ui.orders.colonize.splice(index, 1);
+    });
+  }
   // A course flown inside a sector: the server's sheet and the click just made, so the panel
   // answers the click instead of insisting nothing is queued.
   const flown = pending.station ?? [];
@@ -2294,10 +2442,41 @@ function renderOrders() {
   for (const order of [...flown, ...fresh]) {
     const fleet = game.state.fleets.find((entry) => entry.id === order.fleet);
     const at = systemOf(game.state, fleet?.system)?.name ?? '?';
-    rows.push(`fleet at <b>${at}</b>: fly to <b>${Math.round(order.to?.x ?? 0)}, ${Math.round(order.to?.y ?? 0)}, ${Math.round(order.to?.z ?? 0)}</b>`);
+    row(`fleet at <b>${at}</b>: fly to <b>${Math.round(order.to?.x ?? 0)}, ${Math.round(order.to?.y ?? 0)}, ${Math.round(order.to?.z ?? 0)}</b>`, () => {
+      const index = (ui.orders.station ?? []).findIndex((item) => item.fleet === order.fleet
+        && Math.round(item.to?.x ?? 0) === Math.round(order.to?.x ?? 0)
+        && Math.round(item.to?.y ?? 0) === Math.round(order.to?.y ?? 0)
+        && Math.round(item.to?.z ?? 0) === Math.round(order.to?.z ?? 0));
+      if (index >= 0) ui.orders.station.splice(index, 1);
+    });
   }
-  if (pending.advance) rows.push('<b>advance the era</b>');
-  box.innerHTML = rows.length ? rows.map((row) => `<div>• ${row}</div>`).join('') : '<div class="note">Nothing queued — the turn will pass quietly.</div>';
+  if (pending.advance) row('<b>advance the era</b>', () => { ui.orders.advance = false; });
+  for (const refit of pending.refit ?? []) {
+    row(`refit <b>${SHIPS[refit.type]?.label ?? refit.type}</b> · ${refit.cost} science`, () => {
+      const index = (ui.orders.refit ?? []).findIndex((item) => item.type === refit.type);
+      if (index >= 0) ui.orders.refit.splice(index, 1);
+    });
+  }
+  box.innerHTML = pools.join('');
+  if (!rows.length) {
+    box.insertAdjacentHTML('beforeend', '<div class="note">Nothing queued — the turn will pass quietly.</div>');
+    return;
+  }
+  for (const entry of rows) {
+    const line = document.createElement('div');
+    line.className = 'order-row';
+    line.innerHTML = `• ${entry.label}`;
+    const undo = document.createElement('button');
+    undo.className = 'tiny ghost';
+    undo.textContent = '✕';
+    undo.title = 'Take this order back — the pool it spent is free again.';
+    undo.addEventListener('click', () => {
+      entry.undo();
+      sendOrders();
+    });
+    line.append(undo);
+    box.append(line);
+  }
 }
 
 function renderLog() {
@@ -2323,6 +2502,19 @@ function boot() {
   map = createStarMap({
     canvas: $('map'),
     container: $('viewport'),
+    // Zooming in past the star map's near stop drops into the selected star's sector, the next map in the chain
+    // the owner asked for (2026-12-01: *"galaxy scrolls into sector from sector into surface map"*).
+    onZoomIn: () => {
+      if (planet?.isOpen || ui.sector || game?.state?.battle) return;
+      if (!ui.selected) {
+        setHint('Zoom out or click a star, then zoom in on it to open its sector.');
+        return;
+      }
+      ui.sector = true;
+      ui.sectorHint = false;
+      battleView?.resetLift();
+      render();
+    },
     onPick: (systemId) => {
       // With a fleet in hand, a click on a star is that fleet's destination — the route is
       // drawn across the galaxy and the move button prices it. Without one, the click opens

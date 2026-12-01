@@ -170,7 +170,7 @@ function groundColour(height, slope, out) {
   return out.copy(COLORS.snow);
 }
 
-export function createPlanetView({ canvas, container, onCount = null, onBase = null, onBaseClick = null, onGround = null } = {}) {
+export function createPlanetView({ canvas, container, onCount = null, onBase = null, onBaseClick = null, onGround = null, onLeave = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, logarithmicDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x060a12, 1);
@@ -208,7 +208,16 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
    * it, which is where the captain meant to look. One raycast per gesture, never per frame.
    */
   let zooming = false;
-  canvas.addEventListener('wheel', () => { zooming = true; }, { passive: true });
+  /**
+   * The far stop is a door, not a wall: the wheel that keeps pulling away once the whole planet is in frame
+   * leaves the surface and the galaxy map takes over — and on the galaxy's near stop the same wheel comes back
+   * (the owner, 2026-12-01: *"you go to galaxy map by scrolling away from the planet surface and vice versa,
+   * maximum current view is [the] breakpoint to switch to another map"*).
+   */
+  canvas.addEventListener('wheel', (event) => {
+    zooming = true;
+    if (event.deltaY > 0 && onLeave && camera.position.distanceTo(controls.target) >= controls.maxDistance - 1) onLeave();
+  }, { passive: true });
   canvas.addEventListener('pointerdown', () => { zooming = false; });
   controls.addEventListener('end', () => {
     if (!zooming) return;

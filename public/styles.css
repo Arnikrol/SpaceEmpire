@@ -434,6 +434,27 @@ input, select {
 .orders div { color: var(--dim); }
 .orders div b { color: var(--ink); font-weight: 400; }
 .orders button { justify-self: start; }
+.orders .order-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.orders .order-row button { padding: 0 4px; font-size: 10px; }
+
+/* The turn's action pools: one per acting resource — every hull, every colony, the empire —
+   and every order draws on its own pool (see ACTION_POINTS in empire-rules.js). */
+.pools { display: grid; gap: 3px; margin: 2px 0 8px; }
+.pools .pool {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 8px;
+  padding: 4px 7px;
+  border: 1px solid var(--line-soft);
+  background: #0b1526;
+  font-size: 10px;
+}
+.pools .pool span { color: var(--dim); letter-spacing: 0.05em; text-transform: uppercase; }
+.pools .pool b { color: var(--ink); font-weight: 500; }
+.pools .pool i { grid-column: 1 / -1; display: block; height: 4px; background: #16233a; }
+.pools .pool i em { display: block; height: 100%; background: var(--teal); }
+.pools .pool.spent b { color: var(--warn); }
+.pools .pool.spent i em { background: var(--warn); }
 
 /* -------------------------------------------------------------------- footer -- */
 
@@ -1182,3 +1203,5 @@ kbd {
   white-space: nowrap;
 }
 .costlabel.bad { color: #ffe4e4; background: rgba(48, 16, 16, 0.92); border-color: #8f3f3f; }
+/* A sector leaves the way it came — by the wheel — so its "Back to galaxy" button goes; a battle keeps it. */
+.battle.sector #battle-close { display: none; }

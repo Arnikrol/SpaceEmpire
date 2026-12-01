@@ -28,7 +28,7 @@ const STAR_COLOURS = {
   terran: 0x6ee7a8, ocean: 0x63b3ed, barren: 0x9aa7bb, volcanic: 0xf6ad55, ice: 0xc7e9ff, gas: 0xd6bcfa,
 };
 
-export function createStarMap({ canvas, container, onPick }) {
+export function createStarMap({ canvas, container, onPick, onZoomIn = null }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x050810, 1);
@@ -77,6 +77,17 @@ export function createStarMap({ canvas, container, onPick }) {
   controls.target.set(0, 0, 0);
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
+
+  /**
+   * The near stop is a door, not a wall: a wheel that keeps zooming in once the map has come as close as it can
+   * leaves the galaxy and opens the world under the pick (the owner, 2026-12-01: *"you go to galaxy map by
+   * scrolling away from the planet surface and vice versa, maximum current view is [the] breakpoint to switch to
+   * another map"*). The same wheel at the far stop of the planet view comes back here.
+   */
+  canvas.addEventListener('wheel', (event) => {
+    if (event.deltaY >= 0 || !onZoomIn) return;
+    if (camera.position.distanceTo(controls.target) <= controls.minDistance + 1) onZoomIn();
+  }, { passive: true });
 
   scene.add(new THREE.AmbientLight(0x8899bb, 0.9));
   const sun = new THREE.DirectionalLight(0xdfe9ff, 2.1);

@@ -137,11 +137,37 @@ test('the capital is set down once, and clicking it opens its menu', () => {
   assert.match(planet, /function baseUnder\(clientX, clientY\)/, 'the ring has a hole, so the hit test reads the ray');
   assert.match(game, /function openBasePanel\(\)/, 'the menu opens on the side');
   assert.match(game, /body\.append\(baseCard\(system\)\)/, 'and it is the same base card the inspector shows');
-  assert.match(game, /function baseCard\(system, \{ planetButton = false \} = \{\}\)/, 'one builder, two homes');
+  assert.match(game, /function baseCard\(system\) \{/, 'one builder, two homes');
   assert.match(game, /Advance to \$\{check\.next\.name\}/, 'the era advance is on that card');
   for (const id of ['planet-panel', 'planet-panel-body', 'planet-panel-close']) {
     assert.ok(html.includes(`id="${id}"`), `the base menu has ${id}`);
   }
+});
+
+test('the wheel switches maps: the far stop leaves the planet, the near stop opens one', () => {
+  const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
+  const map = readFileSync(new URL('../public/map3d.js', import.meta.url), 'utf8');
+  const battle = readFileSync(new URL('../public/battle3d.js', import.meta.url), 'utf8');
+  const game = readFileSync(new URL('../public/game.js', import.meta.url), 'utf8');
+  // The owner's chain (2026-12-01): *"galaxy scrolls into sector from sector into surface map"* — so each view's
+  // own zoom stop is the door into the next one, and the buttons that used to switch them are gone.
+  assert.match(planet, /onLeave = null/, 'the planet view reports that the wheel went past its far stop');
+  assert.match(planet, /distanceTo\(controls\.target\) >= controls\.maxDistance - 1\) onLeave\(\)/, 'and the far stop is the breakpoint');
+  assert.match(game, /onLeave: \(\) => closePlanet\(\)/, 'the game answers it by going back to the sector');
+  assert.match(map, /onZoomIn = null/, 'the star map reports its near stop');
+  assert.match(map, /distanceTo\(controls\.target\) <= controls\.minDistance \+ 1\) onZoomIn\(\)/, 'and the near stop is the breakpoint');
+  assert.match(game, /ui\.sector = true;\r?\n\s+ui\.sectorHint = false;\r?\n\s+battleView\?\.resetLift\(\);/, 'the star map zooms into the sector');
+  assert.match(battle, /onZoomIn = null, onZoomOut = null/, 'the sector reports both of its stops');
+  assert.match(battle, /distance >= controls\.maxDistance - 1\) onZoomOut\(\)/, 'its far stop leaves for the galaxy');
+  assert.match(battle, /distance <= controls\.minDistance \+ 1\) onZoomIn\(\)/, 'its near stop opens the world');
+  assert.match(battle, /if \(battle\?\.kind === 'battle'\) return;/, 'a fight is not on the chain: the wheel never leaves it');
+  assert.match(game, /onZoomIn: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle \|\| planet\?\.isOpen\) return;\r?\n\s+openPlanet\(ui\.selected\);/, 'the sector opens the surface map');
+  assert.match(game, /onZoomOut: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle\) return;\r?\n\s+ui\.sector = false;/, 'and its far stop returns to the galaxy');
+  // The buttons that used to switch the views are gone; the wheel is the way.
+  assert.doesNotMatch(html, /id="planet-close"/, 'no "Back to galaxy" button on the planet');
+  assert.doesNotMatch(game, /Open the planet map/, 'and no "Open the planet map" button');
+  const styles = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  assert.match(styles, /\.battle\.sector #battle-close \{ display: none; \}/, 'a sector hides the fight\'s way out');
 });
 
 test('the terrain workbench draws every ground the way the planet map does', () => {

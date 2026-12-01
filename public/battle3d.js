@@ -319,7 +319,7 @@ function proceduralHull(type, colour, length = 100) {
   return group;
 }
 
-export function createBattleView({ canvas, container, onPick, onGround, onMarquee, onCourse, onCoursePoint, onFlight } = {}) {
+export function createBattleView({ canvas, container, onPick, onGround, onMarquee, onCourse, onCoursePoint, onFlight, onZoomIn = null, onZoomOut = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x04070e, 1);
@@ -396,6 +396,18 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
   controls.target.set(0, 0, 0);
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
+  /**
+   * The sector's stops are doors in a chain of maps (the owner, 2026-12-01: *"galaxy scrolls into sector from
+   * sector into surface map"*): the wheel that keeps pulling in once the sector is as close as it goes opens the
+   * world, and the wheel that keeps pulling away at the far stop returns to the galaxy. A **battle** is not on
+   * that chain — a fight is left with its own button, not by accident with the wheel.
+   */
+  canvas.addEventListener('wheel', (event) => {
+    if (battle?.kind === 'battle') return;
+    const distance = camera.position.distanceTo(controls.target);
+    if (event.deltaY < 0 && onZoomIn && distance <= controls.minDistance + 1) onZoomIn();
+    else if (event.deltaY > 0 && onZoomOut && distance >= controls.maxDistance - 1) onZoomOut();
+  }, { passive: true });
   // Once the captain has touched the orbit, the camera is his: nothing reframes it behind his back.
   controls.addEventListener('start', () => { orbited = true; });
 
