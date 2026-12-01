@@ -143,18 +143,27 @@ numbers (`scale`, `yaw`, `pitch`, `lift`, `fit by`), and one authored as a wide 
 `tile z` — copies side by side, mirrored so the ground meets; saved to `models/terrain-overrides.json`
 (loopback only), and the planet map applies that table as it loads.
 
-`Maps` next to it opens **our own map editor** (`map-editor.html`, also a dev page) — laid out the
-way Tiled is, and speaking Tiled's file format. A map is a grid of cells (48 × 48 by default), each
-cell a gid into a palette of ten terrains, each terrain a colour and a step of relief; a map is a
-stack of **layers**, each with its own visibility and lock, and the tools are Tiled's: **Stamp**
-(paint, with a brush from 1 to 8), **Rect** (drag a block), **Fill** (flood the touching cells),
-**Erase**, **Pick** and **Pan**, plus undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`), zoom about the pointer,
-keyboard shortcuts (`B R G E I H`, `F` to fit, `[` `]` for the brush, `1`–`9` for tiles). It writes
-`public/models/maps/<name>.json` through `POST /api/dev/map` (loopback only), reads any of them back,
-downloads a `.tmj` that opens in **Tiled 1.12** unchanged, and imports one — the two editors are
-interchangeable, because the file is `type: "map"`, `orientation: "orthogonal"`, one tileset whose
-tiles carry `terrain`/`colour`/`height`, and one `tilelayer` per layer. `first-map.json` is the
-example that ships with it.
+`Maps` next to it opens **our own space editor** (`map-editor.html`, also a dev page, three.js like
+the game itself) — two floors of the same game in one page:
+
+- **Galaxy.** The stars a seed deals (`generateGalaxy`, the game's own rule), drawn in three
+  dimensions on the galactic plane with the relay lanes between them. A star is clicked to pick it,
+  **dragged to move it** (it slides on its own horizontal plane, the camera stays put), and named,
+  typed and sized in the panel on the right. `Save to game` writes every star's row to
+  `public/models/galaxy-overrides.json` through `POST /api/dev/galaxy` (loopback only), and the server
+  reads that table when it **deals the next match** — the rows land before the homeworlds are picked and
+  the lanes laid, so the galaxy arranged here is the galaxy played. A match already under way keeps the
+  galaxy it was dealt. `Reset to seed` forgets the hand edits.
+- **Surface.** The picked star's own ground, loaded from the manifest by planet kind and fitted by the
+  planet map's own `fitTerrain` (with its overrides), with the tile map **painted straight onto the
+  relief**: a 48 × 48 grid of quads, each laid on the highest ground it covers, so paint climbs the
+  ridges with the terrain. A map is a stack of **layers** (visibility, lock, painted-cell count) and the
+  tools are Tiled's: **Stamp** with a brush from 1 to 8, **Rect**, **Fill**, **Erase**, **Pick**,
+  **Pan**, plus undo/redo and the usual keys (`B R F E I H`, `[` `]`, `1`–`9`, `Ctrl+Z`, `Ctrl+G`). It
+  writes `public/models/maps/<system>-surface.json` through `POST /api/dev/map`, reads one back, and
+  downloads a `.tmj` — the file is Tiled's own (`type: "map"`, `orientation: "orthogonal"`, one tileset
+  whose tiles carry `terrain`/`colour`/`height`, one `tilelayer` per layer), so it opens in **Tiled
+  1.12** unchanged and a map made in Tiled imports here.
 
 ### Sectors and battles
 

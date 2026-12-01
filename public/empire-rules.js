@@ -203,13 +203,32 @@ const gapBetween = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
  */
 export const GALAXY = Object.freeze({ radius: 1_080, minGap: 240 });
 
+/** One row of the galaxy table, applied to a dealt star: where it stands, what it is called, what it is. */
+function applyGalaxyRow(system, row, radius) {
+  if (!row || typeof row !== 'object') return system;
+  const number = (value, limit) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? Math.max(-limit, Math.min(limit, Math.round(parsed))) : null;
+  };
+  for (const axis of ['x', 'y', 'z']) {
+    const placed = number(row[axis], radius * 1.3);
+    if (placed !== null) system[axis] = placed;
+  }
+  const name = String(row.name ?? '').replace(/\s+/g, ' ').trim();
+  if (name) system.name = name.slice(0, 24);
+  if (PLANET_TYPES[row.type]) system.type = row.type;
+  const size = number(row.size, 8);
+  if (size !== null && size >= 1) system.size = size;
+  return system;
+}
+
 /**
  * A galaxy the seed owns: stars spread through a flattened ball, each with one concrete
  * world. Nothing joins them but distance — a captain may fly anywhere, and the turns a
  * hop costs are proportional to how far it is (`travelTurns`). The minimum separation
  * keeps worlds from overlapping on the map and gives the tactical arena room.
  */
-export function generateGalaxy({ seed = 1, count = 26, radius = GALAXY.radius, homes = 2 } = {}) {
+export function generateGalaxy({ seed = 1, count = 26, radius = GALAXY.radius, homes = 2, galaxy = null } = {}) {
   const rng = makeRng(seed);
   const systems = [];
   const types = Object.keys(PLANET_TYPES);
@@ -241,6 +260,13 @@ export function generateGalaxy({ seed = 1, count = 26, radius = GALAXY.radius, h
       buildings: [],
       home: null,
     });
+  }
+
+  // The map editor's own hand (`models/galaxy-overrides.json`): a star it moved or renamed is where the
+  // deal puts it, and because the rows land *before* the homeworlds and the lanes are laid, the whole
+  // galaxy stays consistent with the new positions.
+  if (galaxy && typeof galaxy === 'object') {
+    for (const system of systems) applyGalaxyRow(system, galaxy[system.id], radius);
   }
 
   // Homeworlds: the farthest-apart stars, so no captain starts inside another's reach.
@@ -324,8 +350,8 @@ function layRelays(systems, rng, count) {
 
 /* -------------------------------------------------------------------- game -- */
 
-export function newGame({ seed = 1, seats = ['Captain', 'Rival'], count = 26, human = [true] } = {}) {
-  const galaxy = generateGalaxy({ seed, count, homes: Math.max(2, Math.min(4, seats.length)) });
+export function newGame({ seed = 1, seats = ['Captain', 'Rival'], count = 26, human = [true], galaxy: table = null } = {}) {
+  const galaxy = generateGalaxy({ seed, count, homes: Math.max(2, Math.min(4, seats.length)), galaxy: table });
   const state = {
     version: 2,
     seed,
@@ -1520,3 +1546,4 @@ export function viewFor(state, seatId) {
     openEncounters: encounters?.length ?? 0,
   };
 }
+

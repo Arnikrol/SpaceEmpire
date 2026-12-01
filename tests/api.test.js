@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp } from '../lib/app.js';
 import { BATTLE } from '../public/tactical-rules.js';
+import { generateGalaxy } from '../public/empire-rules.js';
 
 /**
  * The turn API, over real HTTP on a port of its own.
@@ -419,3 +420,47 @@ test('the map editor saves a Tiled map into the game, on this machine only', asy
     rmSync(publicDir, { recursive: true, force: true });
   }
 });
+
+test('the galaxy editor moves a star, and the next deal puts it there', async () => {
+  const publicDir = mkdtempSync(path.join(tmpdir(), 'space-empire-public-'));
+  mkdirSync(path.join(publicDir, 'models'), { recursive: true });
+  const api = await start({ publicDir });
+  try {
+    const empty = await api.call('/api/dev/galaxy');
+    assert.deepEqual(empty.json, { ok: true, systems: {} }, 'nothing placed yet');
+
+    const saved = await api.call('/api/dev/galaxy', {
+      method: 'POST',
+      body: {
+        systems: {
+          s3: { x: 111, y: -21, z: -222, name: '  Renamed  ', type: 'ice', size: 4, junk: 1 },
+          s4: { x: 9_999 },
+          'not-a-star': { x: 1 },
+          s5: {},
+        },
+      },
+    });
+    assert.equal(saved.status, 200);
+    const table = JSON.parse(readFileSync(path.join(publicDir, 'models', 'galaxy-overrides.json'), 'utf8'));
+    assert.deepEqual(table.systems.s3, { x: 111, y: -21, z: -222, name: 'Renamed', type: 'ice', size: 4 }, 'checked rows only');
+    assert.equal(table.systems.s4.x, 1_400, 'a star cannot be flung out of the galaxy');
+    assert.equal(table.systems['not-a-star'], undefined, 'an id that is not a star is dropped');
+    assert.equal(table.systems.s5, undefined, 'nor is a row that says nothing');
+
+    // The deal reads the table: the same seed now puts s3 where the editor did.
+    const dealt = generateGalaxy({ seed: 7, count: 8, galaxy: table.systems });
+    const star = dealt.systems.find((system) => system.id === 's3');
+    assert.equal(star.x, 111);
+    assert.equal(star.z, -222);
+    assert.equal(star.name, 'Renamed');
+    assert.equal(star.type, 'ice');
+
+    const back = await api.call('/api/dev/galaxy');
+    assert.deepEqual(Object.keys(back.json.systems).sort(), ['s3', 's4'], 'the table reads back');
+  } finally {
+    await api.close();
+    rmSync(publicDir, { recursive: true, force: true });
+  }
+});
+
+

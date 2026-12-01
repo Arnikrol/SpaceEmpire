@@ -232,3 +232,27 @@ test('the planet map links to both dev tools', () => {
   assert.match(page, /href="map-editor\.html"/, 'and the map editor');
 });
 
+
+test('the space editor is three dimensional, on the galaxy and on the surface', () => {
+  const page = readFileSync(new URL('../public/map-editor.html', import.meta.url), 'utf8');
+  // Three.js, one camera, one orbit: both floors are drawn in three dimensions.
+  assert.match(page, /import \* as THREE from 'three'/, 'the editor is a three.js page');
+  assert.match(page, /OrbitControls/, 'with an orbit camera');
+  assert.match(page, /new THREE\.PerspectiveCamera/, 'and a perspective eye');
+  // Galaxy: the seed deals the stars, and a star is a sphere with a label and a pick ring.
+  assert.match(page, /generateGalaxy\(\{ seed: state\.seed/, 'the galaxy is the game  s own deal');
+  assert.match(page, /new THREE\.SphereGeometry/, 'a star is drawn as a sphere');
+  assert.match(page, /new THREE\.TorusGeometry/, 'the picked star wears a ring');
+  assert.match(page, /state\.drag = \{ kind: 'star', id \}/, 'a star is dragged, not typed');
+  // Surface: the ground is the planet map's own fit, and the paint is a mesh on its relief.
+  assert.match(page, /fitTerrain\(source, TERRAIN\.size, fitOptions\(/, 'the ground is fitted the way the planet map fits it');
+  assert.match(page, /function buildPaintMesh\(\)/, 'the tile map is a mesh dropped on the ground');
+  assert.match(page, /cellHeight\.push\(Math\.max\(\.\.\.corners\)/, 'a cell sits on the highest ground it covers');
+  // Two files, one per floor.
+  assert.match(page, /fetch\('\/api\/dev\/galaxy'/, 'the galaxy saves through its own endpoint');
+  assert.match(page, /fetch\('\/api\/dev\/map',/, 'and a surface through the map endpoint');
+  assert.match(page, /function serializeGalaxy\(\)/, 'every star has a row');
+  assert.match(page, /type: 'map'/, 'the surface is Tiled JSON');
+  assert.match(page, /window\.__mapEditor = \{/, 'with a probe on the console');
+});
+
