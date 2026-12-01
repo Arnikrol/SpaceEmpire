@@ -138,6 +138,12 @@ export function createGroundMaterial(atlas) {
       uSun: { value: new THREE.Vector3(0.42, 0.78, 0.46).normalize() },
       uMacro: { value: 260_000 },
       uFade: { value: 9_000_000 },
+      // A studio board, when one is loaded: its baked colour and normal maps, and the span one board covers. The
+      // board is *tiled* (and mirrored), which is what makes a 60 000 000-unit planet a grid of connectable tiles.
+      uColourMap: { value: null },
+      uNormalMap: { value: null },
+      uTileSpan: { value: 0 },
+      uTint: { value: 1 },
     },
     vertexShader: /* glsl */ `
       #include <common>
@@ -169,6 +175,10 @@ export function createGroundMaterial(atlas) {
       uniform float uMacro;
       uniform vec3 uSun;
       uniform float uFade;
+      uniform sampler2D uColourMap;
+      uniform sampler2D uNormalMap;
+      uniform float uTileSpan;
+      uniform float uTint;
       varying vec3 vColour;
       varying vec3 vNormalW;
       varying vec3 vWorld;
@@ -176,6 +186,27 @@ export function createGroundMaterial(atlas) {
       varying float vDistance;
       void main() {
         #include <logdepthbuf_fragment>
+        vec3 normal = normalize(vNormalW);
+        vec3 albedo;
+        // A macro break-up of the tiling, so a plain of one tile is not a printed sheet.
+        float macro = 1.0 + 0.1 * sin(vWorld.x * 0.0000031) * sin(vWorld.z * 0.0000027)
+                         + 0.05 * sin(vWorld.x * 0.0000119 - vWorld.z * 0.0000091);
+        if (uTileSpan > 0.0) {
+          // A studio board from procedural-terrains.com: its baked colour and normal maps are the *detail* of the
+          // ground, folded in at a fine repeat and dropped with distance — the board's grain close up, the planet's
+          // own tile colour from orbit. Its luminance modulates rather than replaces the colour, so a desert stays
+          // sand and a wood stays green while both gain stone and soil.
+          vec2 tileUV = vWorld.xz / uTileSpan;
+          vec2 mirrored = abs(fract(tileUV) * 2.0 - 1.0);
+          vec3 baked = texture2D(uColourMap, mirrored).rgb;
+          float lum = dot(baked, vec3(0.299, 0.587, 0.114));
+          float near = clamp(1.0 - vDistance / uFade, 0.0, 1.0);
+          float weight = uTint * near * near;
+          float grain = 0.5 + lum * 1.05;
+          albedo = vColour * mix(1.0, grain, weight) * macro;
+          vec3 n = texture2D(uNormalMap, mirrored).xyz * 2.0 - 1.0;
+          normal = normalize(normal + vec3(n.x, 0.0, n.y) * 0.5 * weight);
+        } else {
         // The atlas cell this vertex paints with, tiled across the world. The detail fades out with distance: a
         // 26 000-unit tile seen from orbit is moire, and the ground's own colour is what should read from up there.
         float cells = uAtlasCells.x * uAtlasCells.y;
@@ -194,11 +225,9 @@ export function createGroundMaterial(atlas) {
         float modulate = 0.62 + grain * 1.15;
         float near = clamp(1.0 - vDistance / uFade, 0.0, 1.0);
         modulate = mix(1.0, modulate, near * near);
-        // A macro break-up of the tiling, so a plain of one tile is not a printed sheet.
-        float macro = 1.0 + 0.1 * sin(vWorld.x * 0.0000031) * sin(vWorld.z * 0.0000027)
-                         + 0.05 * sin(vWorld.x * 0.0000119 - vWorld.z * 0.0000091);
-        vec3 base = vColour * modulate * macro;
-        vec3 normal = normalize(vNormalW);
+        albedo = vColour * modulate * macro;
+        }
+        vec3 base = albedo;
         float slope = 1.0 - clamp(normal.y, 0.0, 1.0);
         float lambert = clamp(dot(normal, uSun), 0.0, 1.0);
         vec3 lit = base * (0.58 + 0.62 * lambert) * (1.0 - slope * 0.16);

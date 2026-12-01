@@ -33,3 +33,9 @@ public/models/buildings/poseidon-colony-chemical-refinery.glb
 # 183 MB of generated tile grids — written by the editor, read by the game, never committed. The golden source is
 # rebuilt from the editor itself ("build the plan", then "lay it on every map").
 public/models/maps/*.json
+
+# The studio board (2026-12-03): the terrain authored in procedural-terrains.com and exported to
+# `public/models/terrains/studio/`. The GLB is 30 MB and the baked maps are another 16 MB — the binaries stay on this
+# machine, like every other model. `heightmap.json` (the 512-grid the game actually reads) is tracked.
+public/models/terrains/studio/terrain.glb
+public/models/terrains/studio/textures/

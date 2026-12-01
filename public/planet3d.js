@@ -152,6 +152,110 @@ const worldGround = { heights: null, resolution: 0, seaLevel: 0.26, tiles: null,
 /** The detail atlas, built once a session: six 256-square tiles of generated grain on one 1024-square canvas. */
 let groundAtlas = null;
 
+/**
+ * The studio board: a terrain authored in `https://procedural-terrains.com` and exported here as a height grid plus
+ * its baked colour and normal maps (`tools/studio-tile.mjs` reads the GLB). The planet repeats it as **tiles** —
+ * mirrored, so every board meets its neighbour — which is the owner's *"usable tiles we can connect for the big
+ * diverse map for each planet"*, without changing the world's scale.
+ */
+const studioBoard = { heights: null, grid: 0, low: 0, high: 1, colour: null, normal: null, load: null };
+
+
+/** Read the studio board once a session: its grid, its colour and its normal map. */
+async function loadStudioBoard() {
+  if (studioBoard.load) return studioBoard.load;
+  studioBoard.load = (async () => {
+    try {
+      const answer = await fetch('models/terrains/studio/heightmap.json').then((res) => (res.ok ? res.json() : null));
+      if (!answer?.heights) return false;
+      const grid = Number(answer.grid) || Math.round(Math.sqrt((answer.heights.length * 3) / 4));
+      const heights = decodeGoldenHeights(answer.heights);
+      if (!heights?.length) return false;
+      const loader = new THREE.TextureLoader();
+      const [colour, normal] = await Promise.all([
+        loader.loadAsync('models/terrains/studio/textures/terrain_color.png').catch(() => null),
+        loader.loadAsync('models/terrains/studio/textures/terrain_normal.png').catch(() => null),
+      ]);
+      const sorted = Array.from(heights).sort((a, b) => a - b);
+      const low = sorted[Math.floor(sorted.length * 0.02)] ?? 0;
+      const high = sorted[Math.floor(sorted.length * 0.98)] ?? 1;
+      studioBoard.low = low;
+      studioBoard.high = Math.max(low + 0.01, high);
+      studioBoard.heights = heights;
+      studioBoard.grid = grid;
+      studioBoard.colour = colour;
+      studioBoard.normal = normal;
+      if (colour) {
+        colour.wrapS = THREE.MirroredRepeatWrapping;
+        colour.wrapT = THREE.MirroredRepeatWrapping;
+        colour.colorSpace = THREE.SRGBColorSpace;
+      }
+      if (normal) {
+        normal.wrapS = THREE.MirroredRepeatWrapping;
+        normal.wrapT = THREE.MirroredRepeatWrapping;
+        normal.colorSpace = THREE.NoColorSpace;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  return studioBoard.load;
+}
+
+/**
+ * The studio board as the planet's own ground: one landscape across the whole world — the plains, the ranges, the
+ * lakes — ranked so that a quarter of it is under the water line, exactly as the golden plan is. This is the *"whole
+ * current map terrain"* imported from the studio instead of a quilt of repeats of it.
+ */
+function studioField() {
+  const grid = studioBoard.grid;
+  const source = studioBoard.heights;
+  if (!grid || !source?.length) return null;
+  const order = Array.from(source.keys()).sort((a, b) => source[a] - source[b]);
+  const heights = new Float32Array(source.length);
+  const seaLevel = worldGround.seaLevel;
+  const beachEdge = Math.min(0.9, seaLevel + 0.03);
+  order.forEach((index, rank) => {
+    const n = rank / Math.max(1, order.length - 1);
+    if (n <= seaLevel) {
+      heights[index] = (n / seaLevel) * seaLevel;
+      return;
+    }
+    if (n <= beachEdge) {
+      heights[index] = seaLevel + ((n - seaLevel) / (beachEdge - seaLevel)) * 0.012;
+      return;
+    }
+    const k = (n - beachEdge) / (1 - beachEdge);
+    heights[index] = seaLevel + 0.012 + Math.pow(k, 1.35) * (1 - seaLevel - 0.012);
+  });
+  return heights;
+}
+
+
+/** How steep the ground is at a sample of the height grid, as the rise across one sample. */
+function boardSlope(heights, stride, ix, iy, resolution) {
+  const left = heights[iy * stride + Math.max(0, ix - 1)] ?? 0;
+  const right = heights[iy * stride + Math.min(resolution, ix + 1)] ?? 0;
+  const up = heights[Math.max(0, iy - 1) * stride + ix] ?? 0;
+  const down = heights[Math.min(resolution, iy + 1) * stride + ix] ?? 0;
+  return Math.hypot(right - left, down - up) * 0.5;
+}
+/** A ground colour from height and steepness, for a board landscape: sea floor, sand, grass, dry upland, stone, snow. */
+function boardColour(sample, slope, seaLevel) {
+  if (sample <= seaLevel) return '#24405a';
+  if (sample <= seaLevel + 0.014) return '#cdbb92';
+  const land = (sample - seaLevel) / Math.max(1e-6, 1 - seaLevel);
+  if (land > 0.95) return '#eef3f6';
+  if (slope > 0.46) return land > 0.8 ? '#b6bcc0' : '#6b665f';
+  if (land < 0.05) return '#6b9350';
+  if (land < 0.26) return '#4d7a3b';
+  if (land < 0.46) return '#647a45';
+  if (land < 0.6) return '#8b8759';
+  if (land < 0.78) return '#8d8478';
+  return '#a8aaa4';
+}
+
 /** The same ten tiles the editor paints with (`TILE_PALETTE`, one-based gids), as the colours the ground takes. */
 const TILE_COLOURS = Object.freeze({
   1: '#6f8f4a', 2: '#4e7a35', 3: '#c9ae6a', 4: '#7a7d82', 5: '#55585e',
@@ -194,13 +298,21 @@ async function loadWorldGround(systemId) {
     worldGround.golden
       ? Promise.resolve({ golden: worldGround.golden })
       : fetch('api/dev/golden').then((res) => (res.ok ? res.json() : null)).catch(() => null),
+    loadStudioBoard().catch(() => false),
   ]);
   const golden = goldenAnswer?.golden ?? null;
-  if (golden?.terrain?.heights) {
+  const board = studioField();
+  if (board) {
+    worldGround.heights = board;
+    worldGround.resolution = Math.round(Math.sqrt(board.length)) - 1;
+    worldGround.seaLevel = Number(golden?.terrain?.seaLevel ?? golden?.terrain?.params?.seaLevel ?? 0.26);
+    worldGround.studio = true;
+  } else if (golden?.terrain?.heights) {
     worldGround.golden = golden;
     worldGround.heights = decodeGoldenHeights(golden.terrain.heights);
     worldGround.resolution = Number(golden.terrain.params?.resolution) || Math.round(Math.sqrt(worldGround.heights?.length ?? 0)) - 1;
     worldGround.seaLevel = Number(golden.terrain.seaLevel ?? golden.terrain.params?.seaLevel ?? golden.terrain.look?.seaLevel ?? 0.26);
+    worldGround.studio = false;
   }
   const map = mapAnswer?.map ?? mapAnswer ?? null;
   if (map?.layers?.[0]?.data?.length) {
@@ -517,13 +629,31 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     const position = geometry.attributes.position;
     const colours = new Float32Array(position.count * 3);
     const colour = new THREE.Color();
+    const field = new Float32Array(position.count);
     for (let index = 0; index < position.count; index += 1) {
-      const sample = heights[index] ?? seaLevel;
-      position.setY(index, (sample - seaLevel) * relief);
       const ix = index % stride;
       const iy = Math.floor(index / stride);
-      const gid = tileGidAt(ix / resolution, iy / resolution);
-      colour.set(TILE_COLOURS[gid] ?? TILE_COLOURS[1]);
+      const u = ix / resolution;
+      const v = iy / resolution;
+      // The plan sets the land; a studio board, where one is loaded, adds its crag on top.
+      const sample = heights[index] ?? seaLevel;
+      field[index] = sample;
+      position.setY(index, (sample - seaLevel) * relief);
+      if (worldGround.studio) {
+        colour.set(boardColour(sample, boardSlope(heights, stride, ix, iy, resolution), seaLevel));
+        // How far this sample sits from the ground around it: hollows shade, spurs catch the light.
+        const around = (heights[iy * stride + Math.max(0, ix - 2)] + heights[iy * stride + Math.min(resolution, ix + 2)]
+          + heights[Math.max(0, iy - 2) * stride + ix] + heights[Math.min(resolution, iy + 2) * stride + ix]) / 4;
+        const hollow = Math.min(1, Math.max(-1, (sample - around) * 18));
+        // A hashed wobble, so a band of one height is not a contour line.
+        let hash = Math.imul(ix * 73_856_093 ^ iy * 19_349_663, 83_492_791) >>> 0;
+        hash = (hash ^ (hash >>> 13)) >>> 0;
+        const wobble = 1 + ((hash % 1000) / 1000 - 0.5) * 0.07;
+        colour.multiplyScalar((1 + hollow * 0.16) * wobble);
+      } else {
+        const gid = tileGidAt(u, v);
+        colour.set(TILE_COLOURS[gid] ?? TILE_COLOURS[1]);
+      }
       // A touch of shading by height, so a plain still reads as ground rather than a printed sheet.
       const rise = Math.min(1, Math.max(0, (sample - seaLevel) / 0.35));
       colour.multiplyScalar(0.82 + rise * 0.28);
@@ -544,7 +674,17 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     geometry.setAttribute('aTile', new THREE.BufferAttribute(tileIndex, 1));
     geometry.computeVertexNormals();
     groundAtlas = groundAtlas ?? makeGroundAtlas();
-    terrain = new THREE.Mesh(geometry, createGroundMaterial(groundAtlas));
+    const groundMaterial = createGroundMaterial(groundAtlas);
+    if (studioBoard.colour) {
+      groundMaterial.uniforms.uColourMap.value = studioBoard.colour;
+      groundMaterial.uniforms.uNormalMap.value = studioBoard.normal ?? studioBoard.colour;
+      groundMaterial.uniforms.uTileSpan.value = SCALE;
+      groundMaterial.uniforms.uTint.value = 1.15;
+      // The fade is the *world's* size now, not the old nine-million map: the baked grain has to be visible from the
+      // town shot, and only a shot from orbit should smooth it away.
+      groundMaterial.uniforms.uFade.value = SCALE * 0.8;
+    }
+    terrain = new THREE.Mesh(geometry, groundMaterial);
     terrain.name = 'ground';
     ground.add(terrain);
     pickTargets.push(terrain);
@@ -552,7 +692,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     const seaGeometry = new THREE.PlaneGeometry(SCALE, SCALE);
     seaGeometry.rotateX(-Math.PI / 2);
     // The height grid as a texture, so the sea knows how deep it is at every point and paints a shore.
-    const heightTexture = new THREE.DataTexture(heights, resolution + 1, resolution + 1, THREE.RedFormat, THREE.FloatType);
+    const heightTexture = new THREE.DataTexture(field, resolution + 1, resolution + 1, THREE.RedFormat, THREE.FloatType);
     heightTexture.magFilter = THREE.LinearFilter;
     heightTexture.minFilter = THREE.LinearFilter;
     heightTexture.needsUpdate = true;
@@ -567,22 +707,30 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     grid = new THREE.GridHelper(SCALE, 32, 0x24384e, 0x16263a);
     grid.position.y = relief * 0.004;
     ground.add(grid);
-    addFoliage(relief);
+    addFoliage(relief, field);
   }
 
   /**
    * Trees and rocks on the authored ground — the golden source's own \`foliage\` list, drawn by \`surface-art.js\` as
    * instanced trunks, crowns, bushes and boulders: three draw calls for a wood, whatever stands in it.
    */
-  function addFoliage(relief) {
+  function addFoliage(relief, field = null) {
     const list = worldGround.foliage ?? [];
     if (!list.length) return;
+    const source = field ?? worldGround.heights;
     const stride = worldGround.resolution + 1;
     const sampleAt = (u, v) => {
       const ix = Math.min(stride - 1, Math.max(0, Math.round(u * (stride - 1))));
       const iz = Math.min(stride - 1, Math.max(0, Math.round(v * (stride - 1))));
-      const height = worldGround.heights[iz * stride + ix] ?? worldGround.seaLevel;
-      return height <= worldGround.seaLevel ? 0 : (height - worldGround.seaLevel) * relief;
+      const height = source[iz * stride + ix] ?? worldGround.seaLevel;
+      if (height <= worldGround.seaLevel) return 0;
+      if (worldGround.studio) {
+        // Only the green country grows a wood: the board's own height and steepness decide.
+        const land = (height - worldGround.seaLevel) / Math.max(1e-6, 1 - worldGround.seaLevel);
+        if (land > 0.42) return 0;
+        if (boardSlope(source, stride, ix, iz, stride - 1) > 0.2) return 0;
+      }
+      return (height - worldGround.seaLevel) * relief;
     };
     const scatter = buildScatter({ foliage: list, span: SCALE, capital: BASE_SIZE, sampleHeight: sampleAt });
     ground.add(scatter);
