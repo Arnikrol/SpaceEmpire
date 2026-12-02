@@ -469,7 +469,57 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     zooming = true;
     if (event.deltaY > 0 && onLeave && camera.position.distanceTo(controls.target) >= controls.maxDistance - 1) onLeave();
   }, { passive: true });
-  canvas.addEventListener('pointerdown', () => { zooming = false; });
+  /**
+   * The pixels-per-unit of the ground under the eye. The same arithmetic the galaxy and the sector use, so ten pixels
+   * of drag slides the same distance on the glass whichever map it is on.
+   */
+  function worldPerPixel() {
+    const distance = camera.position.distanceTo(controls.target);
+    const height = canvas.clientHeight || 1;
+    return (2 * distance * Math.tan((camera.fov * Math.PI) / 360)) / height;
+  }
+
+  /** Drag the eye and its target across the screen together — the middle button's work, as on the other two maps. */
+  function panCamera(dx, dy) {
+    const perPixel = worldPerPixel();
+    if (!perPixel) return;
+    const shift = new THREE.Vector3(-dx * perPixel, dy * perPixel, 0).applyQuaternion(camera.quaternion);
+    camera.position.add(shift);
+    controls.target.add(shift);
+  }
+
+  /**
+   * The middle button, gesture for gesture as on the galaxy and the sector: a hold slides the view across the screen,
+   * a click with no drag puts it back on the opening shot of the capital. The owner, 2026-12-02: *"map controlls for
+   * planet surface should be consistent with galaxy and sector controls"*.
+   */
+  const panDrag = { active: false, moved: false, lastX: 0, lastY: 0 };
+  canvas.addEventListener('pointerdown', (event) => {
+    zooming = false;
+    if (!open || event.button !== 1) return;
+    panDrag.active = true;
+    panDrag.moved = false;
+    panDrag.lastX = event.clientX;
+    panDrag.lastY = event.clientY;
+    canvas.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!panDrag.active) return;
+    const dx = event.clientX - panDrag.lastX;
+    const dy = event.clientY - panDrag.lastY;
+    panDrag.lastX = event.clientX;
+    panDrag.lastY = event.clientY;
+    if (Math.abs(dx) + Math.abs(dy) > 1) panDrag.moved = true;
+    panCamera(dx, dy);
+    event.preventDefault();
+  });
+  canvas.addEventListener('pointerup', (event) => {
+    if (event.button !== 1 || !panDrag.active) return;
+    panDrag.active = false;
+    touched = true;
+    if (!panDrag.moved) openingShot();
+  });
   controls.addEventListener('end', () => {
     if (!zooming) return;
     zooming = false;

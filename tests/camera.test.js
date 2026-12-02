@@ -53,6 +53,28 @@ test('the galaxy map wears the sector’s camera, gesture for gesture', () => {
   assert.match(map3d, /addEventListener\('dblclick'[\s\S]*?resetShot\(\)/, 'a double click on bare space restores it too');
 });
 
+/**
+ * The owner, 2026-12-02: *"map controlls for planet surface should be consistent with galaxy and sector controls"*.
+ * The ground is the third map on the same camera, so it wears the same settings and answers the same three gestures;
+ * what it may not share is the polar stop (a ground camera cannot go under the ground) or the target (it opens on the
+ * capital, not on the middle of a galaxy).
+ */
+test('the ground wears the same camera, and answers the same gestures', () => {
+  const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
+  const sector = cameraOf(battle3d);
+  const ground = cameraOf(planet);
+  const shared = ['damping', 'dampingPace', 'dollyPace', 'dollyTowardPointer', 'buttons', 'touch'];
+  for (const name of shared) {
+    assert.ok(ground[name], `the ground writes its ${name}`);
+    assert.equal(ground[name], sector[name], `the ground's ${name} is the sector's, the golden source`);
+  }
+  assert.match(planet, /function panCamera\(dx, dy\) \{[\s\S]*?applyQuaternion\(camera\.quaternion\)/,
+    'the ground pans the eye and its target together, as the other two do');
+  assert.match(planet, /if \(!panDrag\.moved\) openingShot\(\);/, 'and a middle click puts the opening shot back');
+  assert.match(planet, /function worldPerPixel\(\) \{[\s\S]*?Math\.tan\(\(camera\.fov \* Math\.PI\) \/ 360\)/,
+    'on the same pixels-per-unit arithmetic the galaxy and the sector use');
+});
+
 function wheelReach() {
   const literal = battle3d.match(/controls\.maxDistance = (\d+) \* SECTOR_SCALE \* SECTOR_REACH/);
   assert.ok(literal, 'the wheel’s reach is written as a sector length times the sector’s reach');

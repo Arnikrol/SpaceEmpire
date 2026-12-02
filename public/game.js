@@ -373,12 +373,12 @@ function refreshPlanetHud({ force = false } = {}) {
   if (!force && key === ui.planetHudKey) return;
   ui.planetHudKey = key;
   $('planet-hint').textContent = spot
-    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, the wheel zooms — pull all the way out and the sector takes over.'
+    ? 'Click the base for its menu, or pick a hull in the palette to place one. Right-drag orbits, middle-drag pans, the wheel zooms, a middle click puts the view back on the capital — pull all the way out and the sector takes over.'
     : holds
-      ? 'The main base stands on the ground but not yet at a spot — pick Main base in the palette, then click where it should stand. Right-drag orbits, the wheel zooms.'
+      ? 'The main base stands on the ground but not yet at a spot — pick Main base in the palette, then click where it should stand. Right-drag orbits, middle-drag pans, the wheel zooms.'
       : colony
-        ? 'A colony ship is in orbit: its menu is on the right — land it and the hull becomes the main base. Right-drag orbits, the wheel zooms.'
-        : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, the wheel zooms — pull all the way out and the sector takes over.';
+        ? 'A colony ship is in orbit: its menu is on the right — land it and the hull becomes the main base. Right-drag orbits, middle-drag pans, the wheel zooms.'
+        : 'Pick a building or a hull, then click the ground to set it down. Right-drag orbits, middle-drag pans, the wheel zooms — pull all the way out and the sector takes over.';
 }
 
 function closePlanet() {

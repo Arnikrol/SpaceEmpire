@@ -42,6 +42,18 @@ export const CONTROL_GROUPS = Object.freeze([
     ]),
   }),
   Object.freeze({
+    where: 'Surface',
+    blurb: 'One world up close: the ground the colony stands on. The camera is the sector\'s own — right drag to orbit, middle drag to slide, the wheel to zoom toward the pointer — and the left button is the builder\'s hand.',
+    rows: Object.freeze([
+      Object.freeze({ keys: ['Left click'], what: 'set down the building or hull in the palette; with nothing in hand, click the ground to read it and the capital for its menu' }),
+      Object.freeze({ keys: ['Middle hold', 'drag'], what: 'slide the view across the ground' }),
+      Object.freeze({ keys: ['Middle click'], what: 'put the view back on the opening shot of the capital' }),
+      Object.freeze({ keys: ['Right drag'], what: 'orbit the camera; the angle you leave it at is kept, and the bearing carries back out to the sector' }),
+      Object.freeze({ keys: ['Wheel'], what: 'zoom toward the pointer — the ground under it comes to the eye; pull all the way out and the sector takes over' }),
+      Object.freeze({ keys: ['Esc'], what: 'put the palette away, or close the capital\'s menu' }),
+    ]),
+  }),
+  Object.freeze({
     where: 'Battle',
     blurb: "Turns go round the table: your phase, then the rival phase. Write a course, and a shot or a verb fires the moment you click it.",
     rows: Object.freeze([
