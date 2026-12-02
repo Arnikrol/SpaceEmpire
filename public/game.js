@@ -320,7 +320,12 @@ function openPlanet(systemId = ui.selected) {
     });
   }
   const base = baseSpotOf(system);
+  // Where the sector was looking from, before the view changes under it: the ground then opens on the same side of
+  // the world, so the dive is a zoom and not a cut (owner, 2026-12-02: *"lets have zoom camera join the map where it
+  // exits it so its consistent"*).
+  const bearing = battleView?.bearing?.() ?? null;
   planet.open(system, { seat: game.seat, base, ...worldExtras(system) });
+  planet.setBearing?.(bearing);
   // A spot from the room's record has no height of its own: the ground decides where the base stands.
   if (base) planet.seatBase?.(base);
   window.__planet = planet;
@@ -378,12 +383,14 @@ function refreshPlanetHud({ force = false } = {}) {
 
 function closePlanet() {
   closeBasePanel();
+  // The bearing the ground was read from — taken before `close` puts the eye back to its default.
+  const bearing = planet?.bearing?.() ?? null;
   planet?.close();
   $('planet-view').classList.add('hidden');
   map?.setLabels(!game?.state?.battle && !ui.sector);
   // The eye was inside the world — that is where the surface map opens from — so the sector puts it
   // back out where the planet is a planet again, and the wheel has a door to dive back through.
-  battleView?.backOffWorld();
+  battleView?.backOffWorld(bearing);
   render();
 }
 

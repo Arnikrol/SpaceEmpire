@@ -1520,6 +1520,26 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     /** Is the capital under this pixel? For the click that opens its menu. */
     baseUnder,
     /** Where the eye is — the same reading the other two views give. */
+    /**
+     * The direction the eye looks **from**, as a unit vector: the bearing the sector and the surface share. The
+     * owner, 2026-12-02: *"lets have zoom camera join the map where it exits it so its consistent"* — pulling out of
+     * the ground has to arrive over the planet from the side the ground was seen from.
+     */
+    bearing() {
+      const out = camera.position.clone().sub(controls.target);
+      if (out.lengthSq() < 1e-6) return null;
+      out.normalize();
+      return { x: out.x, y: out.y, z: out.z };
+    },
+    /** Put the eye on a bearing, at the distance it already holds — the other half of the handover. */
+    setBearing(direction) {
+      if (!direction) return;
+      const out = new THREE.Vector3(direction.x ?? 0, direction.y ?? 1, direction.z ?? 0);
+      if (out.lengthSq() < 1e-6) return;
+      const distance = camera.position.distanceTo(controls.target);
+      camera.position.copy(controls.target).addScaledVector(out.normalize(), distance);
+      controls.update();
+    },
     view() {
       return {
         eye: camera.position.toArray().map((value) => Math.round(value)),

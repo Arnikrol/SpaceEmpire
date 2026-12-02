@@ -326,6 +326,14 @@ export function createWaterMaterial({ heightTexture, relief, seaLevel, span, sun
  * `foliage` list, whose spots are normalised 0–1 across the map. Sizes are shares of a capital, because on a
  * sixty-million-unit world that is the only measure that reads.
  */
+/**
+ * How big a tree is against a mine: `BUILDING_SIZE` is 46 000 and a tree tops out near 15 000, so a works stands
+ * about three times a tree — the proportion the owner asked for (*"resources should be roughly triple the size of
+ * the trees"*). The rock scatter is what is actually mined, so it keeps a mine's size instead: a boulder a wood
+ * cannot match.
+ */
+const TREE_SCALE = 0.23;
+
 export function buildScatter({ foliage = [], span, capital = 104_000, sampleHeight }) {
   const group = new THREE.Group();
   group.name = 'foliage';
@@ -363,30 +371,30 @@ export function buildScatter({ foliage = [], span, capital = 104_000, sampleHeig
     place(
       new THREE.CylinderGeometry(0.16, 0.26, 2.4, 6),
       new THREE.MeshStandardMaterial({ color: 0x4b3a26, roughness: 0.92 }),
-      trees, capital * 0.09, 1.2,
+      trees, capital * 0.09 * TREE_SCALE, 1.2,
     );
     place(
       new THREE.ConeGeometry(1.25, 3.1, 8),
       new THREE.MeshStandardMaterial({ color: 0x2d5230, roughness: 0.88 }),
-      trees, capital * 0.2, 2.6,
+      trees, capital * 0.2 * TREE_SCALE, 2.6,
     );
     place(
       new THREE.ConeGeometry(0.92, 2.2, 7),
       new THREE.MeshStandardMaterial({ color: 0x36613a, roughness: 0.86 }),
-      trees, capital * 0.18, 4.2,
+      trees, capital * 0.18 * TREE_SCALE, 4.2,
     );
     // A low bush at the foot of every tree: the ground under a wood is not lawn.
     place(
       new THREE.IcosahedronGeometry(0.9, 0),
       new THREE.MeshStandardMaterial({ color: 0x3c6b3c, roughness: 0.9, flatShading: true }),
-      trees, capital * 0.07, 0.5,
+      trees, capital * 0.07 * TREE_SCALE, 0.5,
     );
   }
   if (rocks.length) {
     place(
       new THREE.IcosahedronGeometry(1.1, 1),
       new THREE.MeshStandardMaterial({ color: 0x6b6f75, roughness: 0.95, flatShading: true }),
-      rocks, capital * 0.09, 0.6,
+      rocks, capital * 0.26, 0.6,
     );
   }
   return group;

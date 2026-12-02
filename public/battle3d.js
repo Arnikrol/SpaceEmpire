@@ -453,12 +453,15 @@ export function createBattleView({ canvas, container, onPick, onGround, onMarque
    * world is nothing but backfaces. So the view steps out to `WORLD_STANDOFF` radii, which is under
    * the share the door opens at: the planet is in frame, and diving back in is one wheel away.
    */
-  function backOffWorld() {
+  function backOffWorld(direction = null) {
     const world = battle?.world ?? null;
     if (!world) return;
     const radius = Number(world.radius) || 120 * SECTOR_SCALE;
     worldAt.set(0, Number(world.y) || 0, 0);
     const bearing = camera.position.clone().sub(worldAt);
+    // A bearing from the surface map wins: the eye steps out of the ground to the side it was standing on, so the
+    // two maps agree about where the planet's north is. Without one the sector keeps the angle it already held.
+    if (direction) bearing.set(direction.x ?? 0, direction.y ?? 0, direction.z ?? 0);
     if (bearing.lengthSq() < 1e-6) bearing.copy(SHOT_DIRECTION);
     bearing.normalize();
     controls.target.copy(worldAt);
@@ -3098,6 +3101,15 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     },
     /** Step the eye back out of the world: the way out of the surface map (see `closePlanet`). */
     backOffWorld,
+    /** The bearing the sector looks from, so diving into a world can start from the same side. */
+    bearing() {
+      const world = battle?.world ?? null;
+      const from = world ? new THREE.Vector3(0, Number(world.y) || 0, 0) : controls.target;
+      const out = camera.position.clone().sub(from);
+      if (out.lengthSq() < 1e-6) return null;
+      out.normalize();
+      return { x: out.x, y: out.y, z: out.z };
+    },
     /** How much of the glass the world covers, and how far the eye holds from it — the door's probe. */
     worldGlass() {
       const disc = worldDisc();

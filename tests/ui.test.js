@@ -228,7 +228,15 @@ test('the wheel switches maps: the far stop leaves the planet, the near stop ope
   assert.match(battle, /const inside = !\(away > radius\);/, 'and an eye inside the world is not a dive');
   assert.match(battle, /!disc\.inside && disc\.share >= WORLD_SHARE/, 'the door wants the world drawn, closing, and over six tenths');
   assert.doesNotMatch(battle, /distance <= controls\.minDistance \+ 1\) onZoomIn\(\)/, 'a near stop is no longer the door');
-  assert.match(game, /battleView\?\.backOffWorld\(\);/, 'coming out of the surface steps the eye back out of the world');
+  // The owner, 2026-12-02: *"lets have zoom camera join the map where it exits it so its consistent"* — the two maps
+  // hand the compass over, both ways, so a dive and a pull-out are a zoom and not a cut.
+  assert.match(planet, /bearing\(\) \{/, 'the ground reports the side the eye reads it from');
+  assert.match(planet, /setBearing\(direction\) \{/, 'and takes one, so a dive can arrive on the sector\u2019s side');
+  assert.match(game, /const bearing = battleView\?\.bearing\?\.\(\) \?\? null;/, 'the dive reads the bearing the sector holds');
+  assert.match(game, /planet\.setBearing\?\.\(bearing\);/, 'and opens the ground on it');
+  assert.match(game, /const bearing = planet\?\.bearing\?\.\(\) \?\? null;/, 'the way out reads the ground bearing before close');
+  assert.match(battle, /function backOffWorld\(direction = null\)/, 'the sector takes that bearing back');
+  assert.match(game, /battleView\?\.backOffWorld\(bearing\);/, 'and steps the eye out on the side the ground was read from');
   assert.match(battle, /if \(battle\?\.kind === 'battle'\) return;/, 'a fight is not on the chain: the wheel never leaves it');
   assert.match(game, /onZoomIn: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle \|\| planet\?\.isOpen\) return;\r?\n\s+openPlanet\(ui\.selected\);/, 'the sector opens the surface map');
   assert.match(game, /onZoomOut: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle\) return;\r?\n\s+ui\.sector = false;/, 'and its far stop returns to the galaxy');
