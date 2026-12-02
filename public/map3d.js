@@ -738,6 +738,26 @@ export function createStarMap({ canvas, container, onPick, onZoomIn = null }) {
       offset.multiplyScalar(Math.min(1, 1600 / length));
       camera.position.copy(target).add(offset);
     },
+    /** The bearing the captain looks from, so the sector and the surface can open on the same side. */
+    bearing() {
+      const out = camera.position.clone().sub(controls.target);
+      if (out.lengthSq() < 1e-6) return null;
+      out.normalize();
+      return { x: out.x, y: out.y, z: out.z };
+    },
+    /** Look at a star from a given bearing, at the distance the eye already holds — the way back out of a sector. */
+    setBearing(systemId, direction) {
+      if (!direction) return;
+      const system = state?.systems.find((entry) => entry.id === systemId);
+      if (!system) return;
+      const out = new THREE.Vector3(direction.x ?? 0, direction.y ?? 0, direction.z ?? 0);
+      if (out.lengthSq() < 1e-6) return;
+      const target = new THREE.Vector3(system.x, system.y, system.z);
+      const distance = camera.position.distanceTo(controls.target) || 1600;
+      controls.target.copy(target);
+      camera.position.copy(target).addScaledVector(out.normalize(), distance);
+      controls.update();
+    },
     /** The fitted shot of the whole galaxy — what a middle click asks for. */
     resetShot,
     /**

@@ -922,12 +922,16 @@ function ensureBattleView() {
     },
     onZoomOut: () => {
       if (!ui.sector || game?.state?.battle) return;
+      const bearing = battleView?.bearing?.() ?? null;
       ui.sector = false;
       ui.sectorHint = false;
       render();
+      if (bearing) map?.setBearing?.(ui.selected, bearing);
     },
   });
   // The target bracket is a DOM overlay, so it is placed from the same frame the hulls move on.
+  // A probe for the handover: the sector's own camera, so a live check can compare its bearing with the ground's.
+  window.__sector = battleView;
   battleView.onFrame(updateTargetMarker);
   battleView.loadArt();
   return battleView;
@@ -2856,10 +2860,14 @@ function boot() {
         setHint('Zoom out or click a star, then zoom in on it to open its sector.');
         return;
       }
+      // The bearing the star map was read from: the sector then opens over the world from the same side, so the
+      // whole chain — galaxy, sector, ground — agrees about where north is (owner, 2026-12-02).
+      const bearing = map?.bearing?.() ?? null;
       ui.sector = true;
       ui.sectorHint = false;
       battleView?.resetLift();
       render();
+      battleView?.backOffWorld?.(bearing);
     },
     onPick: (systemId) => {
       // With a fleet in hand, a click on a star is that fleet's destination — the route is

@@ -239,7 +239,7 @@ test('the wheel switches maps: the far stop leaves the planet, the near stop ope
   assert.match(game, /battleView\?\.backOffWorld\(bearing\);/, 'and steps the eye out on the side the ground was read from');
   assert.match(battle, /if \(battle\?\.kind === 'battle'\) return;/, 'a fight is not on the chain: the wheel never leaves it');
   assert.match(game, /onZoomIn: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle \|\| planet\?\.isOpen\) return;\r?\n\s+openPlanet\(ui\.selected\);/, 'the sector opens the surface map');
-  assert.match(game, /onZoomOut: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle\) return;\r?\n\s+ui\.sector = false;/, 'and its far stop returns to the galaxy');
+  assert.match(game, /onZoomOut: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle\) return;\r?\n(\s+const bearing[^\n]*\n)?\s+ui\.sector = false;/, 'and its far stop returns to the galaxy');
   // The buttons that used to switch the views are gone; the wheel is the way.
   assert.doesNotMatch(html, /id="planet-close"/, 'no "Back to galaxy" button on the planet');
   assert.doesNotMatch(game, /Open the planet map/, 'and no "Open the planet map" button');

@@ -1402,7 +1402,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
         const spot = placed.base ?? { x: 0, z: 0 };
         baseGroup.position.set(spot.x ?? 0, heightAt(spot.x ?? 0, spot.z ?? 0) + 4 * BUILD_SCALE, spot.z ?? 0);
         layoutWorld(system, lastWorld.extras);
-        openingShot();
+        // A bearing handed over from the sector is the frame the captain asked for, so the ground arriving must not
+        // re-frame on top of it.
+        if (!touched) openingShot();
       });
       const home = placed.base ?? { x: 0, z: 0 };
       baseGroup.position.set(home.x ?? 0, heightAt(home.x ?? 0, home.z ?? 0) + 4 * BUILD_SCALE, home.z ?? 0);
@@ -1539,6 +1541,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       const distance = camera.position.distanceTo(controls.target);
       camera.position.copy(controls.target).addScaledVector(out.normalize(), distance);
       controls.update();
+      // The ground arrives after the view opens, and its arrival re-frames the shot. A bearing handed over from the
+      // sector is the frame the captain asked for, so mark the camera as taken and let the shot stand.
+      touched = true;
     },
     view() {
       return {
