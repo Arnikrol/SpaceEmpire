@@ -202,11 +202,15 @@ the chain: a fight keeps its own way out.
 
 Everything that is the **world** is written as a multiple of `MAP_GROWTH` — a thousand now, fifty times
 twenty — so its relief, its sea plane, its grid and the camera's reach keep the same share of the map as
-before. What stands **on** the world is written as a multiple of `BUILD_SCALE` (fifty) instead: the owner's
-rule (*"odetnij rozmiar bazy od map groths żadne budynki niepowinny być z tym powiązane"*), because a capital
-that grows with the map keeps 8.7% of it forever and a bigger planet then buys the player no more room. Pinned
-at 26 000 units across, a base stands on a 6 000 000-unit world with four hundred times the room around it, and
-the camera can come down to 300 units to look at it. The mesh keeps four hundred cells a side, so the
+before. What stands **on** the world is written as a multiple of `BUILD_SCALE` instead: the owner's rule
+(*"odetnij rozmiar bazy od map groths żadne budynki niepowinny być z tym powiązane"*), because a capital that
+grows with the map keeps 8.7% of it forever and a bigger planet then buys the player no more room. That
+multiple is `200 × ART_SCALE`, and `ART_SCALE` is thirty since the owner's 2026-12-02 word — *"wszystkie
+drzewa resource budynki wyskalujmy 30 krotnie do góry … jedynym wyjątkiem jest teren i skala mapy powierzchni
+planety"*: the capital is 3 120 000 units across, a building 1 380 000, a ground unit 1 656 000, and the
+trees, stones and ore are planted on slots thirty times wider (`public/foliage-field.js` reads the same
+number), while the ground itself is still the sixty million units of tile map it always was. The camera may
+come down to `300 × ART_SCALE` to look at them. The mesh keeps four hundred cells a side, so the
 twenty-times map is the same number of triangles as the ten-times one: the same country with more room between
 towns.
 

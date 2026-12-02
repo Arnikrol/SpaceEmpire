@@ -17,7 +17,9 @@ import { BUILDINGS, GROUND, PLANET_TYPES, SEAT_COLOURS } from './empire-rules.js
 import { applyGroundDetail, fitModel, fitTerrain, loadModel } from './model-art.js';
 import { fitOptions, loadTerrainOverrides, overrideFor } from './terrain-overrides.js';
 import { studioModel } from './resource-render.js';
-import { buildScatter, createGroundMaterial, createWaterMaterial, makeGroundAtlas } from './surface-art.js';
+import { createGroundMaterial, createWaterMaterial, makeGroundAtlas } from './surface-art.js';
+import { createFoliage } from './foliage.js';
+import { ART_SCALE } from './foliage-field.js';
 import { buildSurface, colourAt, flatEnough, SURFACE_TYPES, typeOf as surfaceTypeOf } from './surface-map.js';
 
 /** Where a downloaded ground would be: the manifest's `terrains` slots name the files per type. */
@@ -105,9 +107,11 @@ export const MAP_GROWTH = 1_000;
  * the old world, and the world still holds two and a half times the room between towns it used to.
  *
  * What stands *on* the world still does not use `MAP_GROWTH`. The owner's rule (2026-12-01): *"odetnij rozmiar bazy od
- * map groths żadne budynki niepowinny być z tym powiązane"*.
+ * map groths żadne budynki niepowinny być z tym powiązane"*. It does use `ART_SCALE`, though: the owner's 2026-12-02
+ * word was *"mają być większe w stosunku do mapy powierzchni planety"* — everything that stands on the ground is thirty
+ * times what it was, because the ground itself is sixty million units across and a town was a speck on it.
  */
-export const BUILD_SCALE = 200;
+export const BUILD_SCALE = 200 * ART_SCALE;
 
 /** How big a capital's footprint is on the ground, and how big any other building's is. */
 export const BASE_SIZE = 520 * BUILD_SCALE;
@@ -118,9 +122,9 @@ export const BUILDING_SIZE = 230 * BUILD_SCALE;
  * across, so a hull overhead is drawn at `ORBIT_HULL` length, `ORBIT_HEIGHT` up — three capitals up,
  * close enough to read from the ground, far enough that the world still looks like a world.
  */
-export const HULL_GROUND = 5_000;
-const ORBIT_HULL = 9_000;
-const ORBIT_HEIGHT = 90_000;
+export const HULL_GROUND = 5_000 * ART_SCALE;
+const ORBIT_HULL = 9_000 * ART_SCALE;
+const ORBIT_HEIGHT = 90_000 * ART_SCALE;
 /**
  * A ground unit is a vehicle on the map, not a monument — but it has to *read* as one. At `46 * BUILD_SCALE`
  * (2 300 units) a tank on the sixty-million-unit world the owner has now is six pixels at the town shot, which is
@@ -135,7 +139,7 @@ export const UNIT_SIZE = 46 * BUILD_SCALE * 3 * 2;
  * unit map (`SCALE * 0.98`), measured in the bigger units. The opening look is the whole map from above;
  * this is what a middle click asks for.
  */
-const OPEN_REACH = SCALE * 0.012;
+const OPEN_REACH = Math.max(SCALE * 0.012, BASE_SIZE * 2.4);
 
 /**
  * The golden ground: the one terrain every planet is drawn from, and the tile map painted on it.
@@ -436,7 +440,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   controls.zoomSpeed = 1.8;
   // The near stop is measured against a capital, not against the map: a base is 26 000 units across, so the eye
   // has to be able to come down to a few hundred and still see it.
-  controls.minDistance = 300;
+  controls.minDistance = 300 * ART_SCALE;
   // The far stop is the world's, so the opening look still frames the whole planet — and the world is what grew,
   // so this is a share of the span rather than a number that has to be edited every time the map does.
   controls.maxDistance = SCALE * (400_000 / 6_000_000) * (MAP_GROWTH / 50);
@@ -584,6 +588,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   let grid = null;
   /** The placement ghost: the disc that says green here, red there. Built the first time something is armed. */
   let ghost = null;
+  /** The living world: the forest, the scrub and the stones near the eye, from `foliage.js`. */
+  let life = null;
   /** The downloaded ground, when a `models/terrains/*.glb` has been dropped in. */
   let art = null;
   /** Which file that ground came from — the workbench's key for its row. */
@@ -740,6 +746,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       // shot from orbit should smooth it back to the planet's own tile colour.
       groundMaterial.uniforms.uFade.value = SCALE * 0.035;
     }
+    // How green the world is, for the ground shader's cover: a terran keeps woods, a barren or volcanic world none, and a
+    // wood is painted only where the tiles are green anyway.
+    groundMaterial.uniforms.uWood.value = Math.max(0, Math.min(1, worldGround.trees ?? 1));
     terrain = new THREE.Mesh(geometry, groundMaterial);
     terrain.name = 'ground';
     ground.add(terrain);
@@ -763,6 +772,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       heightTexture, relief, seaLevel, span: SCALE,
       shallow: worldGround.water?.shallow ?? 0x3fb5c8,
       deep: worldGround.water?.deep ?? 0x0a2a4a,
+      // A volcanic world's sea is lava: slower, glowing from below, and without a lace of white foam.
+      glow: worldGround.surface?.type === 'volcanic' ? 1 : 0,
     }));
     water.position.y = 0;
     water.name = 'sea';
@@ -775,40 +786,62 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       grid.position.y = relief * 0.004;
       ground.add(grid);
     }
-    addFoliage(relief, field);
+    plantLife();
   }
 
   /**
-   * Trees and rocks on the authored ground — the golden source's own `foliage` list, drawn by `surface-art.js` as
-   * instanced trunks, crowns, bushes and boulders: three draw calls for a wood, whatever stands in it.
-   *
-   * What grows is the world's own: a terran keeps the whole wood, an ice world keeps a fringe of it and a barren or
-   * volcanic world keeps a handful — the same list, thinned by the type's `trees` share, so the owner's *"based on
-   * their size and color"* reaches the vegetation too.
+   * The world's own ground at any point, for the living field: the height under (x, z), how far up the land it is, how
+   * steep it is, and which tile the map paints there. Bilinear over the height grid, so a tree stands on the slope it
+   * looks like it is standing on rather than on a stepped sample.
    */
-  function addFoliage(relief, field = null) {
-    const all = worldGround.foliage ?? [];
-    if (!all.length) return;
-    const share = Math.max(0, Math.min(1, worldGround.trees ?? 1));
-    const list = share >= 1 ? all : all.filter((_, index) => (((index * 2654435761) >>> 0) % 1000) / 1000 < share);
-    if (!list.length) return;
-    const source = field ?? worldGround.heights;
-    const stride = worldGround.resolution + 1;
-    const sampleAt = (u, v) => {
-      const ix = Math.min(stride - 1, Math.max(0, Math.round(u * (stride - 1))));
-      const iz = Math.min(stride - 1, Math.max(0, Math.round(v * (stride - 1))));
-      const height = source[iz * stride + ix] ?? worldGround.seaLevel;
-      if (height <= worldGround.seaLevel) return 0;
-      if (worldGround.studio) {
-        // Only the green country grows a wood: the board's own height and steepness decide.
-        const land = (height - worldGround.seaLevel) / Math.max(1e-6, 1 - worldGround.seaLevel);
-        if (land > 0.42) return 0;
-        if (boardSlope(source, stride, ix, iz, stride - 1) > 0.2) return 0;
-      }
-      return (height - worldGround.seaLevel) * relief;
+  function groundAt(x, z) {
+    const source = worldGround.heights;
+    const resolution = worldGround.resolution;
+    if (!source?.length || !resolution) return null;
+    const stride = resolution + 1;
+    const fx = ((x + SCALE / 2) / SCALE) * resolution;
+    const fz = ((z + SCALE / 2) / SCALE) * resolution;
+    if (fx < 0 || fz < 0 || fx > resolution || fz > resolution) return null;
+    const x0 = Math.floor(fx);
+    const z0 = Math.floor(fz);
+    const x1 = Math.min(resolution, x0 + 1);
+    const z1 = Math.min(resolution, z0 + 1);
+    const tx = fx - x0;
+    const tz = fz - z0;
+    const at = (ix, iz) => source[iz * stride + ix] ?? worldGround.seaLevel;
+    const sample = (at(x0, z0) * (1 - tx) + at(x1, z0) * tx) * (1 - tz)
+      + (at(x0, z1) * (1 - tx) + at(x1, z1) * tx) * tz;
+    // The slope over a few samples rather than one, or the noise in the board reads as a cliff.
+    const step = Math.max(2, Math.round(resolution / 180));
+    const run = 2 * step * (SCALE / resolution);
+    const relief = SCALE * 0.05;
+    const lift = (ix, iz) => (at(Math.min(resolution, Math.max(0, ix)), Math.min(resolution, Math.max(0, iz))) - sample) * relief;
+    const slope = Math.min(2, Math.hypot(lift(x0 + step, z0) - lift(x0 - step, z0), lift(x0, z0 + step) - lift(x0, z0 - step)) / run);
+    const land = (sample - worldGround.seaLevel) / Math.max(1e-6, 1 - worldGround.seaLevel);
+    return {
+      y: (sample - worldGround.seaLevel) * relief,
+      land,
+      slope,
+      tile: worldGround.studio ? tileGidAt(x / SCALE + 0.5, z / SCALE + 0.5) : 0,
     };
-    const scatter = buildScatter({ foliage: list, span: SCALE, capital: BASE_SIZE, sampleHeight: sampleAt });
-    ground.add(scatter);
+  }
+
+  /**
+   * The living world: forest, scrub, grass, stones and ore outcrops, from `foliage.js`. It is not a list of plants —
+   * it is a rule over the ground near the eye, refilled as the view moves, which is what a sixty-million-unit map
+   * needs: the old scatter put one tree in every 37 000 units, and a town shot showed bare ground.
+   */
+  function plantLife() {
+    if (life) {
+      ground.remove(life.group);
+      life.dispose();
+      life = null;
+    }
+    const share = Math.max(0, Math.min(1, worldGround.trees ?? 1));
+    if (!share || !worldGround.heights?.length) return;
+    life = createFoliage({ span: SCALE, capital: BASE_SIZE, groundAt, life: share });
+    ground.add(life.group);
+    life.update(camera.position, controls.target, 0);
   }
 
   /**
@@ -1575,6 +1608,9 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       else if (water) water.material.opacity = 0.66 + Math.sin(clock.elapsedTime * 0.7) * 0.05;
       orbitSky(delta);
       stepShots(delta);
+      // The living world follows the eye: forest, scrub, grass and stones are refilled when the view has moved far
+      // enough that the pool no longer covers what is on screen.
+      life?.update(camera.position, controls.target, clock.elapsedTime);
       // The ghost breathes, so it reads as "this is where it goes" and not as a painted circle.
       if (ghost?.group.visible) {
         ghost.disc.material.opacity = 0.3 + Math.sin(clock.elapsedTime * 3.4) * 0.1;
@@ -1710,6 +1746,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       : null),
     /** Is there a foundation's worth of ground at this point of the map? The click's own rule, for the console. */
     buildable: (x, z) => flatGroundAt(x, z),
+    /** What is growing near the eye: the pool's own counts, for the console and the end-to-end tests. */
+    foliage: () => (life ? { drawn: life.drawn, ...life.stats() } : null),
     buildings: () => buildings.map((entry) => ({ ...entry })),
     undo() {
       const mesh = unitsGroup.children.at(-1);

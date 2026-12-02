@@ -144,6 +144,7 @@ export function createGroundMaterial(atlas) {
       uNormalMap: { value: null },
       uTileSpan: { value: 0 },
       uTint: { value: 1 },
+      uWood: { value: 1 },
     },
     vertexShader: /* glsl */ `
       #include <common>
@@ -179,18 +180,50 @@ export function createGroundMaterial(atlas) {
       uniform sampler2D uNormalMap;
       uniform float uTileSpan;
       uniform float uTint;
+      uniform float uWood;
       varying vec3 vColour;
       varying vec3 vNormalW;
       varying vec3 vWorld;
       varying float vTile;
       varying float vDistance;
+
+      // One octave of value noise, for the macro break-up of the tiling: a plain of one tile is not a printed sheet.
+      float hashG(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        return fract(p.x * p.y * 43.7585);
+      }
+      float noiseG(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hashG(i), hashG(i + vec2(1.0, 0.0)), f.x),
+                   mix(hashG(i + vec2(0.0, 1.0)), hashG(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      // A seeded twin of the same noise, for the cover: the two wavelengths foliage-field.js plants its wood by, so a
+      // stand of trees stands on ground that is painted as a wood. The hash differs (a float cannot hold the integer
+      // one over sixty million units) but the country and the grove are the same size and in the same place.
+      float hashS(vec2 p, float seed) {
+        p = fract(p * vec2(127.1, 311.7) + seed * 0.137);
+        return fract(p.x * p.y * 43.7585);
+      }
+      float noiseS(vec2 p, float seed) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hashS(i, seed), hashS(i + vec2(1.0, 0.0), seed), f.x),
+                   mix(hashS(i + vec2(0.0, 1.0), seed), hashS(i + vec2(1.0, 1.0), seed), f.x), f.y);
+      }
+      float coverAt(vec2 world) {
+        return clamp(noiseS(world / 33000000.0, 3.0) * 0.62 + noiseS(world / 9600000.0, 11.0) * 0.38, 0.0, 1.0);
+      }
+
       void main() {
         #include <logdepthbuf_fragment>
         vec3 normal = normalize(vNormalW);
+        float macro = 1.0 + (noiseG(vWorld.xz * 0.0000022) - 0.5) * 0.22
+                         + (noiseG(vWorld.xz * 0.0000091) - 0.5) * 0.1;
         vec3 albedo;
-        // A macro break-up of the tiling, so a plain of one tile is not a printed sheet.
-        float macro = 1.0 + 0.1 * sin(vWorld.x * 0.0000031) * sin(vWorld.z * 0.0000027)
-                         + 0.05 * sin(vWorld.x * 0.0000119 - vWorld.z * 0.0000091);
+        float near = clamp(1.0 - vDistance / uFade, 0.0, 1.0);
         if (uTileSpan > 0.0) {
           // A studio board from procedural-terrains.com: its baked colour and normal maps are the *detail* of the
           // ground, folded in at a fine repeat and dropped with distance — the board's grain close up, the planet's
@@ -200,7 +233,6 @@ export function createGroundMaterial(atlas) {
           vec2 mirrored = abs(fract(tileUV) * 2.0 - 1.0);
           vec3 baked = texture2D(uColourMap, mirrored).rgb;
           float lum = dot(baked, vec3(0.299, 0.587, 0.114));
-          float near = clamp(1.0 - vDistance / uFade, 0.0, 1.0);
           float weight = uTint * near * near;
           float grain = 0.5 + lum * 1.05;
           // The per-planet tile map still chooses a detail cell under the baked board: a wood, a dune and
@@ -211,13 +243,18 @@ export function createGroundMaterial(atlas) {
           vec2 cellUV = vec2(mod(cell, uAtlasCells.x), floor(cell / uAtlasCells.x));
           vec2 atlasUV = (cellUV + fract(atlasTiled)) / uAtlasCells;
           float detailLum = dot(texture2D(uAtlas, atlasUV).rgb, vec3(0.299, 0.587, 0.114));
-          float detail = mix(1.0, 0.88 + detailLum * 0.42, near * 0.8);
+          float detail = mix(1.0, 0.86 + detailLum * 0.46, near * 0.85);
           // A little of the board's own chroma, not only its brightness: soil and stone should tint the
           // palette's green rather than every tile staying the same shade.
           vec3 bakedChroma = baked / max(0.15, lum);
-          albedo = vColour * mix(vec3(1.0), bakedChroma, weight * 0.32) * mix(1.0, grain, weight) * detail * macro;
+          albedo = vColour * mix(vec3(1.0), bakedChroma, weight * 0.34) * mix(1.0, grain, weight) * detail * macro;
           vec3 n = texture2D(uNormalMap, mirrored).xyz * 2.0 - 1.0;
-          normal = normalize(normal + vec3(n.x, 0.0, n.y) * 0.72 * weight);
+          // Two scales of the board's normal: the large one shapes the ground, the fine one is the soil.
+          vec2 fine = abs(fract(vWorld.xz / (uTileSpan * 0.23)) * 2.0 - 1.0);
+          vec3 nFine = texture2D(uNormalMap, fine).xyz * 2.0 - 1.0;
+          normal = normalize(normal
+            + vec3(n.x, 0.0, n.y) * 0.7 * weight
+            + vec3(nFine.x, 0.0, nFine.y) * 0.35 * near);
         } else {
         // The atlas cell this vertex paints with, tiled across the world. The detail fades out with distance: a
         // 26 000-unit tile seen from orbit is moire, and the ground's own colour is what should read from up there.
@@ -235,19 +272,33 @@ export function createGroundMaterial(atlas) {
         // The atlas *modulates* the tile colour around its own brightness: detail darkens a stone and lifts a leaf,
         // it does not multiply the albedo out of existence.
         float modulate = 0.62 + grain * 1.15;
-        float near = clamp(1.0 - vDistance / uFade, 0.0, 1.0);
         modulate = mix(1.0, modulate, near * near);
         albedo = vColour * modulate * macro;
         }
         vec3 base = albedo;
         float slope = 1.0 - clamp(normal.y, 0.0, 1.0);
+        // A steep place is bare ground whatever the tile says: rock shows through the grass on a hillside, and the more
+        // steeply it is tilted the more of it there is. This is the single largest cue that the surface is a landscape
+        // rather than paint.
+        float bare = smoothstep(0.18, 0.62, slope);
+        vec3 stone = mix(vec3(0.42, 0.39, 0.35), vec3(0.55, 0.52, 0.48), noiseG(vWorld.xz * 0.000013));
+        base = mix(base, stone * (0.75 + macro * 0.3), bare * 0.72);
+        // The cover: where foliage-field.js plants a wood the floor is darker and browner, where it plants a meadow the
+        // grass is dry and pale. Only where the palette is already green, so a dune, an ice cap and a lava plain keep
+        // their own colour.
+        float green = clamp((albedo.g - max(albedo.r, albedo.b)) * 5.0, 0.0, 1.0) * uWood;
+        float woods = smoothstep(0.38, 0.72, coverAt(vWorld.xz)) * green;
+        base = mix(base, base * vec3(0.62, 0.71, 0.5), woods * 0.85);
+        base *= mix(vec3(1.0), vec3(1.1, 1.05, 0.82), (1.0 - woods) * green * 0.6);
+        // Dust collects at the foot of a slope, and the sun dries the tops: a slow colour drift with height.
+        base *= 0.94 + smoothstep(0.0, 0.55, 1.0 - slope) * 0.1;
         float lambert = clamp(dot(normal, uSun), 0.0, 1.0);
         vec3 viewDir = normalize(cameraPosition - vWorld);
         vec3 halfDir = normalize(uSun + viewDir);
         // A little sheen from the normal map is what separates wet stone and packed soil from a painted sheet.
         float sheen = pow(max(dot(normal, halfDir), 0.0), 42.0) * 0.055;
-        vec3 lit = base * (0.56 + 0.66 * lambert) * (1.0 - slope * 0.16);
-        lit += vec3(0.045, 0.065, 0.09) * clamp(normal.y, 0.0, 1.0) + vec3(sheen);
+        vec3 lit = base * (0.54 + 0.7 * lambert) * (1.0 - slope * 0.16);
+        lit += vec3(0.045, 0.065, 0.09) * clamp(normal.y, 0.0, 1.0) + vec3(sheen) * (1.0 - bare * 0.4);
         gl_FragColor = vec4(lit, 1.0);
         #include <colorspace_fragment>
       }
@@ -256,10 +307,14 @@ export function createGroundMaterial(atlas) {
 }
 
 /**
- * The sea: waves (two crossed sine sets on a slow drift), a fresnel rim, a sun glint, and a shore that reads — the
- * depth comes from the height grid uploaded as a texture, so shallow water is turquoise and the deep is navy.
+ * The sea: waves (five crossed sets on a slow drift, plus a chop), a fresnel rim, a sun glint, foam along the shore and
+ * a shallow bar — the depth comes from the height grid uploaded as a texture, so shallow water is turquoise, the deep is
+ * navy, and a volcanic world's lava glows instead of shining.
  */
-export function createWaterMaterial({ heightTexture, relief, seaLevel, span, sun = new THREE.Vector3(0.42, 0.78, 0.46), shallow = 0x3fb5c8, deep = 0x0a2a4a }) {
+export function createWaterMaterial({
+  heightTexture, relief, seaLevel, span, sun = new THREE.Vector3(0.42, 0.78, 0.46),
+  shallow = 0x3fb5c8, deep = 0x0a2a4a, glow = 0,
+}) {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -274,6 +329,8 @@ export function createWaterMaterial({ heightTexture, relief, seaLevel, span, sun
       uShallow: { value: new THREE.Color(shallow) },
       uDeep: { value: new THREE.Color(deep) },
       uSky: { value: new THREE.Color(0x9ec7ff) },
+      // 0 is water; 1 is lava, which is slower, glows from below and has no white foam.
+      uGlow: { value: glow },
     },
     vertexShader: /* glsl */ `
       #include <common>
@@ -298,123 +355,93 @@ export function createWaterMaterial({ heightTexture, relief, seaLevel, span, sun
       uniform vec3 uShallow;
       uniform vec3 uDeep;
       uniform vec3 uSky;
+      uniform float uGlow;
       varying vec3 vWorld;
 
-      // The sea's own normal: three slow swells and a ripple, crossed.
-      vec3 waveNormal(vec2 p) {
-        float t = uTime;
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float valueNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+                   mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+
+      /**
+       * The sea's own normal: five swells of different bearings and lengths, a fine chop, and — close in — two
+       * crossing ripples. Water is not a set of parallel stripes: the bearings are deliberately not multiples of
+       * each other, which is what stops the interference reading as a plaid.
+       */
+      vec3 waveNormal(vec2 p, float distance, float slow) {
+        float t = uTime * slow;
+        float detail = 1.0 - smoothstep(120000.0, 900000.0, distance);
         vec2 d1 = vec2(0.86, 0.51);
         vec2 d2 = vec2(-0.42, 0.91);
         vec2 d3 = vec2(0.31, -0.95);
+        vec2 d4 = vec2(-0.74, -0.67);
+        vec2 d5 = vec2(0.97, -0.24);
         float a = sin(dot(p, d1) * 0.00022 + t * 0.9);
         float b = sin(dot(p, d2) * 0.00041 - t * 1.3);
         float c = sin(dot(p, d3) * 0.00073 + t * 2.1);
-        float dx = a * 0.86 + b * -0.42 + c * 0.31;
-        float dz = a * 0.51 + b * 0.91 + c * -0.95;
-        return normalize(vec3(dx * 0.06, 1.0, dz * 0.06));
+        float d = sin(dot(p, d4) * 0.00129 + t * 2.9);
+        float e = sin(dot(p, d5) * 0.00211 - t * 3.7);
+        float chop = (valueNoise(p * 0.0016 + vec2(t * 0.05, t * 0.03)) - 0.5) * 0.9;
+        float dx = a * 0.86 + b * -0.42 + c * 0.31 + (d * -0.74 + e * 0.97) * detail;
+        float dz = a * 0.51 + b * 0.91 + c * -0.95 + (d * -0.67 + e * -0.24) * detail;
+        float amp = mix(0.05, 0.11, detail);
+        return normalize(vec3(dx * amp + chop * detail * 0.06, 1.0, dz * amp + chop * detail * 0.05));
       }
 
       void main() {
         #include <logdepthbuf_fragment>
+        float slow = mix(1.0, 0.28, uGlow);
         // How deep the sea is here, from the ground's own height grid — this is what makes a shore a shore.
         vec2 mapUV = vWorld.xz / uSpan + 0.5;
         float ground = texture2D(uHeights, clamp(mapUV, 0.0, 1.0)).r;
         float depth = max(0.0, (uSeaLevel - ground)) * uRelief;
-        vec3 normal = waveNormal(vWorld.xz);
+        float distance = length(cameraPosition - vWorld);
+        vec3 normal = waveNormal(vWorld.xz, distance, slow);
         vec3 eye = normalize(cameraPosition - vWorld);
-        float fresnel = pow(1.0 - clamp(dot(normal, eye), 0.0, 1.0), 4.0);
+        float facing = clamp(dot(normal, eye), 0.0, 1.0);
+        float fresnel = pow(1.0 - facing, 4.0);
+
+        // The body: turquoise shallows to navy deep, and a bar of lighter water a stone's throw off the beach.
         vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 90000.0, depth));
-        // A bright band right at the waterline, where the sand shows through.
-        body = mix(body * 1.25 + vec3(0.06, 0.09, 0.08), body, smoothstep(0.0, 14000.0, depth));
-        vec3 colour = mix(body, uSky, 0.16 + fresnel * 0.55);
-        float glint = pow(max(dot(reflect(-uSun, normal), eye), 0.0), 220.0);
-        colour += vec3(1.0, 0.96, 0.86) * glint * 2.4;
-        // Deep water is opaque, the shore is glass.
-        float alpha = mix(0.42, 0.94, smoothstep(0.0, 40000.0, depth));
-        gl_FragColor = vec4(colour, alpha + fresnel * 0.05);
+        float bar = smoothstep(4000.0, 16000.0, depth) * (1.0 - smoothstep(16000.0, 34000.0, depth));
+        body = mix(body, uShallow * 1.35, bar * 0.5);
+        // Right at the waterline the sand shows through the water, which is most of what makes a coast read.
+        body = mix(body * 1.3 + vec3(0.05, 0.08, 0.07), body, smoothstep(0.0, 9000.0, depth));
+        vec3 colour = mix(body, uSky, 0.14 + fresnel * 0.58);
+
+        // Foam: a white lace along the shore, breaking and reforming. Lava has none.
+        float lace = valueNoise(vWorld.xz * 0.0045 + vec2(uTime * 0.35, uTime * 0.22)) * 0.6
+                   + valueNoise(vWorld.xz * 0.017 - vec2(uTime * 0.5, uTime * 0.4)) * 0.4;
+        float surf = 1.0 - smoothstep(300.0, 3200.0 + lace * 2200.0, depth);
+        float foam = smoothstep(0.42, 0.78, surf * (0.55 + lace * 0.75)) * (1.0 - uGlow);
+        colour = mix(colour, vec3(0.94, 0.97, 1.0), foam * 0.85);
+
+        // The sun: a hard glitter on the facets and a broad sheen under it — the two together are what read as water.
+        vec3 reflected = reflect(-uSun, normal);
+        float spec = max(dot(reflected, eye), 0.0);
+        float glitter = pow(spec, 380.0) * 3.2 + pow(spec, 34.0) * 0.12;
+        colour += mix(vec3(1.0, 0.97, 0.9), vec3(1.0, 0.6, 0.25), uGlow) * glitter;
+
+        // Lava breathes from below instead of reflecting the sky.
+        float pulse = 0.7 + 0.3 * sin(uTime * 0.9 + vWorld.x * 0.00002 + vWorld.z * 0.000017);
+        colour += uGlow * vec3(0.85, 0.26, 0.05) * pulse * (0.35 + fresnel * 0.5);
+
+        // Deep water is opaque, the shore is glass, and foam is neither.
+        float alpha = mix(0.4, 0.95, smoothstep(0.0, 40000.0, depth));
+        alpha = mix(alpha, 0.92, foam * 0.7) + fresnel * 0.05;
+        gl_FragColor = vec4(colour, clamp(alpha, 0.0, 1.0));
         #include <colorspace_fragment>
       }
     `,
   });
 }
 
-/**
- * Foliage: trees (trunk, two crowns), palms on the sand, boulders — each an `InstancedMesh` built from the golden
- * `foliage` list, whose spots are normalised 0–1 across the map. Sizes are shares of a capital, because on a
- * sixty-million-unit world that is the only measure that reads.
- */
-/**
- * How big a tree is against a mine: `BUILDING_SIZE` is 46 000 and a tree tops out near 15 000, so a works stands
- * about three times a tree — the proportion the owner asked for (*"resources should be roughly triple the size of
- * the trees"*). The rock scatter is what is actually mined, so it keeps a mine's size instead: a boulder a wood
- * cannot match. The owner's 2026-12-02 request is *"making units and resources 2x their current size"*, so the
- * resource boulders grow by `RESOURCE_SCALE` while the trees stay the measure they were.
- */
-const TREE_SCALE = 0.23;
-const RESOURCE_SCALE = 2;
 
-export function buildScatter({ foliage = [], span, capital = 104_000, sampleHeight }) {
-  const group = new THREE.Group();
-  group.name = 'foliage';
-  const trees = foliage.filter((spot) => spot.kind === 'tree');
-  const rocks = foliage.filter((spot) => spot.kind !== 'tree');
-  const dummy = new THREE.Object3D();
-  const tint = new THREE.Color();
-
-  const place = (geometry, material, spots, size, lift) => {
-    const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, spots.length));
-    let drawn = 0;
-    spots.forEach((spot, index) => {
-      const height = sampleHeight(spot.x, spot.z);
-      if (!(height > 0)) return;
-      const scale = (spot.scale ?? 1) * size;
-      dummy.position.set((spot.x - 0.5) * span, height + scale * lift, (spot.z - 0.5) * span);
-      dummy.rotation.set(0, spot.spin ?? index, 0);
-      dummy.scale.set(scale, scale, scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(drawn, dummy.matrix);
-      // A little colour variance per instance: a wood of one green is a wood of plastic.
-      tint.setScalar(0.84 + (((index * 2654435761) >>> 0) / 4294967296) * 0.32);
-      mesh.setColorAt(drawn, tint);
-      drawn += 1;
-    });
-    mesh.count = drawn;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.frustumCulled = false;
-    group.add(mesh);
-    return mesh;
-  };
-
-  if (trees.length) {
-    place(
-      new THREE.CylinderGeometry(0.16, 0.26, 2.4, 6),
-      new THREE.MeshStandardMaterial({ color: 0x4b3a26, roughness: 0.92 }),
-      trees, capital * 0.09 * TREE_SCALE, 1.2,
-    );
-    place(
-      new THREE.ConeGeometry(1.25, 3.1, 8),
-      new THREE.MeshStandardMaterial({ color: 0x2d5230, roughness: 0.88 }),
-      trees, capital * 0.2 * TREE_SCALE, 2.6,
-    );
-    place(
-      new THREE.ConeGeometry(0.92, 2.2, 7),
-      new THREE.MeshStandardMaterial({ color: 0x36613a, roughness: 0.86 }),
-      trees, capital * 0.18 * TREE_SCALE, 4.2,
-    );
-    // A low bush at the foot of every tree: the ground under a wood is not lawn.
-    place(
-      new THREE.IcosahedronGeometry(0.9, 0),
-      new THREE.MeshStandardMaterial({ color: 0x3c6b3c, roughness: 0.9, flatShading: true }),
-      trees, capital * 0.07 * TREE_SCALE, 0.5,
-    );
-  }
-  if (rocks.length) {
-    place(
-      new THREE.IcosahedronGeometry(1.1, 1),
-      new THREE.MeshStandardMaterial({ color: 0x6b6f75, roughness: 0.95, flatShading: true }),
-      rocks, capital * 0.26 * RESOURCE_SCALE, 0.6,
-    );
-  }
-  return group;
-}

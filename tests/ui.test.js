@@ -52,15 +52,16 @@ test('the planet is its own 3D map, with an editor palette', () => {
   assert.match(planet, /relief: 7_800_000/, 'the relief scales with the map, so the topography is stretched, not flattened');
   assert.match(planet, /export const MAP_GROWTH = 1_000/, 'a thousand: fifty from the first pass, twenty from the second');
   // The owner's rule (2026-12-01): *"odetnij rozmiar bazy od map groths żadne budynki niepowinny być z tym
-  // powiązane"* — the world grows, what stands on it does not, or the room between towns never changes.
-  assert.match(planet, /export const BUILD_SCALE = 200/, 'the things on the ground are measured by their own unit, four times what the old world needed');
+  // powiązane"* — the world grows, what stands on it does not, or the room between towns never changes. What stands on
+  // it does answer the owner's 2026-12-02 word, though: *"mają być większe w stosunku do mapy powierzchni planety"*.
+  assert.match(planet, /export const BUILD_SCALE = 200 \* ART_SCALE/, 'the things on the ground are thirty times what the old build unit drew');
   assert.match(planet, /export const BASE_SIZE = 520 \* BUILD_SCALE/, 'the capital is measured in build units, not in map growth');
   assert.match(planet, /export const BUILDING_SIZE = 230 \* BUILD_SCALE/, 'and so is every other building');
   assert.doesNotMatch(planet, /(BASE_SIZE|BUILDING_SIZE) = \d+ \* MAP_GROWTH/, 'no building is tied to the map growth');
   assert.doesNotMatch(planet, /Geometry\([^)]*MAP_GROWTH/, 'no mesh standing on the ground is measured in map units');
-  assert.match(planet, /controls\.minDistance = 300;/, 'the eye may come down to a 26 000-unit capital');
+  assert.match(planet, /controls\.minDistance = 300 \* ART_SCALE;/, 'the eye may come down to a capital, and the capital grew with the art');
   assert.match(planet, /controls\.addEventListener\('end'/, 'and the orbit point steps back onto the ground when a zoom ends');
-  assert.match(planet, /const OPEN_REACH = SCALE \* 0\.012/, 'the capital shot frames a town, so the models are in frame when the middle click asks for it');
+  assert.match(planet, /const OPEN_REACH = Math\.max\(SCALE \* 0\.012, BASE_SIZE \* 2\.4\)/, 'the capital shot frames a town — and the town grew with the art, so the framing follows the capital');
   // The owner, 2026-12-02: *"camera on planet surface should start from a look from above highest it can be before
   // switching camera"* — the ground opens on the whole map from its far stop, not on the capital.
   assert.match(planet, /function overviewShot\(direction = null\)/, 'the ground opens on an overview shot');
@@ -70,9 +71,25 @@ test('the planet is its own 3D map, with an editor palette', () => {
   assert.match(planet, /if \(!panDrag\.moved\) capitalShot\(\);/, 'and it is the middle click that takes it');
   assert.match(planet, /overviewShot\(direction\);/, 'a bearing from the sector only leans the overhead opening look');
   assert.match(planet, /export const UNIT_SIZE = 46 \* BUILD_SCALE \* 3 \* 2/, 'a unit is twice the footprint it had after the first legibility pass');
-  const art = readFileSync(new URL('../public/surface-art.js', import.meta.url), 'utf8');
-  assert.match(art, /const RESOURCE_SCALE = 2/, 'the resource boulders are twice their current size');
-  assert.match(art, /capital \* 0\.26 \* RESOURCE_SCALE/, 'and the resource scatter is the thing that uses the scale');
+  // The owner, 2026-12-02: *"improve the map make them photorealistic with foliage rocks formation for resources water and
+  // trees"* — the surface lives on a rule over the ground near the eye, not on a list of 3 500 plants.
+  const life = readFileSync(new URL('../public/foliage.js', import.meta.url), 'utf8');
+  assert.match(planet, /import \{ createFoliage \} from '\.\/foliage\.js'/, 'the surface plants from the field');
+  assert.match(planet, /life\?\.update\(camera\.position, controls\.target, clock\.elapsedTime\)/, 'and the field follows the eye every frame');
+  assert.match(planet, /function groundAt\(x, z\)/, 'the field is fed the height, the slope and the tile under it');
+  assert.match(life, /export function createFoliage\(\{ span, capital = 104_000, groundAt, life = 1 \}\)/, 'the field takes the world and its share of life');
+  const rules = readFileSync(new URL('../public/foliage-field.js', import.meta.url), 'utf8');
+  assert.match(rules, /export const ART_SCALE = 30/, 'the art scale is one number for the ground and the field');
+  assert.match(rules, /cell: 3_600 \* ART_SCALE/, 'the field\'s slots are that much larger too, so a wood stays a wood');
+  assert.match(rules, /export const FIELD = Object\.freeze\(\{/, 'the pool sizes are one table');
+  for (const species of ['conifer', 'broadleaf', 'palm', 'snag', 'bush', 'boulder', 'oreRock', 'oreCrystal', 'tuft']) {
+    assert.ok(life.includes(`${species}: [`), `the field draws a ${species}`);
+  }
+  assert.match(rules, /export function densityFor\(ground, species, life = 1, wood = 0\.55\)/, 'what grows is a rule over the ground and its cover');
+  assert.match(rules, /export function clusterAt\(x, z\)/, 'and the cover is a landscape, not a speckle');
+  assert.match(rules, /export function hash2\(x, y, seed = 0\)/, 'and a cell is the same cell forever');
+  assert.match(life, /function rebuild\(radius\)/, 'the pool is refilled from the cells in reach');
+  assert.match(life, /makeBarkTexture|makeLeafTexture|makeBladeTexture|makeRockTexture/, 'the textures are painted, not downloaded');
   assert.match(planet, /logarithmicDepthBuffer: true/, 'a six-million-unit ground needs the logarithmic depth buffer');
   assert.match(planet, /PerspectiveCamera\(48, 1, 100, SCALE \* 6\.7\)/, 'the far plane follows the world, so the whole planet is in reach');
   assert.match(planet, /300_000 \/ SCALE/, 'and a fog density that scales the other way, or the horizon vanishes');
