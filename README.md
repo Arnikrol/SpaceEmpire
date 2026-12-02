@@ -264,50 +264,23 @@ map, and when the turn resolves the HUD, the palette and the panel turn into the
 his eyes. The BUILD row cannot invent a capital: its `Main base` chip is disabled until the world
 holds one, and then only gives it a spot.
 
-`Terrains` in that toolbar opens the **terrain workbench** (`terrain-editor.html`, a dev page, not
-part of the game): every ground the manifest names — nine files and the capital — drawn one at a
-time by the *same* `fitTerrain` the planet map uses, with `Check all` walking the whole list and
-reporting triangles per file. A ground that arrives turned, too big or sunk into the sea is fixed by
-numbers (`scale`, `yaw`, `pitch`, `lift`, `fit by`), and one authored as a wide strip by `tile x` /
-`tile z` — copies side by side, mirrored so the ground meets; saved to `models/terrain-overrides.json`
-(loopback only), and the planet map applies that table as it loads.
+### The editor is another project
 
-`Maps` next to it opens **our own space editor** (`map-editor.html`, also a dev page, three.js like
-the game itself) — two floors of the same game in one page:
+**This repo is the game.** It plays: a galaxy, sectors, battles, worlds to land on. It carries **no authoring
+tools** — no terrain workbench, no map painter, no asset shelf in its toolbar — because authoring lives in
+**`Editor3D`** (the `space-empire-editor` project, Vite + React Three Fiber, `npm run dev` → `:5173`). That
+project is the one place art and maps are made: the terrain workbench (`/tools/terrain-editor.html`), the map
+editor (`/tools/map-editor.html`, galaxy overrides and the per-world tile maps, in Tiled's own file shape), and
+the asset shelf (`/tools/assets.html`, every model and the numbers that place it). Its dev server proxies
+`/game/*` to this server, so those tools read the game's models and write them back through the same door.
 
-- **Galaxy.** The stars a seed deals (`generateGalaxy`, the game's own rule), drawn in three
-  dimensions on the galactic plane with the relay lanes between them. A star is clicked to pick it,
-  **dragged to move it** (it slides on its own horizontal plane, the camera stays put), and named,
-  typed and sized in the panel on the right. `Save to game` writes every star's row to
-  `public/models/galaxy-overrides.json` through `POST /api/dev/galaxy` (loopback only), and the server
-  reads that table when it **deals the next match** — the rows land before the homeworlds are picked and
-  the lanes laid, so the galaxy arranged here is the galaxy played. A match already under way keeps the
-  galaxy it was dealt. `Reset to seed` forgets the hand edits.
-- **Surface.** The picked star's own ground, loaded from the manifest by planet kind and fitted by the
-  planet map's own `fitTerrain` (with its overrides), with the tile map **painted straight onto the
-  relief**: a 48 × 48 grid of quads, each laid on the highest ground it covers, so paint climbs the
-  ridges with the terrain. (The `Editor3D` project paints a planet's surface at the twenty-times size —
-  960 × 960 cells — and can seed it from a downloaded ground's own heights; this page stays the quick
-  two-dimensional one.) A map is a stack of **layers** (visibility, lock, painted-cell count) and the
-  tools are Tiled's: **Stamp** with a brush from 1 to 8, **Rect**, **Fill**, **Erase**, **Pick**,
-  **Pan**, plus undo/redo and the usual keys (`B R F E I H`, `[` `]`, `1`–`9`, `Ctrl+Z`, `Ctrl+G`). It
-  writes `public/models/maps/<system>-surface.json` through `POST /api/dev/map`, reads one back, and
-  downloads a `.tmj` — the file is Tiled's own (`type: "map"`, `orientation: "orthogonal"`, one tileset
-  whose tiles carry `terrain`/`colour`/`height`, one `tilelayer` per layer), so it opens in **Tiled
-  1.12** unchanged and a map made in Tiled imports here.
+The seam between the two is **data, one direction**: the game *serves* `models/` and *reads* the tables
+(§ The maps are a chain and the files the editor writes), and it owns the write endpoints the editor calls —
+`POST /api/dev/terrain`, `/api/dev/manifest`, `/api/dev/asset`, `/api/dev/galaxy`, `/api/dev/map`, every one of
+them loopback only, so a stranger's browser on the network cannot write this machine's files. Nothing in the
+game imports the editor, and nothing in the editor imports the game's views: it renders with its own scene and
+loads the game's art as data.
 
-`Assets` opens the **asset editor** (`assets.html`, the third dev page) — every model the game draws,
-with the numbers that place it. The shelf is the manifest: the nine grounds, the capital, the thirteen
-hull classes (a slot with no file on disk is shown in red and the game draws its procedural stand-in),
-plus any `.glb` sitting in `models/` that is in no slot yet. The stage draws the picked model with the
-game's own `fitTerrain` / `fitModel` — grounds by footprint, hulls at their arena length with the
-manifest's nose correction applied — beside its box and triangle count. What can be changed: the **fit**
-(`scale`, `lift`, `yaw`, `pitch`, saved to `models/terrain-overrides.json`, which the game reads at
-boot), a hull's **nose** (saved to the manifest's `nose` table), and the **slot** the asset belongs to.
-**New asset…** (or dropping a file on the page) uploads a `.glb` to `models/<group>/` through
-`POST /api/dev/asset` — rejected unless it really is a GLB — then `Add to that slot` registers it in the
-manifest through `POST /api/dev/manifest`, which merges only the fields it knows (`terrains`, `buildings`,
-`ships`, `nose`) and empties a slot when given `null`. Every one of those writes is loopback only.
 
 ### Sectors and battles
 
@@ -630,8 +603,8 @@ textures silently dropped. `buildings/mainbase.glb` is the capital's art, fitted
 footprint and laid flat. The recipe and the credit line for each file are in
 `models/CREDITS.md`.
 
-`models/terrain-overrides.json` is the fit table the **terrain workbench** writes and the
-planet map reads: `{ "terrains": { "terrains/barren.glb": { "tileX": 1, "tileZ": 2 } }, "buildings": {} }`.
+`models/terrain-overrides.json` is the fit table the **editor** writes and the planet map reads:
+`{ "terrains": { "terrains/barren.glb": { "tileX": 1, "tileZ": 2 } }, "buildings": {} }`.
 A missing or empty file means every ground is drawn exactly as authored, so the table is a
 tuning record, never a requirement.
 
@@ -640,11 +613,10 @@ mirroring alternate copies so the heights meet at the seam, and the whole tiled 
 the map — `terrains/barren.glb` is 1 × 2 for that reason (300 000 × 256 136 rather than
 300 000 × 138 452).
 
-The workbench's **MAP** row makes that a map editor: `Copy at cursor` arms, a click on the ground
-sets another copy of the landmass down where the pointer is, and `Rotate 90°`, `Mirror ↔`, `Mirror ↕`,
-`Remove` and `Clear map` shape the layout piece by piece (pieces are `u` widths and `v` depths from
-the first). A hand-placed layout is written as `pieces` in the same table, so the planet map draws it
-as arranged.
+The table carries a hand-placed layout too: a row may hold `pieces` — `u` widths and `v` depths from the
+first piece, each with its own turn — and the planet map draws it as arranged. Laying those pieces out is
+the editor's **MAP** row (`Copy at cursor` arms, a click sets a copy of the landmass down, `Rotate 90°`,
+`Mirror ↔`, `Mirror ↕`, `Remove`, `Clear map` shape it); the game only reads the result.
 
 The six hull files are the Battleships arena's own fleet, copied into `models/bships/`
 with a `bs-` prefix: `bs-sabre` → scout, `bs-hydra` → corvette, `bs-lexington` → colony

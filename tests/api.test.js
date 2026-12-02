@@ -364,7 +364,7 @@ test('a meeting with a captain becomes a battle they play by hand, not a dice ro
     await api.close();
   }
 });
-test('the terrain workbench has a table it can save to, on this machine only', async () => {
+test('the editor\u2019s fit table has a door to save to, on this machine only', async () => {
   const publicDir = mkdtempSync(path.join(tmpdir(), 'space-empire-public-'));
   mkdirSync(path.join(publicDir, 'models'), { recursive: true });
   const file = path.join(publicDir, 'models', 'terrain-overrides.json');

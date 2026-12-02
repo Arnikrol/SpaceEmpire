@@ -1,5 +1,5 @@
 /**
- * The terrain table: what the workbench (`terrain-editor.html`) writes and the planet map reads.
+ * The terrain table: what the **editor** writes and the planet map reads.
  *
  * A downloaded ground arrives at whatever scale and orientation its author left it in. The fit in
  * `model-art.js` already handles the common case, but a particular file may sit better turned, a
@@ -8,7 +8,9 @@
  * the y axis, `axis` is which extent is fitted to the map (`footprint` or `longest`).
  *
  * The table lives at `models/terrain-overrides.json` and is served like any other file, so the game
- * reads it without an endpoint; only the workbench needs one to write it (loopback only).
+ * reads it without an endpoint; only the editor writes it, and it does that through the game's
+ * `POST /api/dev/terrain` (loopback only). The editor is its own project — `Editor3D`, on `:5173` —
+ * and the game carries no authoring tools of its own.
  */
 
 /** The numbers a row may carry, in the order the editor shows them. */

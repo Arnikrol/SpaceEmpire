@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
@@ -268,24 +268,40 @@ test('the planet has the colony ship’s menu, and that is how a base is founded
   assert.match(game, /building\.key === 'mainbase' && !holdsBase/, 'the palette cannot invent a base');
 });
 
-test('the terrain workbench draws every ground the way the planet map does', () => {
-  const page = readFileSync(new URL('../public/terrain-editor.html', import.meta.url), 'utf8');
+test('the game carries no authoring tools: the editor is another project', () => {
+  // The owner (2026-12-02): *"i think the game and map editor got mixed in with each other lets keep the two
+  // separate"*. Authoring lives in `Editor3D` (the `space-empire-editor` project, `:5173`); this repo is the game and
+  // ships no terrain workbench, no map painter and no asset shelf of its own.
+  for (const page of ['terrain-editor.html', 'map-editor.html', 'assets.html']) {
+    assert.equal(existsSync(new URL(`../public/${page}`, import.meta.url)), false, `${page} is an editor page living in the game`);
+    assert.ok(!html.includes(`href="${page}"`), `the game links to ${page}`);
+  }
+  assert.ok(!/id="planet-(terrains|maps|assets)"/.test(html), 'the planet toolbar carries editor buttons');
+  // The seam is **data**: the game serves `models/` and owns the write doors the editor calls.
+  const app = readFileSync(new URL('../lib/app.js', import.meta.url), 'utf8');
+  const routes = new Set([...app.matchAll(/parts\[2\] (?:===|!==) '([a-z]+)'/g)].map((match) => match[1]));
+  for (const route of ['asset', 'assets', 'manifest', 'terrain', 'galaxy', 'map']) {
+    assert.ok(routes.has(route), `the game lost its /api/dev/${route} door`);
+  }
+  // § The editor is another project writes the boundary down, so it cannot drift back in unnoticed.
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.match(readme, /### The editor is another project/, 'the README says where the editor is');
+  assert.match(readme, /Editor3D/, 'and names the project');
+  for (const tool of ['/tools/terrain-editor.html', '/tools/map-editor.html', '/tools/assets.html']) {
+    assert.ok(readme.includes(tool), `the README does not name ${tool}`);
+  }
+});
+
+test('a ground fitted in the editor is the ground the planet map draws', () => {
   const planet = readFileSync(new URL('../public/planet3d.js', import.meta.url), 'utf8');
   const overrides = readFileSync(new URL('../public/terrain-overrides.js', import.meta.url), 'utf8');
-  const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  // The workbench is not a second renderer: it fits with the game's own `fitTerrain` + options.
-  assert.match(page, /import \{ applyGroundDetail, fitTerrain, loadModel \} from '\.\/model-art\.js'/, 'the workbench uses the game loader');
-  assert.match(page, /import \{[^}]*fitOptions[^}]*\} from '\.\/terrain-overrides\.js'/, 'and the game fit options');
-  assert.match(page, /manifest\.terrains/, 'it lists what the manifest names, not a copy');
-  assert.match(page, /async function checkAll\(\)/, 'Check all walks every ground');
-  // The view reads the same table the workbench writes, for grounds and for the capital.
+  // The view reads the table the editor writes, for grounds and for the capital.
   assert.match(planet, /loadTerrainOverrides\(\)/, 'the planet map reads the table');
   assert.match(planet, /fitOptions\(overrideFor\(table, 'terrains', slot\)\)/, 'a ground is fitted through its row');
   assert.match(planet, /fitOptions\(overrideFor\(table, 'buildings', BUILDING_SLOTS\.mainbase\), \{ pitch: -90, squash: 1 \}\)/, 'and so is the capital');
   assert.match(overrides, /export function overrideFor/, 'one lookup, both spellings of a slot');
   assert.match(overrides, /export async function loadTerrainOverrides/, 'and one reader');
-  // Reachable from the planet map, and the table ships as an empty file rather than a 404.
-  assert.match(index, /href="terrain-editor\.html"/, 'the planet toolbar opens the workbench');
+  // The table ships as an empty file rather than a 404, so a world with no hand tuning still loads.
   const table = JSON.parse(readFileSync(new URL('../public/models/terrain-overrides.json', import.meta.url), 'utf8'));
   assert.deepEqual(Object.keys(table).sort(), ['buildings', 'terrains']);
 });
@@ -299,128 +315,22 @@ test('a ground authored as a strip is tiled until it covers the map', () => {
   assert.match(art, /tile = \[1, 1\], tileOverlap/, 'the fit takes a tile count');
   assert.match(art, /const flipZ = iz % 2 === 1;/, 'alternate copies are mirrored about the seam');
   assert.match(art, /twin\.side = THREE\.DoubleSide;/, 'and a mirrored copy wears a double-sided material');
-  // The table carries it, so the planet map and the workbench both read it.
+  // The table carries it, so the planet map and the editor agree about it.
   assert.match(overrides, /row\.tileX = tileX;/, 'a row can say how a ground tiles');
   assert.match(app, /row\.tileX = tileX;/, 'and a save keeps those fields');
   assert.deepEqual(table.terrains['terrains/barren.glb'], { tileX: 1, tileZ: 2 }, 'barren, the strip, is tiled twice along z');
 });
 
-test('the workbench is a map editor: a landmass is copied, placed, turned and mirrored', () => {
-  const page = readFileSync(new URL('../public/terrain-editor.html', import.meta.url), 'utf8');
+test('a hand-placed layout is data the planet map draws', () => {
   const art = readFileSync(new URL('../public/model-art.js', import.meta.url), 'utf8');
   const overrides = readFileSync(new URL('../public/terrain-overrides.js', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../lib/app.js', import.meta.url), 'utf8');
-  // The map is a list of pieces, each placed at u widths and v depths from the first.
+  // The map is a list of pieces, each placed at u widths and v depths from the first — written by the editor's MAP row.
   assert.match(art, /if \(Array\.isArray\(pieces\) && pieces\.length\)/, 'a hand-placed layout wins over the grid');
   assert.match(art, /copy\.position\.x = \(Number\(piece\?\.u\) \|\| 0\) \* width;/, 'a piece is placed by widths');
   assert.match(art, /copy\.position\.z = \(Number\(piece\?\.v\) \|\| 0\) \* depth;/, 'and by depths');
   assert.match(art, /if \(turn\) copy\.rotation\.y = turn;/, 'a piece can be turned');
-  // The editor arms a copy and places it where the pointer is.
-  assert.match(page, /id="map-copy"/, 'the map has a copy tool');
-  assert.match(page, /state\.mapTool !== 'copy'/, 'which only acts when armed');
-  assert.match(page, /pieceWidth: Math\.max\(1, firstBox\.max\.x - firstBox\.min\.x\)/, 'a click is measured in pieces of the ground');
-  assert.match(page, /pieces\.push\(\{ u, v \}\);/, 'and puts another piece down');
-  for (const id of ['map-rotate', 'map-mirror-x', 'map-mirror-z', 'map-remove', 'map-clear']) {
-    assert.ok(page.includes(`id="${id}"`), `the map editor has ${id}`);
-  }
   // The layout travels in the table, through the same save path, and is cleaned on the way in.
   assert.match(overrides, /row\.pieces = pieces;/, 'a row can carry the layout');
   assert.match(app, /row\.pieces = pieces;/, 'and a save keeps it');
 });
-
-test('the map editor is our own, in Tiled\u2019s shape, and it paints layers', () => {
-  const page = readFileSync(new URL('../public/map-editor.html', import.meta.url), 'utf8');
-  // Tiled's own file shape, so a map made here opens in Tiled and one made in Tiled opens here.
-  assert.match(page, /type: 'map'/, 'a map says it is a map');
-  assert.match(page, /orientation: 'orthogonal'/, 'in Tiled\u2019s orthogonal orientation');
-  assert.match(page, /tiledversion: '1\.12\.2'/, 'written against the version on this machine');
-  assert.match(page, /type: 'tilelayer'/, 'a layer is a tilelayer');
-  assert.match(page, /nextlayerid: state\.layers\.length \+ 1/, 'Tiled\u2019s own bookkeeping');
-  assert.match(page, /name: 'terrains'/, 'one tileset');
-  assert.match(page, /name: 'terrain', type: 'string'/, 'each tile says which terrain it is');
-  assert.match(page, /name: 'height', type: 'int'/, 'and how high it stands');
-  // The tools Tiled puts on its bar: stamp, block, fill, erase, pick, and panning.
-  for (const tool of ['stamp', 'rect', 'fill', 'erase', 'pick', 'pan']) {
-    assert.ok(page.includes(`id="tool-${tool}"`), `the editor has a ${tool} tool`);
-    assert.match(page, new RegExp(`if \\(key === '\\w'\\) setTool\\('${tool}'\\)`), `${tool} has a key`);
-  }
-  // Layers behave like layers: add, move, hide, lock, clear, delete, and a count of painted cells.
-  for (const id of ['layer-add', 'layer-up', 'layer-down', 'layer-clear', 'layer-delete']) {
-    assert.ok(page.includes(`id="${id}"`), `the layers panel has ${id}`);
-  }
-  assert.match(page, /row\.visible = !row\.visible;/, 'a layer can be hidden');
-  assert.match(page, /row\.locked = !row\.locked;/, 'and locked against painting');
-  assert.match(page, /const painted = \(row\) => row\.data\.reduce/, 'a layer counts its own cells');
-  // A cell is a gid and 0 is empty, the numbering Tiled uses.
-  assert.match(page, /gid > 0 && gid <= PALETTE\.length/, 'a gid past the palette is not a tile');
-  assert.match(page, /data\[i\] = Number\.isFinite\(gid\) && gid > 0/, 'and reading a map empties it');
-  // Undo, redo, and the file: save to the game, download as .tmj, import one back.
-  assert.match(page, /function undo\(\)/, 'the editor can undo');
-  assert.match(page, /function redo\(\)/, 'and redo');
-  assert.match(page, /\/api\/dev\/map',/, 'a map is saved through the dev endpoint');
-  assert.match(page, /\.tmj`/, 'and downloaded as one');
-  assert.match(page, /state\.drag = \{ kind: 'rect'/, 'the block tool drags a rectangle');
-  assert.match(page, /window\.__mapEditor = \{/, 'with a probe on the console');
-});
-
-test('the planet map links to both dev tools', () => {
-  const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(page, /href="terrain-editor\.html"/, 'the terrain workbench');
-  assert.match(page, /href="map-editor\.html"/, 'and the map editor');
-});
-
-
-test('the space editor is three dimensional, on the galaxy and on the surface', () => {
-  const page = readFileSync(new URL('../public/map-editor.html', import.meta.url), 'utf8');
-  // Three.js, one camera, one orbit: both floors are drawn in three dimensions.
-  assert.match(page, /import \* as THREE from 'three'/, 'the editor is a three.js page');
-  assert.match(page, /OrbitControls/, 'with an orbit camera');
-  assert.match(page, /new THREE\.PerspectiveCamera/, 'and a perspective eye');
-  // Galaxy: the seed deals the stars, and a star is a sphere with a label and a pick ring.
-  assert.match(page, /generateGalaxy\(\{ seed: state\.seed/, 'the galaxy is the game  s own deal');
-  assert.match(page, /new THREE\.SphereGeometry/, 'a star is drawn as a sphere');
-  assert.match(page, /new THREE\.TorusGeometry/, 'the picked star wears a ring');
-  assert.match(page, /state\.drag = \{ kind: 'star', id \}/, 'a star is dragged, not typed');
-  // Surface: the ground is the planet map's own fit, and the paint is a mesh on its relief.
-  assert.match(page, /fitTerrain\(source, TERRAIN\.size, fitOptions\(/, 'the ground is fitted the way the planet map fits it');
-  assert.match(page, /function buildPaintMesh\(\)/, 'the tile map is a mesh dropped on the ground');
-  assert.match(page, /cellHeight\.push\(Math\.max\(\.\.\.corners\)/, 'a cell sits on the highest ground it covers');
-  // Two files, one per floor.
-  assert.match(page, /fetch\('\/api\/dev\/galaxy'/, 'the galaxy saves through its own endpoint');
-  assert.match(page, /fetch\('\/api\/dev\/map',/, 'and a surface through the map endpoint');
-  assert.match(page, /function serializeGalaxy\(\)/, 'every star has a row');
-  assert.match(page, /type: 'map'/, 'the surface is Tiled JSON');
-  assert.match(page, /window\.__mapEditor = \{/, 'with a probe on the console');
-});
-
-
-test('the asset editor lists the models, edits their fit, and can add a new one', () => {
-  const page = readFileSync(new URL('../public/assets.html', import.meta.url), 'utf8');
-  // The shelf is the manifest: grounds, buildings, hulls — and a file on disk that is in no slot yet.
-  assert.match(page, /for \(const kind of GROUND_KINDS\)/, 'the grounds come from the manifest');
-  assert.match(page, /Object\.entries\(manifest\.buildings \?\? \{\}\)/, 'so do the buildings');
-  assert.match(page, /Object\.entries\(manifest\.ships \?\? \{\}\)/, 'and the hulls');
-  assert.match(page, /fetch\('\/api\/dev\/assets'\)/, 'a model on disk but in no slot is still on the shelf');
-  // Edited with the game's own fit, and written to the table the game reads.
-  assert.match(page, /fitTerrain\(source, TERRAIN\.size/, 'a ground is drawn by the planet map  s own fit');
-  assert.match(page, /fitModel\(source, SHIP_LENGTH \* view\.scale\)/, 'a hull by the arena  s length');
-  assert.match(page, /fetch\('\/api\/dev\/terrain'/, 'the fit is saved to the overrides table');
-  assert.match(page, /fetch\('\/api\/dev\/manifest'/, 'a slot is saved to the manifest');
-  // New art: bytes up, then registered.
-  assert.match(page, /fetch\('\/api\/dev\/asset'/, 'a new model is uploaded');
-  assert.match(page, /'x-group': group/, 'to its own folder');
-  assert.match(page, /document\.addEventListener\('drop'/, 'a dropped file is a new asset too');
-  assert.match(page, /nose\b/, 'and a hull  s nose correction is editable');
-  assert.match(page, /window\.__assets = \{/, 'with a probe on the console');
-});
-
-test('the planet map links to all three dev tools', () => {
-  const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(page, /href="terrain-editor\.html"/, 'the terrain workbench');
-  assert.match(page, /href="map-editor\.html"/, 'the space editor');
-  assert.match(page, /href="assets\.html"/, 'and the asset editor');
-});
-
-
-
-
