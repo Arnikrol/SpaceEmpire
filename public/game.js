@@ -317,6 +317,8 @@ function openPlanet(systemId = ui.selected) {
       onGround: () => closeBasePanel(),
       // No room is a refusal, not a silent miss: the hint says what already owns the ground.
       onRefuse: (message) => { $('planet-hint').textContent = message; },
+      // And a thing set down says so, or a refusal would still be on the hint over a building that is standing.
+      onPlaced: (label) => { $('planet-hint').textContent = `${label} set down — pick another, or put the pointer away.`; },
     });
   }
   const base = baseSpotOf(system);

@@ -537,16 +537,20 @@ function openProbes(key, count) {
   return probes;
 }
 
-/** Is a course free for combat — no field's edge and no gas bank between the two ends? */
+/**
+ * Is a course free for combat — no stone's field between the two ends? A gas bank is **not** a wall: the owner's rule
+ * (2026-12-02) is *"nebulas shouldnt have a hitbox it just should detect once the ship is inside it since then it can not
+ * be targeted by enemies"*, so a course may be laid through a bank and it is the bank's sensors, not its surface, that
+ * matter (`insideNebula`, `lineInNebula`).
+ */
 export function courseOpen(terrain, a, b) {
-  if ((terrain?.nebulas ?? []).some((bank) => segmentGap(a, b, bank) <= bank.r)) return false;
   return !(terrain?.rocks ?? []).some((rock) => !rock.destroyed && segmentGap(a, b, rock) <= fieldReachOf(rock));
 }
 
 /**
  * What share of the sector is open water: the fraction of courses through the space a captain may
- * fly in that meet neither gas nor a stone's field. The owner's rule is that this is half — the
- * rest of the sky is filled, and no more (`SECTOR.openShare`).
+ * fly in that miss every stone's field. The owner's rule is that this is half — the rest of the sky
+ * is filled, and no more (`SECTOR.openShare`).
  */
 export function sectorOpenShare(terrain, count = SECTOR.probes) {
   const probes = openProbes(terrain?.key ?? 'sector', count);
@@ -773,7 +777,8 @@ export function sectorTerrain(system = {}) {
     if (!centre) continue;
     const bank = { id: `nebula-${index}`, x: Math.round(centre.x), y: Math.round(centre.y), z: Math.round(centre.z), r };
     nebulas.push(bank);
-    close(bank, bank.r);
+    // A bank closes no course: it is a place to hide, not a wall (`courseOpen`). Only its own spacing keeps it clear of
+    // its neighbours, so the fog reads as separate places.
   }
 
   // Then the fill, which is the owner's rule rather than a shape: half the sky is open water and
@@ -783,7 +788,12 @@ export function sectorTerrain(system = {}) {
   // never packed past it.
   const openTarget = Math.round(probes.length * SECTOR.openShare);
   for (let guard = 0; open > openTarget && rocks.length < SECTOR.rocks && guard < 12_000; guard += 1) {
-    const anchor = rocks.length && roll() < 0.72 ? rocks[Math.floor(roll() * rocks.length)] : null;
+    // A field thickens before a new one is born — but only while there is stone left to spare. A bank no longer closes
+    // courses (`courseOpen`), so the whole half-empty sky is filled by stones now, and clumping all the way to the cap
+    // would run out of stone with the gauge still short. Toward the end the fill spreads into open sky, which closes
+    // more courses for the same number of stones.
+    const spare = 1 - rocks.length / SECTOR.rocks;
+    const anchor = rocks.length && roll() < 0.72 * spare ? rocks[Math.floor(roll() * rocks.length)] : null;
     if (!anchor) {
       stone(inBand());
     } else {

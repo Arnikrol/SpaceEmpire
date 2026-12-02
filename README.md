@@ -218,6 +218,31 @@ drawn three-quarters on still fills its tile. A picture is rendered once and kep
 `localStorage` under a versioned key (older versions pruned), so a rebuilt menu paints instantly; a
 browser without WebGL keeps the frames and the words.
 
+**Every world has its own ground, in its own colours, and half of it is fit to build on.** The owner's ask
+(2026-12-02): *"create a new map for the planet surface based on their size and color use similar colors for the
+surface and lets have at least 50% flat surface we can place buildings only on flat surface"*. `public/surface-map.js`
+builds one world's surface: the studio board (`models/terrains/studio/heightmap.json`, authored in
+procedural-terrains.com) is read through the world's own symmetry — a rotation and a mirror folded from its id — so
+two terrans are two coastlines and not one copied twice, ranked to the type's own sea share, and then **flattened**:
+the plains are the blurred country with a roll left in them, the high country keeps its own field, and the line between
+them is bisected until at least half the land passes `flatEnough`. `SURFACE_TYPES` carries each type's sea share, snow
+line, tree share, colours and water: a terran is the green world, an ice world white and blue, a volcanic one basalt
+against ember with lava in its hollows, an ocean world mostly sea. The flatness limit is an **angle** (`limitFor`), so a
+plan worked out on a coarse grid is held to the same ground a 1024-square world is. The palette paints a continuous ramp
+rather than bands, which is what keeps a coast a coast and not a staircase of quads.
+
+**A building needs flat ground, and the pointer says where it is.** With something in hand the placement ghost — a disc
+in the footprint the click will claim, with a halo big enough to read at any zoom — glows **green** where the thing fits
+and **red** where it does not, breathing so it reads as a place rather than paint. Flat ground is the rule for a
+structure: under water is refused as under water, a slope as too steep, a taken spot by the name of what owns it
+(`fitAt`, one rule for the ghost and the click).
+
+**A gas bank is a hiding place, not a hitbox.** The owner's rule: *"nebulas shouldnt have a hitbox it just should detect
+once the ship is inside it since then it can not be targeted by enemies"*. So a course may be laid through a bank and a
+bank closes none of the sector's open shares (`courseOpen` counts stone fields only) — what a bank does is blind the
+sensors: a hull inside one cannot be shot at, cannot shoot out of it, and a shot through it is swallowed (`insideNebula`,
+`lineInNebula`).
+
 **The models are in the world, not only in the menus.** Every structure and ground unit the palette offers
 stands on the planet map as its downloaded art where `models/manifest.json` names a file — the cooling tower
 for the power plant, the chemical refinery for the water works, the mining facility for mine and steel, the
@@ -678,6 +703,7 @@ draws one per fleet.
 | `public/game.js` | The console: order sheet, panels, API calls, invite link. |
 | `public/vue.html`, `public/vue/main.js` | The **Vue console** (`/vue.html`): the empire as panels — resources, worlds, fleets, the path, and the two buttons that end a turn. Vue 3 is pinned in that page's import map exactly as three.js is pinned here (the full build, compiler included), so a component is a plain module: still no bundler, still no packages. It reads the same `space-empire.session` and the same `/api/games` as a seat, so both consoles show one truth. |
 | `public/map3d.js` | The three.js star map; draws only what the state says. |
+| `public/surface-map.js` | One world's ground as arithmetic: the studio board through the world's own symmetry, ranked to its type's sea share, flattened until half the land takes a foundation, and its colours. Pure, no DOM, no clock. |
 | `public/invite-address.js` | Where an invite link may point, and what that address honestly is. |
 | `lib/app.js` | The HTTP surface: static files, games, seats, turns. |
 | `lib/game-store.js` | One JSON file per game, one token per seat. |

@@ -243,7 +243,7 @@ export function createGroundMaterial(atlas) {
  * The sea: waves (two crossed sine sets on a slow drift), a fresnel rim, a sun glint, and a shore that reads — the
  * depth comes from the height grid uploaded as a texture, so shallow water is turquoise and the deep is navy.
  */
-export function createWaterMaterial({ heightTexture, relief, seaLevel, span, sun = new THREE.Vector3(0.42, 0.78, 0.46) }) {
+export function createWaterMaterial({ heightTexture, relief, seaLevel, span, sun = new THREE.Vector3(0.42, 0.78, 0.46), shallow = 0x3fb5c8, deep = 0x0a2a4a }) {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -254,8 +254,9 @@ export function createWaterMaterial({ heightTexture, relief, seaLevel, span, sun
       uSeaLevel: { value: seaLevel },
       uSpan: { value: span },
       uSun: { value: sun.clone().normalize() },
-      uShallow: { value: new THREE.Color(0x3fb5c8) },
-      uDeep: { value: new THREE.Color(0x0a2a4a) },
+      // The world's own water: a sea on a terran world, lava on a volcanic one, meltwater on an ice world.
+      uShallow: { value: new THREE.Color(shallow) },
+      uDeep: { value: new THREE.Color(deep) },
       uSky: { value: new THREE.Color(0x9ec7ff) },
     },
     vertexShader: /* glsl */ `

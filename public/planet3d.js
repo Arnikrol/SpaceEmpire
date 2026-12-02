@@ -18,6 +18,7 @@ import { applyGroundDetail, fitModel, fitTerrain, loadModel } from './model-art.
 import { fitOptions, loadTerrainOverrides, overrideFor } from './terrain-overrides.js';
 import { studioModel } from './resource-render.js';
 import { buildScatter, createGroundMaterial, createWaterMaterial, makeGroundAtlas } from './surface-art.js';
+import { buildSurface, colourAt, flatEnough, SURFACE_TYPES, typeOf as surfaceTypeOf } from './surface-map.js';
 
 /** Where a downloaded ground would be: the manifest's `terrains` slots name the files per type. */
 const TERRAIN_SLOTS = Object.freeze({
@@ -147,7 +148,7 @@ const OPEN_REACH = SCALE * 0.012;
  * capital a sub-pixel speck — `OPEN_REACH` is a region now, so the base and the army are in frame when the world
  * opens.
  */
-const worldGround = { heights: null, resolution: 0, seaLevel: 0.26, tiles: null, width: 0, height: 0, golden: null, forSystem: null, foliage: null };
+const worldGround = { heights: null, resolution: 0, seaLevel: 0.26, tiles: null, width: 0, height: 0, golden: null, forSystem: null, foliage: null, palette: null, water: null, snow: 0.9, trees: 1, surface: null };
 
 /** The detail atlas, built once a session: six 256-square tiles of generated grain on one 1024-square canvas. */
 let groundAtlas = null;
@@ -203,36 +204,25 @@ async function loadStudioBoard() {
   return studioBoard.load;
 }
 
+/** The surfaces built this session, by world identity. */
+const surfaceCache = new Map();
+
 /**
- * The studio board as the planet's own ground: one landscape across the whole world — the plains, the ranges, the
- * lakes — ranked so that a quarter of it is under the water line, exactly as the golden plan is. This is the *"whole
- * current map terrain"* imported from the studio instead of a quilt of repeats of it.
+ * One world's own ground: the studio board read through the world's own symmetry, in the world's own colours, with at
+ * least half its land flat enough to build on (`surface-map.js`). A world is built once a session and cached by its
+ * identity, so coming back to it is instant and its ground never changes under the colony standing on it.
  */
-function studioField() {
-  const grid = studioBoard.grid;
-  const source = studioBoard.heights;
-  if (!grid || !source?.length) return null;
-  const order = Array.from(source.keys()).sort((a, b) => source[a] - source[b]);
-  const heights = new Float32Array(source.length);
-  const seaLevel = worldGround.seaLevel;
-  const beachEdge = Math.min(0.9, seaLevel + 0.03);
-  order.forEach((index, rank) => {
-    const n = rank / Math.max(1, order.length - 1);
-    if (n <= seaLevel) {
-      heights[index] = (n / seaLevel) * seaLevel;
-      return;
-    }
-    if (n <= beachEdge) {
-      heights[index] = seaLevel + ((n - seaLevel) / (beachEdge - seaLevel)) * 0.012;
-      return;
-    }
-    const k = (n - beachEdge) / (1 - beachEdge);
-    heights[index] = seaLevel + 0.012 + Math.pow(k, 1.35) * (1 - seaLevel - 0.012);
-  });
-  return heights;
+function surfaceFor(system) {
+  const key = `${system?.id ?? 'world'}|${system?.type ?? 'terran'}|${system?.size ?? 1}`;
+  if (surfaceCache.has(key)) return surfaceCache.get(key);
+  if (!studioBoard.heights?.length || !studioBoard.grid) return null;
+  const surface = buildSurface({ board: studioBoard.heights, grid: studioBoard.grid, system });
+  surfaceCache.set(key, surface);
+  return surface;
 }
 
 
+/** How steep the ground is at a sample of the height grid, as the rise across one sample. */
 /** How steep the ground is at a sample of the height grid, as the rise across one sample. */
 function boardSlope(heights, stride, ix, iy, resolution) {
   const left = heights[iy * stride + Math.max(0, ix - 1)] ?? 0;
@@ -240,20 +230,6 @@ function boardSlope(heights, stride, ix, iy, resolution) {
   const up = heights[Math.max(0, iy - 1) * stride + ix] ?? 0;
   const down = heights[Math.min(resolution, iy + 1) * stride + ix] ?? 0;
   return Math.hypot(right - left, down - up) * 0.5;
-}
-/** A ground colour from height and steepness, for a board landscape: sea floor, sand, grass, dry upland, stone, snow. */
-function boardColour(sample, slope, seaLevel) {
-  if (sample <= seaLevel) return '#24405a';
-  if (sample <= seaLevel + 0.014) return '#cdbb92';
-  const land = (sample - seaLevel) / Math.max(1e-6, 1 - seaLevel);
-  if (land > 0.95) return '#eef3f6';
-  if (slope > 0.46) return land > 0.8 ? '#b6bcc0' : '#6b665f';
-  if (land < 0.05) return '#6b9350';
-  if (land < 0.26) return '#4d7a3b';
-  if (land < 0.46) return '#647a45';
-  if (land < 0.6) return '#8b8759';
-  if (land < 0.78) return '#8d8478';
-  return '#a8aaa4';
 }
 
 /** The same ten tiles the editor paints with (`TILE_PALETTE`, one-based gids), as the colours the ground takes. */
@@ -288,10 +264,12 @@ function tileGidAt(u, v) {
 }
 
 /**
- * Read the world's own ground: the golden heights (fetched once a session) and the planet's tile map. Returns
- * whether there is a golden ground to build from, which is what decides if the diorama art is used at all.
+ * Read the world's own ground: the surface built for this world (or the golden plan where no studio board is loaded) and
+ * the planet's tile map. Returns whether there is a ground to build from, which is what decides if the diorama art is
+ * used at all.
  */
-async function loadWorldGround(systemId) {
+async function loadWorldGround(system) {
+  const systemId = typeof system === 'string' ? system : system?.id;
   if (!systemId) return false;
   const [mapAnswer, goldenAnswer] = await Promise.all([
     fetch(`models/maps/${systemId}-surface.json`).then((res) => (res.ok ? res.json() : null)).catch(() => null),
@@ -301,17 +279,27 @@ async function loadWorldGround(systemId) {
     loadStudioBoard().catch(() => false),
   ]);
   const golden = goldenAnswer?.golden ?? null;
-  const board = studioField();
-  if (board) {
-    worldGround.heights = board;
-    worldGround.resolution = Math.round(Math.sqrt(board.length)) - 1;
-    worldGround.seaLevel = Number(golden?.terrain?.seaLevel ?? golden?.terrain?.params?.seaLevel ?? 0.26);
+  const surface = surfaceFor(typeof system === 'string' ? { id: system } : system);
+  if (surface) {
+    const type = surfaceTypeOf(surface.type);
+    worldGround.heights = surface.heights;
+    worldGround.resolution = surface.resolution;
+    worldGround.seaLevel = surface.seaLevel;
+    worldGround.palette = surface.palette;
+    worldGround.water = surface.water;
+    worldGround.snow = type.snow;
+    worldGround.trees = type.trees ?? 1;
+    worldGround.surface = surface;
     worldGround.studio = true;
   } else if (golden?.terrain?.heights) {
     worldGround.golden = golden;
     worldGround.heights = decodeGoldenHeights(golden.terrain.heights);
     worldGround.resolution = Number(golden.terrain.params?.resolution) || Math.round(Math.sqrt(worldGround.heights?.length ?? 0)) - 1;
     worldGround.seaLevel = Number(golden.terrain.seaLevel ?? golden.terrain.params?.seaLevel ?? golden.terrain.look?.seaLevel ?? 0.26);
+    worldGround.palette = SURFACE_TYPES.terran.palette;
+    worldGround.snow = SURFACE_TYPES.terran.snow;
+    worldGround.trees = 1;
+    worldGround.surface = null;
     worldGround.studio = false;
   }
   const map = mapAnswer?.map ?? mapAnswer ?? null;
@@ -414,7 +402,7 @@ function groundColour(height, slope, out) {
   return out.copy(COLORS.snow);
 }
 
-export function createPlanetView({ canvas, container, onCount = null, onBase = null, onBaseClick = null, onGround = null, onLeave = null, onRefuse = null } = {}) {
+export function createPlanetView({ canvas, container, onCount = null, onBase = null, onBaseClick = null, onGround = null, onLeave = null, onRefuse = null, onPlaced = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, logarithmicDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x060a12, 1);
@@ -584,6 +572,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   let terrain = null;
   let water = null;
   let grid = null;
+  /** The placement ghost: the disc that says green here, red there. Built the first time something is armed. */
+  let ghost = null;
   /** The downloaded ground, when a `models/terrains/*.glb` has been dropped in. */
   let art = null;
   /** Which file that ground came from — the workbench's key for its row. */
@@ -689,8 +679,8 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       const sample = heights[index] ?? seaLevel;
       field[index] = sample;
       position.setY(index, (sample - seaLevel) * relief);
-      if (worldGround.studio) {
-        colour.set(boardColour(sample, boardSlope(heights, stride, ix, iy, resolution), seaLevel));
+      if (worldGround.palette) {
+        colour.set(colourAt(worldGround.palette, sample, boardSlope(heights, stride, ix, iy, resolution), seaLevel, worldGround.snow));
         // How far this sample sits from the ground around it: hollows shade, spurs catch the light.
         const around = (heights[iy * stride + Math.max(0, ix - 2)] + heights[iy * stride + Math.min(resolution, ix + 2)]
           + heights[Math.max(0, iy - 2) * stride + ix] + heights[Math.min(resolution, iy + 2) * stride + ix]) / 4;
@@ -741,13 +731,22 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
 
     const seaGeometry = new THREE.PlaneGeometry(SCALE, SCALE);
     seaGeometry.rotateX(-Math.PI / 2);
-    // The height grid as a texture, so the sea knows how deep it is at every point and paints a shore.
-    const heightTexture = new THREE.DataTexture(field, resolution + 1, resolution + 1, THREE.RedFormat, THREE.FloatType);
+    // The height grid as a texture, so the sea knows how deep it is at every point and paints a shore. Eight bits a
+    // sample: a float texture needs an extension to be filtered linearly, and where it is missing the shore band comes
+    // out in cells — a sawtooth along every coast. A byte texture is filtered everywhere, and a twelfth of a sample is
+    // far finer than a shore band needs.
+    const samples = new Uint8Array(field.length);
+    for (let index = 0; index < field.length; index += 1) {
+      samples[index] = Math.max(0, Math.min(255, Math.round((field[index] ?? 0) * 255)));
+    }
+    const heightTexture = new THREE.DataTexture(samples, resolution + 1, resolution + 1, THREE.RedFormat, THREE.UnsignedByteType);
     heightTexture.magFilter = THREE.LinearFilter;
     heightTexture.minFilter = THREE.LinearFilter;
     heightTexture.needsUpdate = true;
     water = new THREE.Mesh(seaGeometry, createWaterMaterial({
       heightTexture, relief, seaLevel, span: SCALE,
+      shallow: worldGround.water?.shallow ?? 0x3fb5c8,
+      deep: worldGround.water?.deep ?? 0x0a2a4a,
     }));
     water.position.y = 0;
     water.name = 'sea';
@@ -764,11 +763,18 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   }
 
   /**
-   * Trees and rocks on the authored ground — the golden source's own \`foliage\` list, drawn by \`surface-art.js\` as
+   * Trees and rocks on the authored ground — the golden source's own `foliage` list, drawn by `surface-art.js` as
    * instanced trunks, crowns, bushes and boulders: three draw calls for a wood, whatever stands in it.
+   *
+   * What grows is the world's own: a terran keeps the whole wood, an ice world keeps a fringe of it and a barren or
+   * volcanic world keeps a handful — the same list, thinned by the type's `trees` share, so the owner's *"based on
+   * their size and color"* reaches the vegetation too.
    */
   function addFoliage(relief, field = null) {
-    const list = worldGround.foliage ?? [];
+    const all = worldGround.foliage ?? [];
+    if (!all.length) return;
+    const share = Math.max(0, Math.min(1, worldGround.trees ?? 1));
+    const list = share >= 1 ? all : all.filter((_, index) => (((index * 2654435761) >>> 0) % 1000) / 1000 < share);
     if (!list.length) return;
     const source = field ?? worldGround.heights;
     const stride = worldGround.resolution + 1;
@@ -949,9 +955,10 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     // menu instead of moving it — the owner's rule (2026-12-01).
     if (key === 'mainbase' && placed.base) return null;
     const spot = footprintOf(key === 'mainbase' ? 'base' : 'building', key);
-    const clash = clashAt(point, spot.r);
-    if (clash) {
-      onRefuse?.(`No room: ${clash.what} already has that ground — ${BUILDINGS[key]?.label ?? key} needs its own.`);
+    const label = BUILDINGS[key]?.label ?? key;
+    const fit = fitAt({ ...spot, flat: true }, point);
+    if (!fit.ok) {
+      onRefuse?.(`No room: ${fit.why} — ${label} needs flat ground of its own.`);
       return null;
     }
     const y = Math.max(heightAt(point.x, point.z), point.y ?? 0);
@@ -985,6 +992,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       group.add(kitBuilding(key));
     }
     onCount?.(units.length);
+    onPlaced?.(label);
     return entry;
   }
 
@@ -1318,14 +1326,132 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     return hit ? { x: hit.point.x, y: hit.point.y, z: hit.point.z } : null;
   }
 
+  /** The height-grid cell a point of the map falls in: the plane is laid out row by row, west to east. */
+  function cellOf(x, z) {
+    const { resolution } = worldGround;
+    if (!worldGround.heights?.length || !resolution) return null;
+    const ix = Math.round(((x + SCALE / 2) / SCALE) * resolution);
+    const iy = Math.round(((z + SCALE / 2) / SCALE) * resolution);
+    if (ix < 0 || iy < 0 || ix > resolution || iy > resolution) return null;
+    return { ix, iy };
+  }
+
+  /**
+   * Is there a foundation's worth of ground here? The owner's rule (2026-12-02): *"we can place buildings only on flat
+   * surface"* — the same limit the surface was planned to, so the map guarantees places to build and the click refuses
+   * the ones it does not have.
+   */
+  function flatGroundAt(x, z) {
+    if (!worldGround.heights?.length) return true;
+    const cell = cellOf(x, z);
+    if (!cell) return false;
+    return flatEnough(worldGround.heights, worldGround.resolution, cell.ix, cell.iy, worldGround.seaLevel);
+  }
+
+  /** Dry land — a hull can park on a slope, so a vehicle only needs ground above the water line. */
+  function dryGroundAt(x, z) {
+    if (!worldGround.heights?.length) return true;
+    const cell = cellOf(x, z);
+    if (!cell) return false;
+    return (worldGround.heights[cell.iy * (worldGround.resolution + 1) + cell.ix] ?? 0) > worldGround.seaLevel + 0.002;
+  }
+
+  /** What arming a palette entry puts on the ground: how much of it, and whether it needs it flat. */
+  function armingOf(type) {
+    if (!type) return null;
+    if (type.startsWith('building:')) {
+      const key = type.slice('building:'.length);
+      const spot = footprintOf(key === 'mainbase' ? 'base' : 'building', key);
+      return { ...spot, flat: true, label: key === 'mainbase' ? 'the capital' : (BUILDINGS[key]?.label ?? key) };
+    }
+    const key = type.startsWith('unit:') ? type.slice('unit:'.length) : type;
+    const spot = footprintOf(GROUND[key] ? 'unit' : 'hull', key);
+    return { ...spot, flat: false, label: GROUND[key]?.label ?? key };
+  }
+
+  /** Does something of this footprint fit here, and if not, why not? Shared by the click and the ghost. */
+  function fitAt(spot, point) {
+    if (!dryGroundAt(point.x, point.z)) return { ok: false, why: 'that ground is under water' };
+    if (spot.flat && !flatGroundAt(point.x, point.z)) return { ok: false, why: 'that ground is too steep' };
+    const clash = clashAt(point, spot.r);
+    if (clash) return { ok: false, why: `${clash.what} already has that ground` };
+    return { ok: true, why: '' };
+  }
+
+  /**
+   * The placement ghost: a disc under the pointer in the footprint the click will claim, **green** where the thing fits
+   * and **red** where it does not — the owner's *"it should have a glow red where we cant place and green where we can"*.
+   */
+  function ensureGhost() {
+    if (ghost) return ghost;
+    const group = new THREE.Group();
+    group.name = 'placement-ghost';
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({
+      color: 0x4ad06a, transparent: true, opacity: 0.36, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+    }));
+    disc.rotation.x = -Math.PI / 2;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 64), new THREE.MeshBasicMaterial({
+      color: 0x4ad06a, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+    }));
+    ring.rotation.x = -Math.PI / 2;
+    // A building's footprint is a few thousand units on a world sixty million across: the true circle is the answer, but
+    // it is two pixels of it from the town shot. The halo is the same answer, drawn big enough to read.
+    const halo = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), new THREE.MeshBasicMaterial({
+      color: 0x4ad06a, transparent: true, opacity: 0.8, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+    }));
+    halo.rotation.x = -Math.PI / 2;
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(0.9, 48), new THREE.MeshBasicMaterial({
+      color: 0x4ad06a, transparent: true, opacity: 0.18, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+    }));
+    glow.rotation.x = -Math.PI / 2;
+    group.add(disc, ring, glow, halo);
+    group.renderOrder = 4;
+    group.visible = false;
+    ground.add(group);
+    ghost = { group, disc, ring, halo, glow };
+    return ghost;
+  }
+
+  function hideGhost() {
+    if (ghost) ghost.group.visible = false;
+  }
+
+  function updateGhost(clientX, clientY) {
+    const spot = armingOf(armed);
+    if (!open || !spot) {
+      hideGhost();
+      return;
+    }
+    const point = groundPoint(clientX, clientY);
+    if (!point) {
+      hideGhost();
+      return;
+    }
+    const fit = fitAt(spot, point);
+    const view = ensureGhost();
+    view.group.visible = true;
+    view.group.position.set(point.x, point.y + 3 * BUILD_SCALE, point.z);
+    view.group.scale.setScalar(spot.r);
+    // The halo never falls below a share of the distance to the eye, so a foundation reads as a ring at any zoom.
+    const near = camera.position.distanceTo(controls.target);
+    const haloScale = Math.max(2.4, (near * 0.05) / Math.max(1, spot.r));
+    view.halo.scale.setScalar(haloScale);
+    view.glow.scale.setScalar(haloScale);
+    const colour = fit.ok ? 0x4ad06a : 0xd8453a;
+    view.disc.material.color.setHex(colour);
+    view.ring.material.color.setHex(colour);
+    view.halo.material.color.setHex(colour);
+    view.glow.material.color.setHex(colour);
+  }
+
   /** Place a hull or a ground unit on the map; the seat is whose colours the marker wears. */
   function place(type, point) {
     if (!point) return null;
     const isUnit = Boolean(GROUND[type]);
     const spot = footprintOf(isUnit ? 'unit' : 'hull', type);
-    const clash = clashAt(point, spot.r);
-    if (clash) {
-      onRefuse?.(`No room: ${clash.what} is in the way — ${GROUND[type]?.label ?? type} needs clear ground.`);
+    const fit = fitAt({ ...spot, flat: false }, point);
+    if (!fit.ok) {
+      onRefuse?.(`No room: ${fit.why} — ${GROUND[type]?.label ?? type} needs ground to stand on.`);
       return null;
     }
     const mesh = new THREE.Group();
@@ -1343,6 +1469,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     footprints.push(footprint);
     units.push(unit);
     onCount?.(units.length);
+    onPlaced?.(spot.what);
     return unit;
   }
 
@@ -1380,6 +1507,16 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     else place(armed.startsWith('unit:') ? armed.slice('unit:'.length) : armed, point);
   });
 
+  canvas.addEventListener('pointermove', (event) => {
+    if (!open || !armed) {
+      hideGhost();
+      return;
+    }
+    updateGhost(event.clientX, event.clientY);
+  });
+
+  canvas.addEventListener('pointerleave', () => hideGhost());
+
   function resize() {
     const width = canvas.clientWidth || container.clientWidth || 1;
     const height = canvas.clientHeight || container.clientHeight || 1;
@@ -1401,6 +1538,12 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       else if (water) water.material.opacity = 0.66 + Math.sin(clock.elapsedTime * 0.7) * 0.05;
       orbitSky(delta);
       stepShots(delta);
+      // The ghost breathes, so it reads as "this is where it goes" and not as a painted circle.
+      if (ghost?.group.visible) {
+        ghost.disc.material.opacity = 0.3 + Math.sin(clock.elapsedTime * 3.4) * 0.1;
+        ghost.halo.material.opacity = 0.62 + Math.sin(clock.elapsedTime * 3.4) * 0.2;
+        ghost.glow.material.opacity = 0.14 + Math.sin(clock.elapsedTime * 3.4) * 0.06;
+      }
       renderer.render(scene, camera);
     }
     requestAnimationFrame(frame);
@@ -1442,7 +1585,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       requestTerrainArt(system?.type ?? 'terran', `${system?.id ?? ''}|${system?.type ?? ''}`);
       // The ground the owner authored replaces whatever is up, the moment it arrives: the golden height map and
       // this planet's own tile map. Everything standing is re-seated on it, and the shot is taken again.
-      loadWorldGround(system?.id).then((ready) => {
+      loadWorldGround(system).then((ready) => {
         if (!ready || !open || lastWorld.system?.id !== system?.id) return;
         if (art) {
           ground.remove(art);
@@ -1489,6 +1632,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     close() {
       open = false;
       armed = null;
+      hideGhost();
       controls.target.set(0, 30, 0);
     },
     get isOpen() { return open; },
@@ -1497,6 +1641,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       // A capital whose spot is set cannot be armed again: nothing to move it with.
       if (type === 'building:mainbase' && placed.base) return null;
       armed = type || null;
+      if (!armed) hideGhost();
       return armed;
     },
     get armed() { return armed; },
@@ -1511,6 +1656,23 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     placeBuilding,
     /** Where the capital stands, and every structure placed on this world. */
     base: () => (placed.base ? { ...placed.base } : null),
+    /**
+     * The ground this world is drawn from: its type, its palette, and how much of its land is buildable. The owner's
+     * console probe — the same numbers `tests/surface.test.js` holds the builder to.
+     */
+    surface: () => (worldGround.surface
+      ? {
+        type: worldGround.surface.type,
+        seed: worldGround.surface.seed,
+        flatShare: worldGround.surface.flatShare,
+        seaLevel: worldGround.seaLevel,
+        resolution: worldGround.resolution,
+        trees: worldGround.trees,
+        palette: worldGround.palette,
+      }
+      : null),
+    /** Is there a foundation's worth of ground at this point of the map? The click's own rule, for the console. */
+    buildable: (x, z) => flatGroundAt(x, z),
     buildings: () => buildings.map((entry) => ({ ...entry })),
     undo() {
       const mesh = unitsGroup.children.at(-1);

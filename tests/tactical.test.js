@@ -8,7 +8,7 @@ import {
   autoplayBattle, battleOutcome, battlePlanOf, battleShipOf, bearingFace, capabilities, courseNeedsTurn,
   coursePoints, clearBattlePlan, commitBattleRound, createBattle, forwardOf, gunReady, gunReaches, hitChance, hullOf, leadPoint,
   predictCourse, predictPath, priceShot, queueBattleOrder, resolveBattleRound, sectorTerrain, angleBetween, BATTLE,
-  CLASS_GUNS, courseReach, FACE_LABELS, insideNebula, lineInNebula, PART_KEYS, SECTOR, SECTOR_SCALE, sectorOpenShare,
+  CLASS_GUNS, courseOpen, courseReach, FACE_LABELS, insideNebula, lineInNebula, PART_KEYS, SECTOR, SECTOR_SCALE, sectorOpenShare,
   SHIELD_FACES, SHIP_RADIUS, VERBS, WEAPONS, yawToward, turnBudgetOf,
   turnRadiusOf, shipRadiusOf, sweptBodyHit, sweptShipHit,
 } from '../public/tactical-rules.js';
@@ -630,6 +630,33 @@ test('a fight opens with clear glass: no bank swallows a battle line or the line
     return hulls.reduce((sum, ship) => ({ x: sum.x + ship.x / hulls.length, y: sum.y + ship.y / hulls.length, z: sum.z + ship.z / hulls.length }), { x: 0, y: 0, z: 0 });
   });
   assert.equal(lineInNebula(battle.terrain, lines[0], lines[1]), false, 'the two lines can see each other at the open');
+});
+
+test('a gas bank is a hiding place, not a hitbox: a course through it is open and a hull inside it is blind', () => {
+  const terrain = sectorTerrain({ id: 's7', name: 'Draa', type: 'terran' });
+  const bank = terrain.nebulas[0];
+  assert.ok(bank, 'the sector has no bank to hide in');
+  // The owner's rule (2026-12-02): *"nebulas shouldnt have a hitbox it just should detect once the ship is inside it
+  // since then it can not be targeted by enemies"*. So a course through a bank is a course like any other...
+  const through = (offset) => [
+    { x: bank.x - offset, y: bank.y, z: bank.z },
+    { x: bank.x + offset, y: bank.y, z: bank.z },
+  ];
+  const [from, to] = through(bank.r * 2);
+  assert.equal(lineInNebula(terrain, from, to), true, 'the shot itself is swallowed by the gas');
+  assert.equal(courseOpen({ ...terrain, rocks: [] }, from, to), true, 'a bank closed a course, so it has a hitbox');
+  // ...and only the bank's own volume matters: inside is blind, outside is not.
+  assert.equal(insideNebula(terrain, { x: bank.x, y: bank.y, z: bank.z }), true);
+  assert.equal(insideNebula(terrain, { x: bank.x + bank.r + 1, y: bank.y, z: bank.z }), false);
+  // Stones are still walls: that is what fills the sky.
+  const rock = terrain.rocks[0];
+  const reach = rock.r * SECTOR.fieldReach;
+  assert.equal(
+    courseOpen({ ...terrain, nebulas: [], rocks: [{ ...rock, destroyed: false }] },
+      { x: rock.x - reach * 2, y: rock.y, z: rock.z }, { x: rock.x + reach * 2, y: rock.y, z: rock.z }),
+    false,
+    'a stone field stopped closing a course',
+  );
 });
 
 test('a colony’s batteries stand in orbit on the world’s face, not inside it', () => {
