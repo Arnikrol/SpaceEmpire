@@ -676,6 +676,7 @@ draws one per fleet.
 | `public/plume-styles.js` | The arena's animated plume shaders (`?plume=merlin` by default, `rs25`, `raptor`, or `art` for the painted sprites). |
 | `public/model-art.js` | Loads a `.glb` and normalises it to a target length. |
 | `public/game.js` | The console: order sheet, panels, API calls, invite link. |
+| `public/vue.html`, `public/vue/main.js` | The **Vue console** (`/vue.html`): the empire as panels — resources, worlds, fleets, the path, and the two buttons that end a turn. Vue 3 is pinned in that page's import map exactly as three.js is pinned here (the full build, compiler included), so a component is a plain module: still no bundler, still no packages. It reads the same `space-empire.session` and the same `/api/games` as a seat, so both consoles show one truth. |
 | `public/map3d.js` | The three.js star map; draws only what the state says. |
 | `public/invite-address.js` | Where an invite link may point, and what that address honestly is. |
 | `lib/app.js` | The HTTP surface: static files, games, seats, turns. |

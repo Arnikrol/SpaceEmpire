@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SPACE EMPIRE · Command</title>
+  <link rel="stylesheet" href="./vue/console.css">
+  <!-- Vue, pinned to one version and served from the same CDN the game already pins three.js to. The full build is
+       used on purpose: it carries the template compiler, so a component is a plain module — no bundler, no build step,
+       which is how this repository has always run. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "vue": "https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.esm-browser.prod.js",
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="command"></div>
+  <noscript>This console is a Vue app: it needs JavaScript.</noscript>
+  <script type="module" src="./vue/main.js"></script>
+</body>
+</html>

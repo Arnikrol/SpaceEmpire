@@ -1,0 +1,256 @@
+/**
+ * The Vue console's own skin: the game's palette, laid out for a page that is panels rather than a 3D map.
+ * Deliberately small — the panels are what the owner is trying out, not a new design system.
+ */
+
+:root {
+  --ink: #d7e3f4;
+  --dim: #7c8ea8;
+  --line: #1d2b3f;
+  --panel: #0d1626;
+  --panel-lit: #12203a;
+  --accent: #4fd1c5;
+  --warm: #f6ad55;
+  --bad: #f56565;
+}
+
+* { box-sizing: border-box; }
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: radial-gradient(circle at 30% 0%, #101c33 0%, #05080f 70%);
+  color: var(--ink);
+  font-family: 'Segoe UI', system-ui, sans-serif;
+}
+
+a { color: var(--accent); }
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+/* The bar: the same cells the game's own top strip has, so the two pages read as one product. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(6, 12, 22, 0.86);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--accent);
+}
+
+.brand span { color: var(--ink); }
+
+.brand em {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  font-style: normal;
+  color: var(--dim);
+}
+
+.cell {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-auto-rows: min-content;
+  column-gap: 6px;
+  min-width: 64px;
+}
+
+.cell label {
+  grid-column: 1 / -1;
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: var(--dim);
+}
+
+.cell b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.cell i {
+  align-self: end;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--accent);
+  padding-bottom: 2px;
+}
+
+.cell.loss i { color: var(--bad); }
+
+.spacer { flex: 1; }
+
+.ghost,
+.primary {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  padding: 7px 14px;
+  border-radius: 4px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ghost:disabled,
+.primary:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* The panels: worlds, fleets, the path. */
+.panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  padding: 18px;
+  align-items: start;
+}
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--panel-lit), var(--panel));
+  padding: 14px;
+}
+
+.panel h2 {
+  margin: 0 0 12px;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--dim);
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.panel h2 .count {
+  color: var(--accent);
+  font-size: 14px;
+  letter-spacing: 0;
+}
+
+.world,
+.fleet {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: rgba(8, 15, 27, 0.7);
+}
+
+.world header,
+.fleet header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.world header span,
+.fleet header span {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.world p,
+.fleet p {
+  margin: 6px 0;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.world.dead { opacity: 0.6; }
+
+.world footer {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.goals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.goal {
+  display: flex;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.goal:last-child { border-bottom: none; }
+
+.goal .mark { color: var(--dim); }
+.goal.done .mark { color: var(--accent); }
+.goal.done b { color: var(--accent); }
+
+.goal b { font-size: 12px; font-weight: 600; }
+
+.goal p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.quiet { color: var(--dim); font-size: 12px; }
+
+/* The footer: the turn, and the two buttons that end or take it back. */
+.foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: rgba(6, 12, 22, 0.92);
+}
+
+.foot .state {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.foot .refused { color: var(--warm); font-size: 11px; }
+
+.empty {
+  margin: auto;
+  padding: 40px;
+  text-align: center;
+}
+
+.empty h1 { font-size: 20px; font-weight: 600; }
+
+.empty p { color: var(--dim); font-size: 13px; }
