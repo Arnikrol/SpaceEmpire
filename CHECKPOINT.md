@@ -1257,3 +1257,31 @@ and a unit does not walk, so collision is placement-only. The colony ring is a r
 hand-picked spots on the ground, and two worlds show the same layout. The imported grounds are dark under the
 planet's sun on some worlds (Lyra's island reads grey), which is the terrain fit's own problem, not the units'.
 
+## The surface opens from above, and a click is a door (2026-12-02)
+
+The owner: *"camera on planet surface should start from a look from above highest it can be before switching
+camera you can also click on planet to enter ground map and enter system from galaxy map"*.
+
+**The surface starts at the far stop, looking down.** `planet3d.js` gained `overviewShot()`: the eye sits on
+`controls.maxDistance` (80 000 000 u, one notch before the wheel hands the view back to the sector), above the
+capital, with a 6 % lean off the pole so the orbit keeps an azimuth. `open()`, the world-ground arrival and the
+terrain-art arrival all take that shot; the old close framing is now `capitalShot()`, and the middle click keeps
+asking for it. `setBearing()` still takes the sector's compass, but it now leans the overhead opening look
+instead of moving the eye down to the sector's elevation — the dive starts high with the same north.
+
+**A click on the world is the second door.** `battle3d.js` reports `onWorld` when a plain left click raycasts
+the world body, and `game.js` answers by opening that world's surface. The wheel's 60 % measurement still
+works. A marked fleet or an armed skill owns the click instead, so courses and targets are unchanged; a battle
+is off the chain. The galaxy already opens a sector on a star click, so the click chain is now **galaxy →
+sector → surface** without scrolling.
+
+**Verified live** (room `XGK9`, world Oria, 1600 × 900): a galaxy click on Oria opened the sector; a click on
+the world body opened the surface at `distance 80 000 000`, eye `y 83 254 326` over target `y 3 398 456`,
+bearing `(-0.059, 0.998, -0.010)` — the whole 60 000 000-unit map in frame from above. Three wheel notches in
+closed to `15 182 204`; one long wheel out returned to the sector. A middle click restored the capital shot
+(`831 093`). With the colony hull marked, the same world click laid a course instead of opening the surface.
+
+**Tests.** `npm test` → **203 / 203**. `tests/ui.test.js` now pins the overview shot at `controls.maxDistance`,
+the capital's middle-click shot, the `onWorld` raycast and console wiring, and the galaxy's click into a
+sector; `tests/camera.test.js` follows the capital shot's new name.
+

@@ -70,7 +70,7 @@ test('the ground wears the same camera, and answers the same gestures', () => {
   }
   assert.match(planet, /function panCamera\(dx, dy\) \{[\s\S]*?applyQuaternion\(camera\.quaternion\)/,
     'the ground pans the eye and its target together, as the other two do');
-  assert.match(planet, /if \(!panDrag\.moved\) openingShot\(\);/, 'and a middle click puts the opening shot back');
+  assert.match(planet, /if \(!panDrag\.moved\) capitalShot\(\);/, 'and a middle click puts the capital shot back');
   assert.match(planet, /function worldPerPixel\(\) \{[\s\S]*?Math\.tan\(\(camera\.fov \* Math\.PI\) \/ 360\)/,
     'on the same pixels-per-unit arithmetic the galaxy and the sector use');
 });

@@ -322,9 +322,8 @@ function openPlanet(systemId = ui.selected) {
     });
   }
   const base = baseSpotOf(system);
-  // Where the sector was looking from, before the view changes under it: the ground then opens on the same side of
-  // the world, so the dive is a zoom and not a cut (owner, 2026-12-02: *"lets have zoom camera join the map where it
-  // exits it so its consistent"*).
+  // Which side of the world the sector was reading, before the view changes under it. The surface starts from above
+  // its far stop, but keeps that compass, so the dive keeps its side while the eye begins at the highest zoom-out.
   const bearing = battleView?.bearing?.() ?? null;
   planet.open(system, { seat: game.seat, base, ...worldExtras(system) });
   planet.setBearing?.(bearing);
@@ -929,6 +928,12 @@ function ensureBattleView() {
       ui.sectorHint = false;
       render();
       if (bearing) map?.setBearing?.(ui.selected, bearing);
+    },
+    // The other door into the surface: a click on the world itself (the owner, 2026-12-02: *"you can also click on
+    // planet to enter ground map"*). The wheel's 60 % measurement still works; the click is the deliberate way in.
+    onWorld: () => {
+      if (!ui.sector || game?.state?.battle || planet?.isOpen) return;
+      openPlanet(ui.selected);
     },
   });
   // The target bracket is a DOM overlay, so it is placed from the same frame the hulls move on.
@@ -1827,7 +1832,7 @@ function renderBattle() {
     // The standing instruction is teaching, not feedback: it goes up once when the sector opens
     // and never again, or every "Course laid" the captain earns would be wiped by the next paint.
     if (!ui.sectorHint) {
-      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, or drag a box over several (hold Shift once hulls are marked), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Dive at the world until it fills the screen to open its surface; pull all the way out to return to the galaxy.');
+      setHint('Middle-drag to pan · right-drag to orbit · wheel to zoom. Click a hull, or drag a box over several (hold Shift once hulls are marked), then click where it should fly — Shift+wheel or PgUp/PgDn lifts the mark out of the plane, and arrows + Enter steer in 3D. Click the world to open its surface, or dive at it until it fills the screen; pull all the way out to return to the galaxy.');
       ui.sectorHint = true;
     }
     return;

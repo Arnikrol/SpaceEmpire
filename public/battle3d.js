@@ -320,7 +320,7 @@ function proceduralHull(type, colour, length = 100) {
   return group;
 }
 
-export function createBattleView({ canvas, container, onPick, onGround, onMarquee, onCourse, onCoursePoint, onFlight, onZoomIn = null, onZoomOut = null } = {}) {
+export function createBattleView({ canvas, container, onPick, onGround, onMarquee, onCourse, onCoursePoint, onFlight, onZoomIn = null, onZoomOut = null, onWorld = null } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x04070e, 1);
@@ -914,6 +914,23 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
 
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  /**
+   * Is the world's own body under this pixel? A plain click there is the sector's second door into the surface map,
+   * beside the wheel's 60 % measurement (the owner, 2026-12-02: *"you can also click on planet to enter ground
+   * map"*). The hit test runs on the click only, never on a frame.
+   */
+  function worldUnder(clientX, clientY) {
+    if (!worldGroup.children.length) return false;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    pointer.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointer, camera);
+    scene.updateMatrixWorld(true);
+    return raycaster.intersectObject(worldGroup, true).some((hit) => hit.object.visible);
+  }
   const nodes = new Map(); // ship id -> { group, mesh }
   /**
    * The courses being flown right now: ship id -> the flight `planFlight` planned. The frame
@@ -2718,6 +2735,14 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
     if (hits.length) {
       const shipId = hits[0].object.userData.shipId;
       onPick?.(shipId);
+      return;
+    }
+    // A click on the world itself opens its ground map. Marked hulls or an armed skill own the click instead —
+    // those are courses and targets, not a dive — and a fight is off the chain entirely.
+    if (event.button === 0 && !armed && !marked.size && battle?.kind === 'sector' && onWorld
+      && worldUnder(event.clientX, event.clientY)) {
+      hidePreview();
+      onWorld();
       return;
     }
     // A middle click on bare space is still the camera's: the fitted shot comes back (ADR-0099).

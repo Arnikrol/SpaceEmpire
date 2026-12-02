@@ -125,13 +125,15 @@ const ORBIT_HEIGHT = 90_000;
  * A ground unit is a vehicle on the map, not a monument — but it has to *read* as one. At `46 * BUILD_SCALE`
  * (2 300 units) a tank on the sixty-million-unit world the owner has now is six pixels at the town shot, which is
  * why he reported that *"none of the units have actual 3d models"*: they were there and invisible. Three times the
- * footprint and the Abrams is legible beside its capital, which is still a quarter of a capital's width.
+ * footprint made the Abrams legible beside its capital; the owner's 2026-12-02 request is *"making units and
+ * resources 2x their current size"*, so the same footprint is doubled again.
  */
-export const UNIT_SIZE = 46 * BUILD_SCALE * 3;
+export const UNIT_SIZE = 46 * BUILD_SCALE * 3 * 2;
 
 /**
- * How far the opening shot reaches, in map units — the same framing the first pass had on its 6 000
- * unit map (`SCALE * 0.98`), measured in the bigger units.
+ * How far the capital shot reaches, in map units — the same framing the first pass had on its 6 000
+ * unit map (`SCALE * 0.98`), measured in the bigger units. The opening look is the whole map from above;
+ * this is what a middle click asks for.
  */
 const OPEN_REACH = SCALE * 0.012;
 
@@ -144,9 +146,9 @@ const OPEN_REACH = SCALE * 0.012;
  * (heights from `models/maps/golden.json`, colours from `<system>-surface.json`) is what the world is built from
  * now, and the diorama only stands in when no golden ground has been captured.
  *
- * The opening shot followed the world's size, which at sixty million units framed the whole planet and left the
- * capital a sub-pixel speck — `OPEN_REACH` is a region now, so the base and the army are in frame when the world
- * opens.
+ * The capital shot followed the world's size, which at sixty million units framed the whole planet and left the
+ * capital a sub-pixel speck — `OPEN_REACH` is a region now, so the base and the army are in frame when the middle
+ * click asks for them. The surface itself opens at its far stop, where the whole map is the subject.
  */
 const worldGround = { heights: null, resolution: 0, seaLevel: 0.26, tiles: null, width: 0, height: 0, golden: null, forSystem: null, foliage: null, palette: null, water: null, snow: 0.9, trees: 1, surface: null };
 
@@ -190,11 +192,13 @@ async function loadStudioBoard() {
         colour.wrapS = THREE.MirroredRepeatWrapping;
         colour.wrapT = THREE.MirroredRepeatWrapping;
         colour.colorSpace = THREE.SRGBColorSpace;
+        colour.anisotropy = 8;
       }
       if (normal) {
         normal.wrapS = THREE.MirroredRepeatWrapping;
         normal.wrapT = THREE.MirroredRepeatWrapping;
         normal.colorSpace = THREE.NoColorSpace;
+        normal.anisotropy = 8;
       }
       return true;
     } catch {
@@ -433,13 +437,19 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   // The near stop is measured against a capital, not against the map: a base is 26 000 units across, so the eye
   // has to be able to come down to a few hundred and still see it.
   controls.minDistance = 300;
-  // The far stop is the world's, so the opening shot still frames the whole planet — and the world is what grew,
+  // The far stop is the world's, so the opening look still frames the whole planet — and the world is what grew,
   // so this is a share of the span rather than a number that has to be edited every time the map does.
   controls.maxDistance = SCALE * (400_000 / 6_000_000) * (MAP_GROWTH / 50);
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
   controls.addEventListener('start', () => { touched = true; });
+  /**
+   * How far the opening look leans off the pole, as a share of the distance. Straight down is the shot — the whole
+   * ground in frame — but an exact pole leaves the orbit without an azimuth, so the eye leans a few degrees towards
+   * the side the sector held.
+   */
+  const OPEN_LEAN = 0.06;
   /**
    * The wheel dollies toward the pointer, and over a six-million-unit world the point it orbits drifts off the
    * ground as the eye comes down — after forty notches the eye was 37 000 units *inside* the hill and the capital
@@ -478,7 +488,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
 
   /**
    * The middle button, gesture for gesture as on the galaxy and the sector: a hold slides the view across the screen,
-   * a click with no drag puts it back on the opening shot of the capital. The owner, 2026-12-02: *"map controlls for
+   * a click with no drag puts it back on the capital shot. The owner, 2026-12-02: *"map controlls for
    * planet surface should be consistent with galaxy and sector controls"*.
    */
   const panDrag = { active: false, moved: false, lastX: 0, lastY: 0 };
@@ -506,7 +516,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     if (event.button !== 1 || !panDrag.active) return;
     panDrag.active = false;
     touched = true;
-    if (!panDrag.moved) openingShot();
+    if (!panDrag.moved) capitalShot();
   });
   controls.addEventListener('end', () => {
     if (!zooming) return;
@@ -588,7 +598,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
   overridesReady.then((table) => { overrides = table; });
   let open = false;
   let armed = null;
-  /** Has the captain moved the eye since this world opened? Then the opening shot must not re-aim it. */
+  /** Has the captain moved the eye since this world opened? Then the overview must not re-aim it. */
   let touched = false;
   let owner = 0;
   let running = true;
@@ -718,11 +728,17 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     if (studioBoard.colour) {
       groundMaterial.uniforms.uColourMap.value = studioBoard.colour;
       groundMaterial.uniforms.uNormalMap.value = studioBoard.normal ?? studioBoard.colour;
-      groundMaterial.uniforms.uTileSpan.value = SCALE;
-      groundMaterial.uniforms.uTint.value = 1.15;
-      // The fade is the *world's* size now, not the old nine-million map: the baked grain has to be visible from the
-      // town shot, and only a shot from orbit should smooth it away.
-      groundMaterial.uniforms.uFade.value = SCALE * 0.8;
+      // The studio board is a *tiling* surface, not one enormous painting: at one board across sixty million units
+      // its baked grain is forty kilometres a texel and invisible at the town shot. Repeating it (mirrored, so the
+      // seams meet) puts real soil and stone under the detail atlas without changing the world's size.
+      groundMaterial.uniforms.uTileSpan.value = SCALE / 120;
+      groundMaterial.uniforms.uTint.value = 1.12;
+      // The atlas is the near-field grain: one cell every 26 000 units, so it still has texels to spare
+      // when the eye comes down to a 300-unit shot.
+      groundMaterial.uniforms.uTileScale.value = SCALE / 2_300;
+      // The fade is measured from the camera, not from the map: the baked grain is for the town shot, and only a
+      // shot from orbit should smooth it back to the planet's own tile colour.
+      groundMaterial.uniforms.uFade.value = SCALE * 0.035;
     }
     terrain = new THREE.Mesh(geometry, groundMaterial);
     terrain.name = 'ground';
@@ -821,10 +837,10 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     pickTargets.length = 0;
     art.traverse((child) => { if (child.isMesh) pickTargets.push(child); });
     // The art's hills are not the height field's: whatever already stands on this world steps onto
-    // the ground that is drawn now, and the untouched opening shot follows the capital up the hill.
+    // the ground that is drawn now, and the untouched overview follows the capital up the hill.
     if (open) {
       reseat();
-      if (!touched) openingShot();
+      if (!touched) overviewShot();
     }
   }
 
@@ -865,8 +881,29 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
     collectDefenders();
   }
 
-  /** The opening framing: high three-quarters on the capital, a screenful of the world around it. */
-  function openingShot() {
+  /**
+   * The surface's opening look: down on the world from the wheel's far stop — the highest the eye can be before the
+   * next notch hands the view back to the sector (the owner, 2026-12-02: *"camera on planet surface should start from
+   * a look from above highest it can be before switching camera"*). The whole ground is in frame, and every zoom
+   * comes down onto it. `direction` keeps the compass the sector handed over.
+   */
+  function overviewShot(direction = null) {
+    const { x, y, z } = baseGroup.position;
+    const distance = controls.maxDistance;
+    const lean = new THREE.Vector3(direction?.x ?? 0, 0, direction?.z ?? 0);
+    if (lean.lengthSq() < 1e-6) lean.set(0, 0, 1);
+    lean.normalize().multiplyScalar(distance * OPEN_LEAN);
+    camera.position.set(
+      x + lean.x,
+      y + distance * Math.sqrt(1 - OPEN_LEAN * OPEN_LEAN),
+      z + lean.z,
+    );
+    controls.target.set(x, y, z);
+    controls.update();
+  }
+
+  /** The capital's own framing: high three-quarters on it, a screenful of the world around it — the middle click. */
+  function capitalShot() {
     const { x, y, z } = baseGroup.position;
     camera.position.set(x + OPEN_REACH * 0.42, y + OPEN_REACH * 0.78, z + OPEN_REACH * 0.74);
     controls.target.set(x, y, z);
@@ -1558,7 +1595,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       owner = seat;
       armed = null;
       // The capital's spot comes from the room when the caller does not hand one over: a reload must not lose the
-      // base, and the opening shot must find it.
+      // base, and the overview must find it.
       placed.base = base ? { ...base } : system?.baseSpot ? { ...system.baseSpot } : null;
       lastWorld = { system, extras: { ground: army, built, hostiles, bombarded } };
       // A world's editor is its own: nothing placed on the last world follows us here.
@@ -1597,7 +1634,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
         layoutWorld(system, lastWorld.extras);
         // A bearing handed over from the sector is the frame the captain asked for, so the ground arriving must not
         // re-frame on top of it.
-        if (!touched) openingShot();
+        if (!touched) overviewShot();
       });
       const home = placed.base ?? { x: 0, z: 0 };
       baseGroup.position.set(home.x ?? 0, heightAt(home.x ?? 0, home.z ?? 0) + 4 * BUILD_SCALE, home.z ?? 0);
@@ -1615,7 +1652,7 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       // The capital's own circle, then everything the colony has on the ground and whoever is overhead.
       if (baseGroup.visible) footprints.push({ x: baseGroup.position.x, z: baseGroup.position.z, r: BASE_SIZE * 0.42, what: 'the capital' });
       layoutWorld(system, lastWorld.extras);
-      openingShot();
+      overviewShot();
       return { seed, base: placed.base };
     },
     /**
@@ -1745,16 +1782,17 @@ export function createPlanetView({ canvas, container, onCount = null, onBase = n
       out.normalize();
       return { x: out.x, y: out.y, z: out.z };
     },
-    /** Put the eye on a bearing, at the distance it already holds — the other half of the handover. */
+    /**
+     * Open the eye on the sector's compass, from above the world's far stop: the ground always starts with the whole
+     * map in frame, and the bearing only leans that overhead shot towards the side the sector held. The owner,
+     * 2026-12-02: *"camera on planet surface should start from a look from above highest it can be before switching
+     * camera"*.
+     */
     setBearing(direction) {
       if (!direction) return;
-      const out = new THREE.Vector3(direction.x ?? 0, direction.y ?? 1, direction.z ?? 0);
-      if (out.lengthSq() < 1e-6) return;
-      const distance = camera.position.distanceTo(controls.target);
-      camera.position.copy(controls.target).addScaledVector(out.normalize(), distance);
-      controls.update();
-      // The ground arrives after the view opens, and its arrival re-frames the shot. A bearing handed over from the
-      // sector is the frame the captain asked for, so mark the camera as taken and let the shot stand.
+      overviewShot(direction);
+      // The ground arrives after the view opens, and its arrival re-frames the shot. The opening look is already the
+      // frame the captain asked for, so mark the camera as taken and let the shot stand.
       touched = true;
     },
     view() {

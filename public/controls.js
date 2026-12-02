@@ -27,7 +27,7 @@ export const CONTROL_GROUPS = Object.freeze([
     where: 'Sector',
     blurb: 'One world in 3D, with the hulls that are over it and the stones and gas around it. Hulls fly on the arena\'s own drive: they swing their nose onto the bearing, spool up, carry their mass and bounce off rocks.',
     rows: Object.freeze([
-      Object.freeze({ keys: ['Left click'], what: 'mark one hull; a click on the world or a stone reads it instead of flying into it' }),
+      Object.freeze({ keys: ['Left click'], what: 'mark one hull; with nothing marked, a click on the world opens its surface map, and a click on a stone reads it instead of flying into it' }),
       Object.freeze({ keys: ['Left hold', 'drag'], what: 'with hulls marked: aim the course in three dimensions — the drag sets the place and its vertical travel sets the altitude (held after the release), and the release flies it' }),
       Object.freeze({ keys: ['Shift', 'left drag'], what: 'the marking square: it marks every own hull inside, and they then fly as one swarm' }),
       Object.freeze({ keys: ['Left click space'], what: 'with hulls marked: fly the course to that point — the autopilot flies the arena\'s own drive, and the strip above the map reads gear, impulse, speed, bank and the distance left' }),
@@ -47,7 +47,7 @@ export const CONTROL_GROUPS = Object.freeze([
     rows: Object.freeze([
       Object.freeze({ keys: ['Left click'], what: 'set down the building or hull in the palette; with nothing in hand, click the ground to read it and the capital for its menu' }),
       Object.freeze({ keys: ['Middle hold', 'drag'], what: 'slide the view across the ground' }),
-      Object.freeze({ keys: ['Middle click'], what: 'put the view back on the opening shot of the capital' }),
+      Object.freeze({ keys: ['Middle click'], what: 'put the view back on the capital shot' }),
       Object.freeze({ keys: ['Right drag'], what: 'orbit the camera; the angle you leave it at is kept, and the bearing carries back out to the sector' }),
       Object.freeze({ keys: ['Wheel'], what: 'zoom toward the pointer — the ground under it comes to the eye; pull all the way out and the sector takes over' }),
       Object.freeze({ keys: ['Esc'], what: 'put the palette away, or close the capital\'s menu' }),

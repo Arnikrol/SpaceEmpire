@@ -10,7 +10,7 @@ library on the server and a CDN-pinned three.js in the page.
 ```
 npm start            http://localhost:8080
 npm run host         the game plus a public tunnel, so a friend on another network can join
-npm test             the rules, the battles, the models and the HTTP surface (182 tests,
+npm test             the rules, the battles, the models and the HTTP surface (203 tests,
                      twenty of them real AI-vs-AI matches played to a decision)
 npm run play         a scripted captain that plays a whole match and can win it
 npm run models:check are the Sketchfab links in public/models/catalogue.json still alive?
@@ -151,6 +151,19 @@ twenty more), so the capital is a place inside a country rather than the whole o
 picks by its own id) with a seeded height field as the floor when there is no file. The ground is
 squashed twelve-to-one vertically (`MAP_RELIEF`), or a fifty-times map would be fifty-times cliffs.
 
+**Each planet now owns its surface map.** The 26 `models/maps/sN-surface.json` files are no longer one
+copy of the same golden painting: `VueWorldEditor`'s `npm run maps` reads the same studio board and the
+saved match, builds each system's ground through the game's own `buildSurface()`, and paints its
+1920 × 1920 Tiled layer with that type's tiles — grass and plains for a terran, ice and rock for an ice
+world, ash and lava for a volcanic, the cloud bands for a gas giant. The maps feed the ground's detail
+atlas, so a forest floor, a dune and a lava plain are different materials under the same palette. The
+studio board's baked colour and normal maps are repeated finer than the old one-board-across-the-world
+tiling, which is what gives the town shot soil and stone instead of a smooth painted sheet.
+
+**What stands on the ground is bigger.** The owner's 2026-12-02 request — *"keeping the current size of
+the map and making units and resources 2x their current size"* — doubles `UNIT_SIZE` and the resource
+boulders; the map, its 400 cells and the capital do not move.
+
 **What a colony is made of.** The works are `BUILDINGS` entries, and each pays its alloys over the queue's
 turns and its metals when it comes online: **alloy mine** (+2 alloys), **steel mine** (+3), **water refinery**
 (+2 energy and +1 population cap), **power plant** (+4 energy), **fusion reactor** (+2 energy), **research lab**
@@ -174,14 +187,18 @@ the other. Without a salvo the meeting is the board, exactly as it was.
 mine, reach Industry, hold three worlds, raise a shield, field a ground unit, destroy every rival — and the
 console prints it under the World card with ticks and counts, so "the last civilisation standing" is a target
 rather than a slogan.
-**The maps are a chain, and the wheel walks it**: pull in on the star map past its near stop and the
-selected star's **sector** opens; dive at the world in that sector until its disc covers **more than 60 %
-of the screen** and the **surface map** opens; pull out past the whole planet and the sector takes over
-(the eye steps back out to where the planet is a planet again); pull out of the sector and the **galaxy**
-is back. No button switches views any more, and the door into a surface is not a range but a
-measurement — `public/glass.js` projects the world as the disc it draws and counts the share of the
-viewport inside it, so zooming at a hull in the far belt opens nothing. A battle is not on the chain:
-a fight keeps its own way out.
+**The maps are a chain, and both the wheel and a click walk it**: click a star on the galaxy map and its
+**sector** opens; click the world in that sector and its **surface map** opens. The wheel still walks the
+same chain — pull in on the star map past its near stop, dive at the world until its disc covers **more
+than 60 % of the screen**, pull out past the whole planet for the sector, and pull out of the sector for
+the **galaxy** — so a captain may scroll or click. The **surface opens from above at its far stop**: the
+eye starts at the highest zoom-out the wheel can hold before the next notch hands the view back to the
+sector, looking down on the whole ground with the sector's compass, and every zoom comes down onto it
+(the owner, 2026-12-02: *"camera on planet surface should start from a look from above highest it can be
+before switching camera"*). A middle click keeps the capital's close framing. The door into a surface is
+not a range but a measurement — `public/glass.js` projects the world as the disc it draws and counts the
+share of the viewport inside it, so zooming at a hull in the far belt opens nothing. A battle is not on
+the chain: a fight keeps its own way out.
 
 Everything that is the **world** is written as a multiple of `MAP_GROWTH` — a thousand now, fifty times
 twenty — so its relief, its sea plane, its grid and the camera's reach keep the same share of the map as
@@ -273,6 +290,13 @@ project is the one place art and maps are made: the terrain workbench (`/tools/t
 editor (`/tools/map-editor.html`, galaxy overrides and the per-world tile maps, in Tiled's own file shape), and
 the asset shelf (`/tools/assets.html`, every model and the numbers that place it). Its dev server proxies
 `/game/*` to this server, so those tools read the game's models and write them back through the same door.
+
+**`VueWorldEditor`** is the companion editor for the **planet surface environment** itself — the golden ground
+every planet is built from. It is Vite + Vue 3 + Three.js (`npm run dev` → `:5174`, the same Vue the console at
+`/vue.html` uses), and it generates and sculpts the heightfield, paints the ten palette bands, sets the sea, sky,
+sun and life, and shows the world both as a landscape and as a planet. **Save to game** writes
+`models/maps/golden.json` through the existing `POST /api/dev/golden` door, so what is authored there is what
+every planet plays on. It carries no gameplay; the seam is still data, one direction.
 
 The seam between the two is **data, one direction**: the game *serves* `models/` and *reads* the tables
 (§ The maps are a chain and the files the editor writes), and it owns the write endpoints the editor calls —

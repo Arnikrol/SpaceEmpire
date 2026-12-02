@@ -60,8 +60,19 @@ test('the planet is its own 3D map, with an editor palette', () => {
   assert.doesNotMatch(planet, /Geometry\([^)]*MAP_GROWTH/, 'no mesh standing on the ground is measured in map units');
   assert.match(planet, /controls\.minDistance = 300;/, 'the eye may come down to a 26 000-unit capital');
   assert.match(planet, /controls\.addEventListener\('end'/, 'and the orbit point steps back onto the ground when a zoom ends');
-  assert.match(planet, /const OPEN_REACH = SCALE \* 0\.012/, 'the opening shot frames a town, so the models are in frame when the world opens');
-  assert.match(planet, /export const UNIT_SIZE = 46 \* BUILD_SCALE \* 3/, 'a unit is three times its old footprint: at the old size it was a six-pixel speck');
+  assert.match(planet, /const OPEN_REACH = SCALE \* 0\.012/, 'the capital shot frames a town, so the models are in frame when the middle click asks for it');
+  // The owner, 2026-12-02: *"camera on planet surface should start from a look from above highest it can be before
+  // switching camera"* — the ground opens on the whole map from its far stop, not on the capital.
+  assert.match(planet, /function overviewShot\(direction = null\)/, 'the ground opens on an overview shot');
+  assert.match(planet, /const distance = controls\.maxDistance;/, 'taken at the far stop, one notch before the sector takes over');
+  assert.match(planet, /camera\.position\.set\(\s+x \+ lean\.x,\s+y \+ distance \* Math\.sqrt\(1 - OPEN_LEAN \* OPEN_LEAN\),\s+z \+ lean\.z,/, 'looking down from above, on the compass the sector handed over');
+  assert.match(planet, /function capitalShot\(\)/, 'while a middle click keeps the capital\'s own close framing');
+  assert.match(planet, /if \(!panDrag\.moved\) capitalShot\(\);/, 'and it is the middle click that takes it');
+  assert.match(planet, /overviewShot\(direction\);/, 'a bearing from the sector only leans the overhead opening look');
+  assert.match(planet, /export const UNIT_SIZE = 46 \* BUILD_SCALE \* 3 \* 2/, 'a unit is twice the footprint it had after the first legibility pass');
+  const art = readFileSync(new URL('../public/surface-art.js', import.meta.url), 'utf8');
+  assert.match(art, /const RESOURCE_SCALE = 2/, 'the resource boulders are twice their current size');
+  assert.match(art, /capital \* 0\.26 \* RESOURCE_SCALE/, 'and the resource scatter is the thing that uses the scale');
   assert.match(planet, /logarithmicDepthBuffer: true/, 'a six-million-unit ground needs the logarithmic depth buffer');
   assert.match(planet, /PerspectiveCamera\(48, 1, 100, SCALE \* 6\.7\)/, 'the far plane follows the world, so the whole planet is in reach');
   assert.match(planet, /300_000 \/ SCALE/, 'and a fog density that scales the other way, or the horizon vanishes');
@@ -228,10 +239,10 @@ test('the wheel switches maps: the far stop leaves the planet, the near stop ope
   assert.match(battle, /const inside = !\(away > radius\);/, 'and an eye inside the world is not a dive');
   assert.match(battle, /!disc\.inside && disc\.share >= WORLD_SHARE/, 'the door wants the world drawn, closing, and over six tenths');
   assert.doesNotMatch(battle, /distance <= controls\.minDistance \+ 1\) onZoomIn\(\)/, 'a near stop is no longer the door');
-  // The owner, 2026-12-02: *"lets have zoom camera join the map where it exits it so its consistent"* — the two maps
-  // hand the compass over, both ways, so a dive and a pull-out are a zoom and not a cut.
+  // The owner, 2026-12-02: *"lets have zoom camera join the map where it exits it so its consistent"* — the maps
+  // hand the compass over, both ways, so a dive and a pull-out keep their side.
   assert.match(planet, /bearing\(\) \{/, 'the ground reports the side the eye reads it from');
-  assert.match(planet, /setBearing\(direction\) \{/, 'and takes one, so a dive can arrive on the sector\u2019s side');
+  assert.match(planet, /setBearing\(direction\) \{/, 'and takes one, so a dive keeps the sector\u2019s compass');
   assert.match(game, /const bearing = battleView\?\.bearing\?\.\(\) \?\? null;/, 'the dive reads the bearing the sector holds');
   assert.match(game, /planet\.setBearing\?\.\(bearing\);/, 'and opens the ground on it');
   assert.match(game, /const bearing = planet\?\.bearing\?\.\(\) \?\? null;/, 'the way out reads the ground bearing before close');
@@ -239,6 +250,14 @@ test('the wheel switches maps: the far stop leaves the planet, the near stop ope
   assert.match(game, /battleView\?\.backOffWorld\(bearing\);/, 'and steps the eye out on the side the ground was read from');
   assert.match(battle, /if \(battle\?\.kind === 'battle'\) return;/, 'a fight is not on the chain: the wheel never leaves it');
   assert.match(game, /onZoomIn: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle \|\| planet\?\.isOpen\) return;\r?\n\s+openPlanet\(ui\.selected\);/, 'the sector opens the surface map');
+  // The owner's other door (2026-12-02): *"you can also click on planet to enter ground map and enter system from
+  // galaxy map"* — a plain click on the world is the way in, and the galaxy's click on a star is the way to a system.
+  assert.match(battle, /onWorld = null/, 'the sector reports a click on the world itself');
+  assert.match(battle, /function worldUnder\(clientX, clientY\)/, 'and raycasts its own body for it');
+  assert.match(battle, /!armed && !marked\.size && battle\?\.kind === 'sector' && onWorld/, 'a plain click on the world is the door; a marked fleet or an armed skill keeps the click');
+  assert.match(battle, /\) \{\r?\n\s+hidePreview\(\);\r?\n\s+onWorld\(\);/, 'and it is called');
+  assert.match(game, /onWorld: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle \|\| planet\?\.isOpen\) return;\r?\n\s+openPlanet\(ui\.selected\);/, 'the console opens the clicked world\u2019s surface');
+  assert.match(map, /if \(systemId\) onPick\?\.\(systemId\);/, 'and a click on a star in the galaxy opens its system');
   assert.match(game, /onZoomOut: \(\) => \{\r?\n\s+if \(!ui\.sector \|\| game\?\.state\?\.battle\) return;\r?\n(\s+const bearing[^\n]*\n)?\s+ui\.sector = false;/, 'and its far stop returns to the galaxy');
   // The buttons that used to switch the views are gone; the wheel is the way.
   assert.doesNotMatch(html, /id="planet-close"/, 'no "Back to galaxy" button on the planet');

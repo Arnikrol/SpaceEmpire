@@ -121,7 +121,7 @@ export function makeGroundAtlas() {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.colorSpace = THREE.NoColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   return texture;
 }
 
@@ -203,9 +203,21 @@ export function createGroundMaterial(atlas) {
           float near = clamp(1.0 - vDistance / uFade, 0.0, 1.0);
           float weight = uTint * near * near;
           float grain = 0.5 + lum * 1.05;
-          albedo = vColour * mix(1.0, grain, weight) * macro;
+          // The per-planet tile map still chooses a detail cell under the baked board: a wood, a dune and
+          // a lava plain get different grain even though the board supplies the macro colour and normal.
+          float cells = uAtlasCells.x * uAtlasCells.y;
+          float cell = floor(mod(vTile + 0.5, cells));
+          vec2 atlasTiled = vWorld.xz / uTileScale;
+          vec2 cellUV = vec2(mod(cell, uAtlasCells.x), floor(cell / uAtlasCells.x));
+          vec2 atlasUV = (cellUV + fract(atlasTiled)) / uAtlasCells;
+          float detailLum = dot(texture2D(uAtlas, atlasUV).rgb, vec3(0.299, 0.587, 0.114));
+          float detail = mix(1.0, 0.88 + detailLum * 0.42, near * 0.8);
+          // A little of the board's own chroma, not only its brightness: soil and stone should tint the
+          // palette's green rather than every tile staying the same shade.
+          vec3 bakedChroma = baked / max(0.15, lum);
+          albedo = vColour * mix(vec3(1.0), bakedChroma, weight * 0.32) * mix(1.0, grain, weight) * detail * macro;
           vec3 n = texture2D(uNormalMap, mirrored).xyz * 2.0 - 1.0;
-          normal = normalize(normal + vec3(n.x, 0.0, n.y) * 0.5 * weight);
+          normal = normalize(normal + vec3(n.x, 0.0, n.y) * 0.72 * weight);
         } else {
         // The atlas cell this vertex paints with, tiled across the world. The detail fades out with distance: a
         // 26 000-unit tile seen from orbit is moire, and the ground's own colour is what should read from up there.
@@ -230,8 +242,12 @@ export function createGroundMaterial(atlas) {
         vec3 base = albedo;
         float slope = 1.0 - clamp(normal.y, 0.0, 1.0);
         float lambert = clamp(dot(normal, uSun), 0.0, 1.0);
-        vec3 lit = base * (0.58 + 0.62 * lambert) * (1.0 - slope * 0.16);
-        lit += vec3(0.035, 0.055, 0.08) * clamp(normal.y, 0.0, 1.0);
+        vec3 viewDir = normalize(cameraPosition - vWorld);
+        vec3 halfDir = normalize(uSun + viewDir);
+        // A little sheen from the normal map is what separates wet stone and packed soil from a painted sheet.
+        float sheen = pow(max(dot(normal, halfDir), 0.0), 42.0) * 0.055;
+        vec3 lit = base * (0.56 + 0.66 * lambert) * (1.0 - slope * 0.16);
+        lit += vec3(0.045, 0.065, 0.09) * clamp(normal.y, 0.0, 1.0) + vec3(sheen);
         gl_FragColor = vec4(lit, 1.0);
         #include <colorspace_fragment>
       }
@@ -331,9 +347,11 @@ export function createWaterMaterial({ heightTexture, relief, seaLevel, span, sun
  * How big a tree is against a mine: `BUILDING_SIZE` is 46 000 and a tree tops out near 15 000, so a works stands
  * about three times a tree — the proportion the owner asked for (*"resources should be roughly triple the size of
  * the trees"*). The rock scatter is what is actually mined, so it keeps a mine's size instead: a boulder a wood
- * cannot match.
+ * cannot match. The owner's 2026-12-02 request is *"making units and resources 2x their current size"*, so the
+ * resource boulders grow by `RESOURCE_SCALE` while the trees stay the measure they were.
  */
 const TREE_SCALE = 0.23;
+const RESOURCE_SCALE = 2;
 
 export function buildScatter({ foliage = [], span, capital = 104_000, sampleHeight }) {
   const group = new THREE.Group();
@@ -395,7 +413,7 @@ export function buildScatter({ foliage = [], span, capital = 104_000, sampleHeig
     place(
       new THREE.IcosahedronGeometry(1.1, 1),
       new THREE.MeshStandardMaterial({ color: 0x6b6f75, roughness: 0.95, flatShading: true }),
-      rocks, capital * 0.26, 0.6,
+      rocks, capital * 0.26 * RESOURCE_SCALE, 0.6,
     );
   }
   return group;
