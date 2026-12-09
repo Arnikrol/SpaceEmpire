@@ -41,3 +41,7 @@ public/models/terrains/studio/terrain.glb
 public/models/terrains/studio/textures/
 public/models/terrains/studio/heightmap.json
 public/models/planets/studio-planet.glb
+
+# The texture-variant workbench next to the shipped planet set (2026-12-09): candidates only,
+# never served content — the chosen file is `planets/various.glb`.
+public/models/planets/variants/
