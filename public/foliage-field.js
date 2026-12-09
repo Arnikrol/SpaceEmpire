@@ -109,9 +109,10 @@ export function formationAt(x, z) {
  * Water and lava hold nothing. A frozen or sandy shore keeps palms and scrub. High ground keeps conifers and the odd
  * snag. A slope gets stones instead of trees, and a stone field is where an ore outcrop shows. The world's own `life`
  * share thins the *plants* (a terran keeps a wood, a barren world a handful) and leaves stone alone, because stone is
- * not alive. `wood` is `woodAt` at the same point: the cover decides whether a cell is in a wood or in a meadow.
+ * not alive. `wood` is `woodAt` at the same point: the cover decides whether a cell is in a wood or in a meadow. `dry`
+ * is 0..1 for an arid world: the firs go, the grass thins to a quarter, and the dead wood outlasts the living.
  */
-export function densityFor(ground, species, life = 1, wood = 0.55) {
+export function densityFor(ground, species, life = 1, wood = 0.55, dry = 0) {
   const { land, slope, tile } = ground;
   if (land <= 0.012) return 0;
   const barren = BARREN_GIDS.has(tile);
@@ -120,7 +121,9 @@ export function densityFor(ground, species, life = 1, wood = 0.55) {
   const frozen = tile === 7;
   const high = land > 0.78;
   const steep = slope > 0.42;
-  const plant = (value) => Math.max(0, Math.min(1, value * life));
+  const arid = Math.max(0, Math.min(1, dry));
+  const dryness = DRY_FACTORS[species] ?? 1;
+  const plant = (value) => Math.max(0, Math.min(1, value * life * (1 - arid * (1 - dryness))));
   switch (species) {
     case 'conifer':
       if (barren || frozen || sandy || steep) return 0;
@@ -167,8 +170,8 @@ export function reachFor(distance) {
  * view is told the world is dry — a table, so the panel and the tests read the same rule the field applies.
  */
 export const DRY_FACTORS = Object.freeze({
-  conifer: 0.22,
-  broadleaf: 0.12,
+  conifer: 0,
+  broadleaf: 0.15,
   palm: 1,
   snag: 0.55,
   bush: 0.6,

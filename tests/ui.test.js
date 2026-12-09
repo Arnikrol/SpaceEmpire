@@ -85,7 +85,7 @@ test('the planet is its own 3D map, with an editor palette', () => {
   for (const species of ['conifer', 'broadleaf', 'palm', 'snag', 'bush', 'boulder', 'oreRock', 'oreCrystal', 'tuft']) {
     assert.ok(life.includes(`${species}: [`), `the field draws a ${species}`);
   }
-  assert.match(rules, /export function densityFor\(ground, species, life = 1, wood = 0\.55\)/, 'what grows is a rule over the ground and its cover');
+  assert.match(rules, /export function densityFor\(ground, species, life = 1, wood = 0\.55, dry = 0\)/, 'what grows is a rule over the ground and its cover');
   assert.match(rules, /export function clusterAt\(x, z\)/, 'and the cover is a landscape, not a speckle');
   assert.match(rules, /export function hash2\(x, y, seed = 0\)/, 'and a cell is the same cell forever');
   assert.match(life, /function rebuild\(radius\)/, 'the pool is refilled from the cells in reach');
