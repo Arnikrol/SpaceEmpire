@@ -162,6 +162,38 @@ export function reachFor(distance) {
 }
 
 /**
+ * How much of a plant survives a desert (2026-12-04, the desert world): dead wood outlasts the living wood, scrub
+ * outlasts the broadleaf, and palms keep their shore. The numbers are the shares `densityFor` multiplies by when the
+ * view is told the world is dry — a table, so the panel and the tests read the same rule the field applies.
+ */
+export const DRY_FACTORS = Object.freeze({
+  conifer: 0.22,
+  broadleaf: 0.12,
+  palm: 1,
+  snag: 0.55,
+  bush: 0.6,
+  tuft: 0.25,
+  boulder: 1,
+  ore: 1,
+});
+
+/**
+ * The map's ore seats standing on every tile of a tiled world: a seam is a fact about the land, so the ore repeats
+ * with it. A one-tile world is the seats themselves, untouched.
+ */
+export function oreSeatCopies(seats, world) {
+  if (!world || (world.tilesX ?? 1) === 1 && (world.tilesZ ?? 1) === 1) return seats.map((seat) => ({ ...seat }));
+  const copies = [];
+  for (const seat of seats) {
+    for (const { ix, iz } of world.tiles()) {
+      const at = world.toWorld(seat.x, seat.z, ix, iz);
+      copies.push({ ...seat, x: at.x, z: at.z });
+    }
+  }
+  return copies;
+}
+
+/**
  * The grid stride for a rebuild. Every slot is walkable, but a slot is 3 600 units and the pool can reach two million,
  * so past a point the walk has to skip: `stride` keeps one rebuild at most `steps` slots per axis. The skipped slots
  * are the far ones — a tree two kilometres away is a speck — so the near wood stays whole.

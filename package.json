@@ -13,6 +13,7 @@
     "tunnel": "node tools/tunnel.mjs",
     "models:check": "node tools/models.mjs",
     "play": "node tools/playthrough.mjs",
+    "balance": "node tools/balance.mjs",
     "test": "node --test tests/"
   },
   "dependencies": {}

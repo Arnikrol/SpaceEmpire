@@ -1268,3 +1268,43 @@ kbd {
 .costlabel.bad { color: #ffe4e4; background: rgba(48, 16, 16, 0.92); border-color: #8f3f3f; }
 /* A sector leaves the way it came — by the wheel — so its "Back to galaxy" button goes; a battle keeps it. */
 .battle.sector #battle-close { display: none; }
+
+/* ---- The orbital economy: one console, four tabs, and the statement ---- */
+.economy { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #cfe3f2; }
+.economy.hidden, .economy:empty { display: none; }
+.econ-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; }
+.econ-stat { display: flex; justify-content: space-between; gap: 6px; padding: 2px 0; }
+.econ-stat-label { color: #9fb6c9; }
+.econ-stat-hint { color: #7f95a6; font-style: italic; }
+.econ-tabs { display: flex; gap: 4px; border-bottom: 1px solid rgba(120, 160, 200, 0.25); }
+.econ-tab {
+  flex: 1; padding: 4px 6px; background: transparent; color: #9fb6c9; border: 0;
+  border-bottom: 2px solid transparent; cursor: pointer; font: inherit;
+}
+.econ-tab:hover { color: #e6f2fb; }
+.econ-tab.on { color: #e6f2fb; border-bottom-color: #58a6d8; }
+.econ-body { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+.econ-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px;
+  padding: 5px 6px; background: rgba(14, 26, 38, 0.72); border: 1px solid rgba(120, 160, 200, 0.18);
+  border-radius: 3px;
+}
+.econ-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.econ-price { color: #8fb8d4; }
+.econ-yield { color: #9fd6a8; }
+.econ-why { color: #e0b070; }
+.econ-note { color: #93a9ba; font-style: italic; }
+.econ-row-actions { display: flex; align-items: center; gap: 4px; }
+.econ-row-actions button {
+  padding: 3px 8px; background: rgba(28, 52, 76, 0.9); color: #dbeaf6;
+  border: 1px solid rgba(120, 160, 200, 0.35); border-radius: 3px; cursor: pointer; font: inherit;
+}
+.econ-row-actions button:hover:not(:disabled) { background: rgba(40, 78, 112, 0.95); }
+.econ-row-actions button:disabled { opacity: 0.42; cursor: not-allowed; }
+.econ-rung { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px; border-left: 2px solid rgba(120, 160, 200, 0.25); }
+.econ-rung.on { border-left-color: #58a6d8; color: #e6f2fb; }
+.econ-income { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.econ-income-row { display: grid; grid-template-columns: 90px minmax(0, 1fr) auto; gap: 6px; }
+.econ-income-where { color: #9fb6c9; }
+.econ-totals { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; border-top: 1px solid rgba(120, 160, 200, 0.25); }
+.econ-bottleneck { color: #e0b070; }

@@ -69,6 +69,59 @@ export const SURFACE_TYPES = Object.freeze({
 /** The type's rules, with `terran` as the answer to a type this table has not met. */
 export const typeOf = (type) => SURFACE_TYPES[type] ?? SURFACE_TYPES.terran;
 
+/** The same rule under the name the planet's tests read it by (2026-12-09): a type in, its surface out. */
+export const surfaceTypeOf = typeOf;
+
+/**
+ * The world as the one map repeated — the owner's 2026-12-04 rule: *"use current map as a tile for a bigger map, do
+ * not scale anything, just add 10 more tiles"*. Four tiles across and three deep, and every odd tile is the map
+ * **mirrored** through the seam, so a coast meets a coast and a captain walks across without a cliff.
+ *
+ * `local(x, z)` is the world point read back onto the one map: the tile it falls in, its coordinates on that tile,
+ * and the map point (in [-span/2, span/2]) the mirror folds it to. `toWorld(mapX, mapZ, tileX, tileZ)` is the
+ * inverse, which is what `oreSeatCopies` needs to stand the map's own ore on every tile.
+ */
+export function tiledWorld(span, tilesX = 1, tilesZ = 1) {
+  const worldX = span * tilesX;
+  const worldZ = span * tilesZ;
+  const fold = (value, tiles) => {
+    const edge = -((tiles * span) / 2);
+    const slot = Math.min(tiles - 1, Math.max(0, Math.floor((value - edge) / span)));
+    const within = Math.min(span, Math.max(0, value - edge - slot * span));
+    const mirrored = slot % 2 === 1;
+    return { tile: slot, u: within, map: (mirrored ? span - within : within) - span / 2 };
+  };
+  return Object.freeze({
+    span,
+    tilesX,
+    tilesZ,
+    worldX,
+    worldZ,
+    local(x, z) {
+      const ix = fold(x, tilesX);
+      const iz = fold(z, tilesZ);
+      return { ux: ix.tile, uz: iz.tile, x: ix.map, z: iz.map };
+    },
+    toWorld(mapX, mapZ, tileX = 0, tileZ = 0) {
+      const u = Math.min(span, Math.max(0, mapX + span / 2));
+      const v = Math.min(span, Math.max(0, mapZ + span / 2));
+      const withinX = tileX % 2 === 1 ? span - u : u;
+      const withinZ = tileZ % 2 === 1 ? span - v : v;
+      return {
+        x: -(worldX / 2) + tileX * span + withinX,
+        z: -(worldZ / 2) + tileZ * span + withinZ,
+      };
+    },
+    tiles() {
+      const all = [];
+      for (let iz = 0; iz < tilesZ; iz += 1) {
+        for (let ix = 0; ix < tilesX; ix += 1) all.push({ ix, iz });
+      }
+      return all;
+    },
+  });
+}
+
 /** A stable number from a world's own identity: its id, its type and its size, so a world's ground never changes. */
 export function surfaceSeed(system) {
   const text = `${system?.id ?? 'world'}|${system?.type ?? 'terran'}|${system?.size ?? 1}`;

@@ -649,7 +649,10 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   const sectorGroup = new THREE.Group();
   const rangeGroup = new THREE.Group();
   const previewGroup = new THREE.Group();
-  scene.add(worldGroup, sectorGroup, rangeGroup, shipGroup, markerGroup, previewGroup);
+  // The orbital economy's own layer: field rings, station hubs, modules, platforms and scoops.
+  // It is a sibling of the sector's groups, so a fight can open without disturbing it.
+  const econGroup = new THREE.Group();
+  scene.add(worldGroup, sectorGroup, rangeGroup, shipGroup, markerGroup, previewGroup, econGroup);
 
   /**
    * The Battleships effects engine, whole: pooled beams and torpedoes, shield shells, sparks,
@@ -2942,7 +2945,108 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
   scene.add(nebulaSky.wall);
   scene.add(nebulaSky.layers);
 
-  return {
+  const api = {
+    /**
+     * The orbital economy, drawn where it happens: a ring on every field a platform can stand on,
+     * a hub at the station, a pod for each module on its berth, a rig on its stone and a globe in
+     * its bank. Pure paint — every position is handed down by the rules, and nothing here decides.
+     */
+    economy({ fields = [], banks = [], station = null, modules = [], fieldOps = [], gasOps = [], scale = 1 } = {}) {
+      while (econGroup.children.length) {
+        const child = econGroup.children.pop();
+        child.traverse?.((node) => {
+          node.geometry?.dispose?.();
+          node.material?.dispose?.();
+        });
+      }
+      // The sector is a million units across, so a marker is sized against the world, not the
+      // arena: a station is a fraction of its planet's radius, and a ring is read from any angle
+      // because the camera usually looks along the ecliptic and a flat ring would vanish.
+      const HUB = Math.max(600, Number(scale) || 1);
+      const hoop = (radius, tube, colour, opacity, tilt = 0) => {
+        const mesh = new THREE.Mesh(
+          new THREE.TorusGeometry(Math.max(1, radius), Math.max(1, tube), 8, 64),
+          new THREE.MeshBasicMaterial({
+            color: colour, transparent: true, opacity, depthWrite: false,
+          }),
+        );
+        mesh.rotation.x = -Math.PI / 2 + tilt;
+        return mesh;
+      };
+      const pod = (width, height, depth, colour, intensity = 0.35) => new THREE.Mesh(
+        new THREE.BoxGeometry(width, height, depth),
+        new THREE.MeshStandardMaterial({
+          color: colour, metalness: 0.55, roughness: 0.45, emissive: colour, emissiveIntensity: intensity,
+        }),
+      );
+      for (const field of fields) {
+        const radius = Math.max(HUB * 0.9, (Number(field.spread) || 0) * 0.72);
+        const colour = field.worked ? 0x6b7280 : field.richness >= 3 ? 0xf6ad55 : field.richness === 2 ? 0xecc94b : 0x4fd1c5;
+        const marker = new THREE.Group();
+        // Two crossed hoops: a field reads as a marked place from above and from the side.
+        marker.add(hoop(radius, radius * 0.015, colour, field.worked ? 0.18 : 0.55));
+        marker.add(hoop(radius, radius * 0.015, colour, field.worked ? 0.14 : 0.4, Math.PI / 2));
+        const bead = new THREE.Mesh(
+          new THREE.SphereGeometry(Math.max(1, radius * 0.045), 12, 8),
+          new THREE.MeshStandardMaterial({ color: colour, emissive: colour, emissiveIntensity: 0.8 }),
+        );
+        marker.add(bead);
+        marker.position.set(Number(field.x) || 0, Number(field.y) || 0, Number(field.z) || 0);
+        marker.userData = { economy: 'field', id: field.id };
+        econGroup.add(marker);
+      }
+      for (const bank of banks) {
+        const marker = hoop((Number(bank.r) || HUB) * 0.78, HUB * 0.06, 0xd6bcfa, 0.22);
+        marker.position.set(Number(bank.x) || 0, Number(bank.y) || 0, Number(bank.z) || 0);
+        marker.userData = { economy: 'bank', id: bank.id };
+        econGroup.add(marker);
+      }
+      if (station) {
+        const group = new THREE.Group();
+        const hub = pod(HUB * 0.5, HUB * 0.5, HUB * 0.5, 0xbfdbfe, 0.3);
+        const halo = new THREE.Mesh(
+          new THREE.TorusGeometry(HUB * 0.95, HUB * 0.06, 8, 64),
+          new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x38bdf8, emissiveIntensity: 0.7, metalness: 0.6, roughness: 0.3 }),
+        );
+        halo.rotation.x = Math.PI / 2.6;
+        const mast = pod(HUB * 0.1, HUB * 0.95, HUB * 0.1, 0xe2e8f0, 0.25);
+        group.add(hub, halo, mast);
+        group.position.set(Number(station.x) || 0, Number(station.y) || 0, Number(station.z) || 0);
+        group.rotation.y = Number(station.yaw) || 0;
+        group.scale.setScalar(1 + 0.18 * Math.max(0, (Number(station.level) || 1) - 1));
+        group.userData = { economy: 'station', id: station.id ?? null };
+        econGroup.add(group);
+      }
+      for (const module of modules) {
+        const block = pod(HUB * 0.26, HUB * 0.2, HUB * 0.36, 0x93c5fd, 0.4);
+        block.position.set(Number(module.x) || 0, Number(module.y) || 0, Number(module.z) || 0);
+        block.rotation.y = Number(module.yaw) || 0;
+        block.userData = { economy: 'module', id: module.key };
+        econGroup.add(block);
+      }
+      for (const op of fieldOps) {
+        const rig = new THREE.Mesh(
+          new THREE.CylinderGeometry(HUB * 0.12, HUB * 0.26, HUB * 0.42, 8),
+          new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.5, metalness: 0.5, roughness: 0.4 }),
+        );
+        rig.position.set(Number(op.x) || 0, Number(op.y) || 0, Number(op.z) || 0);
+        rig.rotation.y = Number(op.yaw) || 0;
+        rig.userData = { economy: 'platform', id: op.id };
+        econGroup.add(rig);
+      }
+      for (const op of gasOps) {
+        const globe = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(HUB * 0.24, 0),
+          new THREE.MeshStandardMaterial({ color: 0xc4b5fd, emissive: 0x8b5cf6, emissiveIntensity: 0.6, transparent: true, opacity: 0.9 }),
+        );
+        globe.position.set(Number(op.x) || 0, Number(op.y) || 0, Number(op.z) || 0);
+        globe.userData = { economy: 'scoop', id: op.id };
+        econGroup.add(globe);
+      }
+      econLast = { fields, banks, station, modules, fieldOps, gasOps, scale };
+      ensureStationArt();
+      return econGroup.children.length;
+    },
     setBattle(next, seat) {
       if (!next) return;
       battle = { ...next, viewSeat: seat };
@@ -3310,5 +3414,6 @@ const SHOT_DIRECTION_SECTOR = new THREE.Vector3(0.42, 0.80, 0.44).normalize();
       labelRenderer.domElement.remove();
     },
   };
+  return api;
 }
 

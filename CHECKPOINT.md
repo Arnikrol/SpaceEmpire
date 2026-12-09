@@ -1285,3 +1285,61 @@ closed to `15 182 204`; one long wheel out returned to the sector. A middle clic
 the capital's middle-click shot, the `onWorld` raycast and console wiring, and the galaxy's click into a
 sector; `tests/camera.test.js` follows the capital shot's new name.
 
+## The orbital economy, restored after a history rewrite (2026-12-09)
+
+A `git fast-import` + `reset --hard` at 10:51 on 2026-12-09 purged a 110 MB blob and took the uncommitted
+tree with it: the orbital economy left `public/empire-rules.js` while its panel, tests, harness and brief
+survived untracked. It was rebuilt from the Copilot session logs — every `edit`/`create` call is recorded
+there — by `tools/restore.mjs`, which replays the writes for one file set in timestamp order.
+
+| Check | Evidence |
+| --- | --- |
+| The economy is back | `empire-rules.js` 2 926 lines; `MODULES` 14 entries, `incomeOf`, `resolveEconomy`, `AI_STYLES`, `CREW`, `staffPlan`, `moduleYieldOf` all present |
+| The suite | `npm test` → **267 tests, 262 pass, 5 fail** — all five are the planet-surface line's orphans (`loading`, `tiling`, `topography`, two UI assertions), not this work |
+| The economy's own tests | `node --test tests/economy.test.js` → **23 / 23** |
+| A match ends without an exception | seed 21, 40 turns: `owned 4, modules 4` |
+| 100 headless matches | **0 anomalies**, 2 decided, starvation **234** events; at turn 60 a median seat: alloy income 14, ore 5, bank ore 714, food 6, crew 18, modules 11, platforms 9, worlds 4 |
+
+**What the replay could not carry over, and had to be re-decided by hand:** the tier-0 polymer costs (a
+station could not bootstrap — every module wanted polymers nothing produced), the gas scoop's price
+(60/10/3 → 45/8/0), the platform's (2 → 0 polymers), `CREW.hungerTurns` 6 and `moraleDown` 0.08, the
+refinery at era 0, and the AI block that spends a station's turn. Each was found by a failing test or the
+harness, never by reading the diff.
+
+## The station is a target: shields, silence, boarding (2026-12-09)
+
+The owner's rules from the same day, implemented: a **world is won by taking every enemy system** (no
+dominion threshold — the dead `VICTORY_SYSTEMS` constant is deleted), **capture inherits whatever the
+fighting did not destroy**, and a station **fires while its shields hold, goes silent when they fall, and
+can then be taken by a boarding party**.
+
+| Rule | Where | Check |
+| --- | --- | --- |
+| A station has shields and hull, scaled by its rung (40 / 60 per level, +9 fire, +6 regen) | `STATION_DEFENCE`, `stationShield*` / `stationHull*` / `stationSilent` / `stationFireOf` | `tests/orbit.test.js` — a live station reads `silent: false`, a downed one `true` |
+| A salvo meets the station **before** the colony: shield, then hull, then the station is gone and the belt with it | `bombard` | a battleship (55) takes a level-1 bubble (40) down and spills 15 into the hull |
+| The station's guns count in a battle's defence, and stop counting once it is silent | `resolveTurn` step 5 | the same |
+| Shields regrow before the turn's salvos, so a siege must be pressed | `resolveEconomy` | — |
+| A fleet that owns the sky over a silent station **boards** it, and the world changes hands with the works intact | `boardProblem` / `boardStation` / step 5b | end-to-end: one turn of `bombard` takes the world with `the station was inherited, not destroyed` |
+| Capture destroys nothing orbital | `claimSystem` | a captured world keeps its station, module and platform |
+| Crew live in the settlements: the ceiling is the colony's people, not a ring of beds | `housingOf` | a pop-10 colony grows the crew with no habitat built |
+
+**The AI had to learn the war**, and each fix came from a measurement, not a guess: fleets carried a miner,
+so the raid rule skipped every one of them (**0 captures in 6 seeds**); the era ladder is gated by colony
+buildings, so the rivals banked 690 science and stayed in Settlement (**era 0 at turn 160**); and the
+`|| ships.length >= 4` escape hatch sent four corvettes at militia 26 and lost them. Fixed by splitting
+warbands from rigs, building the next era's milestone, dropping the escape hatch and counting station guns
+in the target's defence.
+
+| Measure | Before this pass | After |
+| --- | --- | --- |
+| Seats eliminated, 100 matches | 2 | **17** |
+| Wins by habit (balanced / pioneer / warlord / engineer) | 0 / 1 / 0 / 1 | **1 / 3 / 0 / 3** |
+| Starvation events per habit | ≈ 55 | **≈ 156 total, ~2 per seat-match** |
+| Turn-60 medians (per seat) | alloy 14, ore 5, platforms 9, crew 18, modules 12 | **alloy 21, ore 9, platforms 16, crew 20, modules 12** |
+| Anomalies across 100 matches | 0 | **0** |
+| `npm test` | 267 / 262 / 5 | **274 tests, 269 pass, 5 fail** (all five the planet line's) |
+
+**Still open:** no human has played the siege or the boarding party; the 3D layer draws no shield bubble or
+"down" state; and 83 of 100 matches still run to the cap, which is now a balance question rather than a
+missing rule.
+
