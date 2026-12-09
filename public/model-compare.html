@@ -31,19 +31,19 @@
 </head>
 <body>
 <header>
-  <h1>various.glb — the shipped planet set beside the WebP candidates</h1>
+  <h1>various.glb — the shipped planet set beside the alternatives</h1>
   <div class="hint">Drag a planet to turn it, wheel to zoom. Every viewport runs the same camera and lights.
     <label><input id="all" type="checkbox" checked> rotate all</label></div>
 </header>
 <div id="grid"></div>
-<footer>Geometry is byte-identical in every variant; only the 27 embedded images changed. A red sphere means the file failed to load. The shipped file is JPEG q85 at 1536 px; the WebP candidates live in <code>models/planets/variants/</code> and are gitignored.</footer>
+<footer>Geometry is byte-identical in every variant; only the 27 embedded images changed. The shipped file is WebP q85 at 2048 px; the other three candidates live in <code>models/planets/variants/</code> and are gitignored. A red sphere means the file failed to load.</footer>
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const variants = [
-  ['various.glb', 'shipped · JPEG 1536 q85', 24095404],
-  ['variants/various-webpx2048x85.glb', 'WebP 2048 q85', 24638768],
+  ['various.glb', 'shipped · WebP 2048 q85', 24638768],
+  ['variants/various-jpeg1536x85.glb', 'JPEG 1536 q85', 24095404],
   ['variants/various-webpx1536x85.glb', 'WebP 1536 q85', 16561016],
   ['variants/various-webpx1024x85.glb', 'WebP 1024 q85', 8721908],
 ];

@@ -1,17 +1,27 @@
 /**
  * `npm run models:check` — is every model in `public/models/catalogue.json` still there,
- * still downloadable, and still the one described?
+ * still downloadable, and still the one described? And is no tracked file too large for
+ * the remote that hosts this repository?
  *
  * A catalogue of download links rots quietly: a model is deleted, made view-only, or the
  * licence changes. This asks the Sketchfab API about each entry and prints a table, so a
  * dead link is found here rather than by the owner halfway through a download.
+ *
+ * The size pass is local and offline: GitHub refuses any blob over 100 MB in any commit,
+ * so a tracked file at that size can never be pushed — measured 2026-12-09, when a 110 MB
+ * planet set blocked the first push of this repository (the fix was a 23 MB re-encode plus
+ * `git filter-repo`). This check names the file before it is committed, not after.
  */
+import { execFileSync } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const catalogueFile = path.join(here, '..', 'public', 'models', 'catalogue.json');
+const repoRoot = path.join(here, '..');
+const catalogueFile = path.join(repoRoot, 'public', 'models', 'catalogue.json');
+const BLOB_LIMIT = 100 * 1024 * 1024;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const catalogue = JSON.parse(await readFile(catalogueFile, 'utf8'));
@@ -46,4 +56,35 @@ for (const entry of catalogue.models) {
 }
 
 process.stdout.write(`\n${problems === 0 ? 'every model is still downloadable' : `${problems} model(s) need attention`}\n`);
+
+/** Tracked files at or above GitHub's per-blob ceiling, read from git so ignored assets never count. */
+function oversizedTrackedFiles() {
+  let listing;
+  try {
+    listing = execFileSync('git', ['-C', repoRoot, 'ls-files', '-z'], { encoding: 'utf8' });
+  } catch (error) {
+    process.stdout.write(`size pass skipped: git is not available (${error?.message ?? 'unknown'})\n`);
+    return [];
+  }
+  const found = [];
+  for (const relative of listing.split('\0')) {
+    if (!relative) continue;
+    let size;
+    try {
+      size = statSync(path.join(repoRoot, relative)).size;
+    } catch {
+      continue;
+    }
+    if (size >= BLOB_LIMIT) found.push({ relative, size });
+  }
+  return found;
+}
+
+const oversized = oversizedTrackedFiles();
+process.stdout.write(`size pass: ${oversized.length === 0 ? `every tracked file is under 100 MB` : `${oversized.length} tracked file(s) over 100 MB`}\n`);
+for (const { relative, size } of oversized) {
+  process.stdout.write(`BIG ${relative} — ${(size / 1048576).toFixed(1)} MB; GitHub refuses this blob, re-encode or keep it out of git\n`);
+}
+if (oversized.length) problems += oversized.length;
+
 process.exitCode = problems === 0 ? 0 : 1;
