@@ -718,3 +718,21 @@ Saves live in `data/games/*.json`; a seat token is minted at the table and only 
 holds it. `GET /api/games/:id` without a token is refused, which is why nothing sensitive
 is in the list view: rivals' stock, queues and hulls are filtered out by `viewFor` before
 they leave the server.
+
+## The sector economy (2026-12-08, rebuilt 2026-12-09)
+
+The colony ship no longer lands as a number on a world: it **docks and unfolds into a station** in orbit,
+and the sector map is where the economy happens. A station has four rungs (Outpost → Base → Port →
+Citadel) and berths for modules; asteroid fields carry **mining platforms** that fill a bin, and nebula
+banks carry **gas scoops** that pipe volatiles straight to the station, so ore needs a hauler and gas does
+not. Crew live on what you build, eat food and breathe volatiles, and every machine needs a body: a
+platform nobody staffs produces a fraction of its rating.
+
+Everything a captain sees comes from one function, `incomeOf`, and `resolveEconomy` is the only place that
+banks it — the panel's `This turn` statement and the bank cannot disagree. The build menu
+(`public/economy-panel.js`) is generated from the `MODULES` table, so every entry is a price and a
+sentence from the rules, never a greyed-out button with no reason.
+
+On 2026-12-09 a history rewrite wiped the uncommitted tree; this line was rebuilt from the Copilot session
+logs with `tools/restore.mjs` and re-measured: `npm test` → 267 tests, 262 pass, the 5 failures belonging to
+the planet-surface line, 0 anomalies over 100 headless matches. See `CHECKPOINT.md` for the table.

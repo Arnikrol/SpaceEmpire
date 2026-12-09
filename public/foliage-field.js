@@ -109,9 +109,10 @@ export function formationAt(x, z) {
  * Water and lava hold nothing. A frozen or sandy shore keeps palms and scrub. High ground keeps conifers and the odd
  * snag. A slope gets stones instead of trees, and a stone field is where an ore outcrop shows. The world's own `life`
  * share thins the *plants* (a terran keeps a wood, a barren world a handful) and leaves stone alone, because stone is
- * not alive. `wood` is `woodAt` at the same point: the cover decides whether a cell is in a wood or in a meadow.
+ * not alive. `wood` is `woodAt` at the same point: the cover decides whether a cell is in a wood or in a meadow. `dry`
+ * is 0..1 for an arid world: the firs go, the grass thins to a quarter, and the dead wood outlasts the living.
  */
-export function densityFor(ground, species, life = 1, wood = 0.55) {
+export function densityFor(ground, species, life = 1, wood = 0.55, dry = 0) {
   const { land, slope, tile } = ground;
   if (land <= 0.012) return 0;
   const barren = BARREN_GIDS.has(tile);
@@ -120,7 +121,9 @@ export function densityFor(ground, species, life = 1, wood = 0.55) {
   const frozen = tile === 7;
   const high = land > 0.78;
   const steep = slope > 0.42;
-  const plant = (value) => Math.max(0, Math.min(1, value * life));
+  const arid = Math.max(0, Math.min(1, dry));
+  const dryness = DRY_FACTORS[species] ?? 1;
+  const plant = (value) => Math.max(0, Math.min(1, value * life * (1 - arid * (1 - dryness))));
   switch (species) {
     case 'conifer':
       if (barren || frozen || sandy || steep) return 0;
@@ -159,6 +162,38 @@ export function densityFor(ground, species, life = 1, wood = 0.55) {
  */
 export function reachFor(distance) {
   return Math.max(FIELD.near, Math.min(FIELD.far, distance * FIELD.reach));
+}
+
+/**
+ * How much of a plant survives a desert (2026-12-04, the desert world): dead wood outlasts the living wood, scrub
+ * outlasts the broadleaf, and palms keep their shore. The numbers are the shares `densityFor` multiplies by when the
+ * view is told the world is dry — a table, so the panel and the tests read the same rule the field applies.
+ */
+export const DRY_FACTORS = Object.freeze({
+  conifer: 0,
+  broadleaf: 0.15,
+  palm: 1,
+  snag: 0.55,
+  bush: 0.6,
+  tuft: 0.25,
+  boulder: 1,
+  ore: 1,
+});
+
+/**
+ * The map's ore seats standing on every tile of a tiled world: a seam is a fact about the land, so the ore repeats
+ * with it. A one-tile world is the seats themselves, untouched.
+ */
+export function oreSeatCopies(seats, world) {
+  if (!world || (world.tilesX ?? 1) === 1 && (world.tilesZ ?? 1) === 1) return seats.map((seat) => ({ ...seat }));
+  const copies = [];
+  for (const seat of seats) {
+    for (const { ix, iz } of world.tiles()) {
+      const at = world.toWorld(seat.x, seat.z, ix, iz);
+      copies.push({ ...seat, x: at.x, z: at.z });
+    }
+  }
+  return copies;
 }
 
 /**

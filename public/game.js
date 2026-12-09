@@ -14,7 +14,7 @@ import {
   ACTION_COSTS, ACTION_POINTS, BUILDINGS, ERAS, GROUND, GROUND_STANCES, PLANET_TYPES, SHIPS,
   beltOf, buildOptions, canAdvance, capacityOf, colonyShieldMax, colonyShieldOf, eraMilestones, findPath, groundDefence, hasShipyard,
   hullKey, militiaOf, miningYield, popCap,
-  coursePoint, formationYaw, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationMark, stationProblem, stationTurns, systemYield, systemOf,
+  coursePoint, formationYaw, outOfRange, seatOf, seatYields, stationFloor, STATION_MAX, stationLevel, stationMark, stationMarkOf, stationProblem, stationTurns, systemYield, systemOf,
   worldRadiusOf,
 } from './empire-rules.js';
 import { createStarMap } from './map3d.js';
@@ -32,6 +32,7 @@ import { CONTROL_GROUPS } from './controls.js';
 import { MAX_TIER, PATHS, nextRefit, tierFor } from './progression.js';
 import { blankOrders, syncOrders } from './orders.js';
 import { paintPictures } from './resource-render.js';
+import { createEconomyPanel } from './economy-panel.js';
 
 const $ = (id) => document.getElementById(id);
 const SESSION_KEY = 'space-empire.session';
@@ -891,6 +892,83 @@ async function endTurn(undo = false, { quiet = false } = {}) {
 
 $('end-turn').addEventListener('click', () => endTurn(false));
 $('undo').addEventListener('click', () => endTurn(true));
+
+/* ------------------------------------------------------------ orbital economy -- */
+
+/**
+ * The sector economy's board, mounted once. The panel is arithmetic-driven: it prints what
+ * `moduleProblem`/`opProblem`/`levelUpProblem` allow and posts one order when a captain clicks.
+ */
+let economyPanel = null;
+
+/** The fields and banks a sector shows. Served by the room once the system is held; derived here
+ *  for a sector nobody holds yet, cached by the same key the terrain uses. */
+const sceneEconomy = new Map();
+function economyGeography(system) {
+  if (Array.isArray(system.fields) && system.fields.length) {
+    return { fields: system.fields, banks: system.banks ?? [] };
+  }
+  const key = `${system.id}|${system.type}`;
+  if (!sceneEconomy.has(key)) {
+    try {
+      sceneEconomy.set(key, { fields: fieldsOf(system), banks: banksOf(system) });
+    } catch {
+      sceneEconomy.set(key, { fields: [], banks: [] });
+    }
+  }
+  return sceneEconomy.get(key);
+}
+
+/** What the sector view needs to paint: rings, the station, its modules, the rigs and the scoops. */
+function economyPayload(system) {
+  const { fields, banks } = economyGeography(system);
+  const level = stationLevel(system).level || 1;
+  // A sector has dozens of clumps, and a ring on every one of them is noise. The map marks the
+  // fields a captain is working and the best few he is not — the rest are the tab's business.
+  const working = new Set((system.fieldOps ?? []).map((op) => op.field));
+  const marked = fields.filter((field) => working.has(field.id));
+  const rest = fields
+    .filter((field) => !working.has(field.id) && field.reserve > 0)
+    .sort((a, b) => b.richness - a.richness || b.stones - a.stones)
+    .slice(0, 6);
+  return {
+    fields: [...marked, ...rest].map((field) => ({ ...field, worked: !(field.reserve > 0) })),
+    banks,
+    station: system.station ? stationMarkOf(system) : null,
+    modules: (system.station?.modules ?? []).map((module, index) => ({
+      key: module.key, ...berthPosition(system, index, level),
+    })),
+    fieldOps: system.fieldOps ?? [],
+    gasOps: system.gasOps ?? [],
+    // The markers are sized against the world, because the sector is a million units across.
+    scale: Math.max(600, Math.round(worldRadiusOf(system) * 0.7)),
+  };
+}
+
+function mountEconomyPanel() {
+  const host = $('economy');
+  if (!host || economyPanel || !game) return;
+  economyPanel = createEconomyPanel({
+    host,
+    onBuild: (order) => postEconomy(`/api/games/${game.id}/build`, order),
+    onLevel: (order) => postEconomy(`/api/games/${game.id}/level`, order),
+  });
+}
+
+/** One purchase, one repaint. The refusal is the server's own sentence, printed as it arrives. */
+async function postEconomy(path, body) {
+  if (!game || ui.busy) return;
+  ui.busy = true;
+  try {
+    const answer = await asSeat(path, { method: 'POST', body });
+    game = { id: answer.id, seat: answer.seat, turn: answer.turn, state: answer.state };
+    render();
+  } catch (error) {
+    setHint(`The station refuses: ${error.message}`);
+  } finally {
+    ui.busy = false;
+  }
+}
 
 /* -------------------------------------------------------------------- battle -- */
 
@@ -1821,6 +1899,10 @@ function renderBattle() {
   const view = ensureBattleView();
   const world = scene.world ?? (battle ? { type: state.systems.find((s) => s.id === battle.system)?.type ?? 'barren', radius: 280 * SECTOR_SCALE, y: -520 * SECTOR_SCALE } : null);
   view.setBattle({ ...scene, kind: battle ? 'battle' : 'sector', world, hullScale: battle ? 5.9 : scene.hullScale ?? 1, seats: scene.seats ?? [], active: battle?.active ?? null, ap: battle?.ap ?? {} }, seat);
+  // The economy is painted only in a sector, never over a fight: the station, its modules, the
+  // field rings, the rigs and the scoops all sit at the positions the rules give them.
+  const shown = !battle && ui.selected ? state.systems.find((entry) => entry.id === ui.selected) : null;
+  view.economy(shown ? economyPayload(shown) : {});
   view.setSkill(battle ? ui.skill : null);
   view.select(ui.marked?.length ? ui.marked : ui.ship);
 
@@ -2357,6 +2439,8 @@ function render() {
     : ready ? 'Turn ended — waiting for the other captains.' : 'Your move.';
 
   renderInspector();
+  mountEconomyPanel();
+  economyPanel?.update({ state, seat: game.seat, systemId: ui.selected ?? null });
   // The base menu and the planet's own HUD are kept in step with the turn while the surface is open:
   // a landing raises its base at the end of a turn the captain spends standing on the ground.
   if (planet?.isOpen) {

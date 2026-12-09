@@ -261,7 +261,6 @@ export function eraMilestones(state, seatId) {
   });
 }
 
-export const VICTORY_SYSTEMS = 8;
 export const SEAT_COLOURS = Object.freeze(['#4fd1c5', '#f56565', '#ecc94b', '#a78bfa']);
 
 /* ----------------------------------------------------------------- industry -- */
@@ -474,7 +473,11 @@ export function newGame({ seed = 1, seats = ['Captain', 'Rival'], count = 26, hu
       human: Boolean(human[index]),
       alive: true,
       era: 0,
-      stock: { energy: 40, alloys: 60, science: 10, metals: 90 },
+      stock: { energy: 40, alloys: 60, science: 10, metals: 90, volatiles: 0, polymers: 0, food: 0 },
+      /** The station's people: a station with no crew runs nothing (see `staffPlan`). */
+      crew: 0,
+      morale: 1,
+      hunger: 0,
       homeworld: null,
     })),
     fleets: [],
@@ -519,8 +522,9 @@ export const matchupLine = (seats) => `Turn 1 — ${seats.map((seat) => seat.nam
  */
 export function migrateState(state) {
   if (!state?.systems?.length) return state;
-  if ((state.version ?? 1) >= 3) return state;
-  if ((state.version ?? 1) >= 2) {
+  const version = Number(state.version ?? 1);
+  if (version >= 3) return migrateEconomy(state);
+  if (version >= 2) {
     // v3 — the main base. A save from before it holds colonies with a homeworld yard; give each
     // seat's oldest world the `mainbase` the era ladder now asks for, so an old game keeps playing.
     for (const seat of state.seats ?? []) {
@@ -531,7 +535,7 @@ export function migrateState(state) {
       base.buildings = ['mainbase', ...(base.buildings ?? [])];
     }
     state.version = 3;
-    return state;
+    return migrateEconomy(state);
   }
   const rng = makeRng((Number(state.seed) || 1) * 7919 + 13);
   for (const system of state.systems) {
@@ -562,6 +566,38 @@ export function migrateState(state) {
     state.nextFleet += 1;
   }
   state.version = 2;
+  return migrateEconomy(state);
+}
+
+/**
+ * v4 — the orbital economy. A save from before the sector economy has no station, no fields, no
+ * gas banks and no volatiles: fill them so an old game keeps playing, and never twice (the version
+ * is stamped, so a lost platform is not refunded on every restart).
+ */
+function migrateEconomy(state) {
+  if ((state.version ?? 1) >= 4) return state;
+  for (const seat of state.seats ?? []) {
+    seat.stock = { energy: 0, alloys: 0, science: 0, metals: 0, ...(seat.stock ?? {}) };
+    for (const key of ['volatiles', 'polymers', 'food']) if (!Number.isFinite(seat.stock[key])) seat.stock[key] = 0;
+    if (!Number.isFinite(seat.crew)) seat.crew = 0;
+    if (!Number.isFinite(seat.morale)) seat.morale = 1;
+    if (!Number.isFinite(seat.hunger)) seat.hunger = 0;
+  }
+  for (const system of state.systems) {
+    if (!Array.isArray(system.fieldOps)) system.fieldOps = [];
+    if (!Array.isArray(system.gasOps)) system.gasOps = [];
+    if (!Array.isArray(system.fields)) system.fields = [];
+    if (!Array.isArray(system.banks)) system.banks = [];
+    // A held colony always has its station now: the colony ship unfolded into one.
+    if (system.colony && system.owner !== null && !system.station) {
+      system.station = { level: 1, since: state.turn ?? 1, modules: [] };
+    }
+    if (!system.colony) system.station = null;
+  }
+  for (const seat of state.seats ?? []) {
+    if (!(seat.crew > 0) && state.systems.some((system) => system.owner === seat.id && system.station)) seat.crew = 3;
+  }
+  state.version = 4;
   return state;
 }
 
@@ -1180,7 +1216,8 @@ export function queueOrders(state, seatId, orders = {}) {
     // is the answer to a colony that would otherwise force a board the moment the fleet arrives.
     const arriving = pending.move.some((course) => course.fleet === fleet.id && course.to === target.id);
     if (fleet.system !== target.id && !arriving) continue;
-    if (!target.colony || target.owner === null || target.owner === seatId) continue;
+    if (target.owner === null || target.owner === seatId) continue;
+    if (!target.colony && !stationOf(target)) continue;
     if (!fleet.ships.some((ship) => isCombatHull(ship.type))) continue;
     // A salvo is not a course: it rides along with the course that brings the fleet, and a world can
     // only be under one salvo a turn.
@@ -1328,6 +1365,25 @@ export function applyOrders(state, seatId, orders) {
     fleet.ships.splice(shipIndex, 1);
     system.owner = seatId;
     system.colony = { pop: 2, progress: 0, queue: [] };
+    // The hull does not land and die: it **docks and unfolds**. The main base is a station in
+    // orbit now — berths, beds and a crew — and the colony ship's own price is its price, so the
+    // station is not a second purchase.
+    system.station = { level: 1, since: state.turn, modules: [] };
+    system.fields = system.fields ?? [];
+    system.fieldOps = [];
+    system.gasOps = [];
+    const owner = seatOf(state, seatId);
+    if (owner && !(owner.crew > 0)) {
+      owner.crew = 3;
+      // The hull carries provisions down with it: three people need time to get a deck up and find
+      // a bank, and a station that starves on turn two is not a game, it is a trap. Six turns of
+      // food, thirty of air — the window a captain needs to stand the economy up. Thirty, measured:
+      // a crew of six breathes about four a turn, so sixty ran out on turn seventeen and every
+      // rival lost a person before its first scoop was paid for.
+      owner.stock.food = Math.max(0, owner.stock.food ?? 0) + 18;
+      owner.stock.volatiles = Math.max(0, owner.stock.volatiles ?? 0) + 120;
+      say(state, seatId, `${system.name}: the colony ship lands with provisions — food for six turns, air for thirty.`);
+    }
     // The hull is not thrown away where it lands: it is **broken up**, and the materials it was
     // made of are the seat's main base. So the base is laid down already paid for — its price is
     // the colony ship's own — and the landing turn's production raises it in the same resolution
@@ -1394,13 +1450,27 @@ export function goalsOf(state, seatId) {
  * A world changes hands. Used by the instant path and by a tactical battle's outcome, so
  * the political result of a fight is written in exactly one place.
  */
+/**
+ * The owner's capture rule (2026-12-09): **the conqueror inherits whatever the fighting did not
+ * destroy.** The colony is still cut down — that is the ground game's rule and it was never in
+ * question — but nothing orbital is wiped by the flag change itself: the station, its modules,
+ * the platforms and the scoops whose shields are down come with the world, already paid for.
+ */
 export function claimSystem(state, system, seatId) {
   const previous = system.owner !== null ? seatOf(state, system.owner) : null;
+  const inherited = Boolean(stationOf(system))
+    || (system.fieldOps ?? []).length > 0 || (system.gasOps ?? []).length > 0;
   system.owner = seatId;
   if (system.colony) {
     system.colony.pop = Math.max(1, Math.floor(system.colony.pop / 2));
     system.colony.queue = [];
     system.buildings = system.buildings.slice(0, 1);
+  }
+  // A station taken by storm is not a station at rest: its shields are still down.
+  if (stationOf(system)) system.station.down = stationShieldOf(system) <= 0;
+  if (inherited) {
+    const belts = (system.fieldOps ?? []).length + (system.gasOps ?? []).length;
+    say(state, seatId, `${system.name}: the orbital works change hands — ${stationOf(system) ? 'the station' : 'the belt'}${belts ? ` and ${belts} operation${belts === 1 ? '' : 's'}` : ''} survived the fighting.`);
   }
   if (system.home !== null && system.home !== seatId) {
     const raided = seatOf(state, system.home);
@@ -1413,6 +1483,38 @@ export function claimSystem(state, system, seatId) {
   }
   say(state, seatId, previous ? `${system.name} is taken from ${previous.name}.` : `${system.name} is claimed.`);
   eliminateDone(state);
+}
+
+/**
+ * A boarding party: with the station's shields down and the enemy's warships gone, the fleet in
+ * orbit takes the base itself (owner's rule, 2026-12-09). Silence is the precondition — a station
+ * that still fires cannot be boarded, and a fleet still in the sky can break the attempt.
+ */
+export function boardProblem(state, seatId, order) {
+  const system = systemOf(state, order?.system);
+  if (!system) return 'That world is not on the map.';
+  if (system.owner === null) return 'Nobody holds that world — there is nothing to board.';
+  if (system.owner === seatId) return 'That is your own station.';
+  const station = stationOf(system);
+  if (!station) return 'There is no station in orbit to board.';
+  if (stationHullOf(system) <= 0) return 'The station is a wreck — bombard it, do not board it.';
+  if (stationShieldOf(system) > 0) return 'The station is still firing: bring its shields down first.';
+  const enemy = fleetsAt(state, system.id).filter((fleet) => fleet.seat !== seatId && fleet.ships.some((ship) => isCombatHull(ship.type)));
+  if (enemy.length) return 'Enemy warships are still in the system — the boarding party would be cut down.';
+  const mine = fleetsAt(state, system.id).filter((fleet) => fleet.seat === seatId && fleet.ships.some((ship) => isCombatHull(ship.type)));
+  if (!mine.length) return 'A boarding party needs a warship in the system.';
+  return null;
+}
+
+export function boardStation(state, seatId, order) {
+  const problem = boardProblem(state, seatId, order);
+  if (problem) return { ok: false, why: problem };
+  const system = systemOf(state, order.system);
+  const seat = seatOf(state, seatId);
+  say(state, seatId, `${system.name}: a boarding party takes the station — ${seat?.name ?? 'the captain'} holds the base.`);
+  // The party holds the base, and the world with it: the flag change inherits the station intact.
+  claimSystem(state, system, seatId);
+  return { ok: true };
 }
 
 /**
@@ -1484,18 +1586,56 @@ export const militiaOf = (system) => (system?.colony ? 10 + system.size * 5 + sy
  */
 export function bombard(state, seatId, fleet, system) {
   const ships = fleet.ships.filter((ship) => isCombatHull(ship.type));
-  if (!ships.length || !system?.colony) return null;
+  if (!ships.length || !system) return null;
   // The mark the battle step reads: a world under a salvo is not also a tactical board this turn.
   system.bombarded = seatId;
   // A bomber on the ground flies its sortie *before* the salvo lands, so the shot is already thinner.
   const fired = Math.round(ships.reduce((sum, ship) => sum + (SHIPS[ship.type]?.attack ?? 0), 0) * stanceDenial(system));
   const power = fired;
+  const summary = { system: system.id, owner: system.owner, power, stationShield: 0, stationHull: 0, stationDestroyed: false, soaked: 0, ground: 0, people: 0, returnFire: 0, razed: false, hullsLost: 0 };
+  let left = power;
+
+  // The station is between the fleet and the ground (owner's rule, 2026-12-09): its shields take the
+  // salvo first and, while they hold, the station answers. Once they are down it goes silent and a
+  // boarding party can take it; once its hull is gone the salvo falls through to the colony.
+  if (stationOf(system) && left > 0) {
+    const heldStation = stationShieldOf(system);
+    if (heldStation > 0) {
+      const took = Math.min(heldStation, left);
+      system.station.shield = heldStation - took;
+      left -= took;
+      summary.stationShield = took;
+      say(state, seatId, `${system.name}: the station's shield takes ${took} of ${power} — ${system.station.shield} still up.`);
+    }
+    if (stationShieldOf(system) <= 0) {
+      if (!system.station.down) {
+        system.station.down = true;
+        say(state, seatId, `${system.name}: the station's shields are down — it stops firing, and a boarding party can take it.`);
+      }
+      const heldHull = stationHullOf(system);
+      const bite = Math.min(heldHull, left);
+      if (bite) {
+        system.station.hull = heldHull - bite;
+        left -= bite;
+        summary.stationHull = bite;
+      }
+      if (stationHullOf(system) <= 0) {
+        summary.stationDestroyed = true;
+        system.station = null;
+        system.fieldOps = [];
+        system.gasOps = [];
+        say(state, seatId, `${system.name}: the station is destroyed — its modules and the belt go with it.`);
+      }
+    }
+  }
+
+  // Then the colony shield, which is what stands between a fleet and the ground.
   const max = colonyShieldMax(system);
   const held = colonyShieldOf(system);
-  const soaked = Math.min(held, power);
+  const soaked = Math.min(held, left);
   system.shield = held - soaked;
-  let left = power - soaked;
-  const summary = { system: system.id, owner: system.owner, power, soaked, ground: 0, people: 0, returnFire: 0, razed: false, hullsLost: 0 };
+  left -= soaked;
+  summary.soaked = soaked;
 
   // The shield is what stands between a fleet and the ground; while it holds, the ground is untouched.
   if (soaked) say(state, seatId, `${system.name}: the colony shield takes ${soaked} of ${power} — ${system.shield}/${max} still up.`);
@@ -1519,14 +1659,14 @@ export function bombard(state, seatId, fleet, system) {
   system.ground = ground;
 
   // What is left falls on the people, and then on the works.
-  if (left > 0) {
+  if (left > 0 && system.colony) {
     const killed = Math.min(system.colony.pop, Math.ceil(left / 12));
     system.colony.pop -= killed;
     summary.people = killed;
     left -= killed * 12;
     if (killed) say(state, seatId, `${system.name}: the bombardment kills ${killed} population.`);
   }
-  if (left > 0) {
+  if (left > 0 && system.colony) {
     const works = system.buildings.filter((key) => key !== 'mainbase');
     if (works.length) {
       const lost = works[works.length - 1];
@@ -1536,8 +1676,9 @@ export function bombard(state, seatId, fleet, system) {
     }
   }
 
-  // The ground fires back at the ships that are firing at it.
-  const defence = groundDefence(system) + militiaOf(system);
+  // The ground and the station fire back at the ships that are firing at them. A station whose
+  // shields are down answers with nothing — that is the whole point of knocking them down.
+  const defence = groundDefence(system) + militiaOf(system) + stationFireOf(system);
   if (defence > 0) {
     let hurts = defence;
     summary.returnFire = defence;
@@ -1556,7 +1697,7 @@ export function bombard(state, seatId, fleet, system) {
   }
 
   // A colony with nobody left is a dead colony: the world is unclaimed and the sector is empty.
-  if (system.colony.pop <= 0) {
+  if (system.colony && system.colony.pop <= 0) {
     const razed = seatOf(state, system.owner);
     summary.razed = true;
     system.colony = null;
@@ -1778,13 +1919,12 @@ export function resolveTurn(state, { aiFor = null } = {}) {
     next.ready[seat.id] = false;
   }
 
-  // 2 — production, queues, population.
+  // 2 — production, queues, population. The whole seat's economy is one call: `resolveEconomy`
+  // banks extraction, gas, modules, upkeep and life support, and returns the rows it banked.
   for (const seat of next.seats) {
     if (!seat.alive) continue;
-    const yields = seatYields(next, seat.id);
-    seat.stock.energy += yields.net.energy;
-    seat.stock.alloys += yields.net.alloys;
-    seat.stock.science += yields.net.science;
+    resolveEconomy(next, seat.id);
+    // The population step is below, and the era's alloy bonus already rode on the world yields.
     if (seat.stock.energy < 0) {
       const shortfall = -seat.stock.energy;
       seat.stock.energy = 0;
@@ -1813,7 +1953,12 @@ export function resolveTurn(state, { aiFor = null } = {}) {
       if (item.progress < item.cost) continue;
       // Alloys are the work; metals are the material. A hull or a base waits at the head
       // of the queue until a transport has landed what it needs at a yard.
-      const ore = Math.max(0, Math.round(item.ore ?? 0));
+      //
+      // **The prospector's exemption**: a miner is never held for ore. A seat with no ore and no
+      // miner could otherwise never buy the one hull that digs it out, and a dead seat is worse
+      // than a cheap one. Nothing else is free.
+      const prospector = item.kind === 'ship' && item.key === 'miner';
+      const ore = prospector ? 0 : Math.max(0, Math.round(item.ore ?? 0));
       const banked = Math.max(0, Math.round(seat.stock.metals ?? 0));
       if (banked < ore) {
         item.progress = item.cost;
@@ -1855,7 +2000,8 @@ export function resolveTurn(state, { aiFor = null } = {}) {
     const fleet = next.fleets.find((entry) => entry.id === salvo.fleet);
     if (!fleet || fleet.seat !== salvo.seat) continue;
     const world = systemOf(next, fleet.system);
-    if (!world?.colony || world.owner === null || world.owner === salvo.seat) continue;
+    if (!world || world.owner === null || world.owner === salvo.seat) continue;
+    if (!world.colony && !stationOf(world)) continue;
     bombard(next, salvo.seat, fleet, world);
   }
 
@@ -1890,13 +2036,13 @@ export function resolveTurn(state, { aiFor = null } = {}) {
         systemName: system.name,
         attacker: attackerSeat,
         defender: defenderSeat,
-        militia: system.owner === defenderSeat ? militiaOf(system) : 0,
+        militia: system.owner === defenderSeat ? militiaOf(system) + stationFireOf(system) : 0,
       });
       say(next, null, `Contact at ${system.name} — the fleets are in the same space.`);
       continue;
     }
 
-    const battle = resolveBattle(rng, attackers, defenders, system.owner === defenderSeat ? militiaOf(system) : 0);
+    const battle = resolveBattle(rng, attackers, defenders, system.owner === defenderSeat ? militiaOf(system) + stationFireOf(system) : 0);
     const total = attackers.reduce((sum, fleet) => sum + fleet.ships.length, 0) + defenders.reduce((sum, fleet) => sum + fleet.ships.length, 0);
     say(next, null, `Battle at ${system.name}: ${total} hulls over ${battle.report.rounds} round(s), ${battle.report.attackerLost + battle.report.defenderLost} lost.`);
     if (battle.attackerWins) claimSystem(next, system, attackerSeat);
@@ -1904,14 +2050,31 @@ export function resolveTurn(state, { aiFor = null } = {}) {
     next.fleets = next.fleets.filter((fleet) => fleet.ships.length);
   }
 
+  // 5b — boarding. A fleet that owns the sky over a world whose station is **silent** takes the base
+  // itself (owner's rule, 2026-12-09): the shields are down, so nothing is firing, so a party can
+  // cross. This is how a war ends without glassing every colony.
+  for (const system of next.systems) {
+    if (system.owner === null || !stationOf(system)) continue;
+    if (!stationSilent(system) || stationHullOf(system) <= 0) continue;
+    const present = fleetsAt(next, system.id);
+    const under = new Set(present.map((fleet) => fleet.seat));
+    if (under.size !== 1) continue;                      // two flags in one sky is a battle, not a boarding
+    const [seat] = under;
+    if (seat === system.owner) continue;
+    if (!present.some((fleet) => fleet.ships.some((ship) => isCombatHull(ship.type)))) continue;
+    boardStation(next, seat, { system: system.id });
+  }
+
   // 6 — the rivals think about the next turn.
   for (const seat of next.seats) {
     if (!seat.alive || seat.human) continue;
-    const orders = aiFor ? aiFor(next, seat.id, rng) : aiOrders(next, seat.id, rng);
+    const orders = aiFor ? aiFor(next, seat.id, rng) : aiOrders(next, seat.id, rng, seat.style ?? 'balanced');
     if (orders) queueOrders(next, seat.id, orders);
   }
 
-  // 7 — victory and the clock.
+  // 7 — victory and the clock. An empty fleet is not a fleet: a squadron wiped out in a fight, or
+  // a coloniser spent on a world, leaves a shell behind, and long matches collect them.
+  next.fleets = next.fleets.filter((fleet) => fleet.ships.length);
   const winner = victoryCheck(next);
   if (winner !== null) {
     next.winner = winner;
@@ -1972,10 +2135,24 @@ export function seatStrength(state, seatId) {
  * empty, keep one yard busy, take a star when its hulls outweigh the militia, and buy
  * the next era whenever the bank allows it.
  */
-export function aiOrders(state, seatId, rng = makeRng(1)) {
+/**
+ * The four habits a rival can be given. They are weights, not scripts: how often it spends a turn
+ * on a colony ship, how much it likes a capital hull, and how much of its surplus it puts into the
+ * station and the belt. A match with four different habits is a match with four different games in
+ * it — which is what the balance harness plays.
+ */
+export const AI_STYLES = Object.freeze({
+  balanced: { colony: 0.8, warship: 1, economy: 0.6, metals: 60 },
+  pioneer: { colony: 1, warship: 0.5, economy: 0.35, metals: 80 },
+  warlord: { colony: 0.45, warship: 1.4, economy: 0.2, metals: 50 },
+  engineer: { colony: 0.6, warship: 0.7, economy: 1, metals: 40 },
+});
+
+export function aiOrders(state, seatId, rng = makeRng(1), strategy = 'balanced') {
+  const style = AI_STYLES[strategy] ?? AI_STYLES.balanced;
   const seat = seatOf(state, seatId);
   if (!seat?.alive) return null;
-  const orders = { build: [], move: [], colonize: [], advance: false, cancel: [] };
+  const orders = { build: [], move: [], colonize: [], bombard: [], advance: false, cancel: [] };
   const mine = state.systems.filter((system) => system.owner === seatId && system.colony);
   // Before there is a world there is a colony ship: it lands on ground that can hold a base.
   // (The opening is one colony ship, so a rival that skipped this would never have a base.)
@@ -1999,19 +2176,74 @@ export function aiOrders(state, seatId, rng = makeRng(1)) {
   if (!mine.length) return orders;
   if (canAdvance(state, seatId).ok) orders.advance = true;
 
+  // Air is a countdown, not a preference: below four turns of gas the scoop comes before any hull,
+  // because a station that runs dry loses a person and then a morale point it never gets back.
+  const capital = mainBaseOf(state, seatId);
+  const crewNow = Math.round(Number(seat.crew) || 0);
+  // Gas is a countdown and a **size**, not a preference: a rival is *thin* when the pipes do not
+  // cover its crew, and *low* when the tank is inside four turns of empty. Only the second one is an
+  // emergency — a 24-crew station needs twelve a turn and used to stop at two scoops, because the
+  // old rule only ever looked at the tank, but a station with one scoop and no slack is not a crisis
+  // worth stopping the yard for.
+  const gasNeed = Math.ceil(crewNow * CREW.volatiles);
+  const gasSupply = mine.reduce((sum, system) => sum + (system.gasOps ?? []).reduce((n, op) => {
+    const density = Math.max(1, Math.min(3, Number(op.density) || 1));
+    return n + (op.kind === 'condenser' ? density * 3 : 1 + 2 * density);
+  }, 0), 0);
+  const gasThin = crewNow > 0 && gasSupply * 0.8 < gasNeed;
+  const airLow = crewNow > 0 && Math.max(0, seat.stock.volatiles ?? 0) < crewNow * 4;
+  // A machine nobody can run is a bill with no output: every op and every module asks for crew, and
+  // a seat that keeps buying outruns its own people. Measured: the seats that suffocated held fifty
+  // banks and nine scoops — at a staffing share so thin the pipes gave back a fifth of their rating.
+  const spareStaff = staffPlan(state, seatId).unassigned;
+  // A siege is not an assault (owner's rule, 2026-12-09): a warship parked over an enemy station that
+  // still has its shields up bombards it instead of ramming the militia. Once the bubble is down the
+  // station is silent, and step 5b of the turn lands a boarding party on it.
+  for (const fleet of state.fleets.filter((entry) => entry.seat === seatId && !entry.move)) {
+    const here = systemOf(state, fleet.system);
+    if (!here || here.owner === null || here.owner === seatId) continue;
+    if (!stationOf(here) || stationSilent(here)) continue;
+    if (!fleet.ships.some((ship) => isCombatHull(ship.type))) continue;
+    // Only if the sky is ours: bombarding under an enemy squadron is a way to lose the fleet.
+    const enemyWarships = fleetsAt(state, here.id)
+      .filter((other) => other.seat !== seatId && other.ships.some((ship) => isCombatHull(ship.type)));
+    if (enemyWarships.length) continue;
+    orders.bombard.push({ fleet: fleet.id, system: here.id });
+  }
+  const gasBank = (airLow || gasThin)
+    ? mine
+      .flatMap((system) => (system.banks ?? [])
+        .filter((entry) => (system.gasOps ?? []).filter((op) => op.bank === entry.id).length < Math.min(BANK.slots, entry.density))
+        .map((entry) => ({ system, bank: entry })))
+      .sort((a, b) => b.bank.density - a.bank.density)[0]
+    : null;
+
   const yard = mine
     .filter((system) => hasShipyard(system))
     .sort((a, b) => (b.size + b.colony.pop) - (a.size + a.colony.pop))[0];
-  if (yard && yard.colony.queue.length < 2) {
-    const wantsColony = mine.length < 3 && rng.next() < 0.8;
+  // Saving for the refinery: a bank of six hundred ore and a yard that still waits for metal is
+  // the economy standing still, so a rival within reach of the refinery stops building hulls for
+  // the two or three turns it takes to afford it.
+  const savingForRefinery = yard
+    && !((mainBaseOf(state, seatId)?.station?.modules ?? []).some((module) => module.key === 'refinery'))
+    && (seat.stock.alloys ?? 0) >= 40 && (seat.stock.alloys ?? 0) < 90;
+  // The same holds for a scoop, and the stakes are higher: gas is the only resource a seat can
+  // run out of while nothing else is wrong. Only a real countdown stops the yard, though — a thin
+  // pipe is bought out of surplus like anything else.
+  const savingForGas = Boolean(gasBank) && airLow && (seat.stock.alloys ?? 0) < MODULES.scoop.cost;
+  if (yard && yard.colony.queue.length < 2 && !savingForRefinery && !savingForGas) {
+    const wantsColony = mine.length < 3 && Math.max(0, seat.stock.metals ?? 0) >= 60 && rng.next() < style.colony;
     const hullsOf = (kind) => state.fleets
       .filter((fleet) => fleet.seat === seatId)
       .reduce((sum, fleet) => sum + fleet.ships.filter((ship) => ship.type === kind).length, 0);
     const shortOre = Math.max(0, Math.round(seat.stock.metals ?? 0)) < 40;
-    const key = shortOre && hullsOf('miner') < 1 ? 'miner'
-      : shortOre && hullsOf('transport') < 1 ? 'transport'
+    const capital = seat.era >= 3 ? 'titan' : seat.era >= 2 ? 'dreadnought' : seat.era >= 1 ? 'cruiser' : 'corvette';
+    // The opening the game asks of a captain: a miner in the belt and a hauler to land its ore.
+    // Without the pair the bank only falls, and every rival ends the match with no ore at all.
+    const key = hullsOf('miner') < 1 ? 'miner'
+      : hullsOf('transport') < 1 ? 'transport'
         : wantsColony ? 'colony'
-          : seat.era >= 3 ? 'titan' : seat.era >= 2 ? 'dreadnought' : seat.era >= 1 ? 'cruiser' : 'corvette';
+          : rng.next() < style.warship ? capital : 'scout';
     orders.build.push({ system: yard.id, kind: 'ship', key });
   }
 
@@ -2022,35 +2254,811 @@ export function aiOrders(state, seatId, rng = makeRng(1)) {
     if (bare) orders.build.push({ system: bare.id, kind: 'building', key: 'shipyard' });
   }
 
+  // The era ladder is gated by **buildings**, not by science: a rival that banks seven hundred
+  // science and never lays an alloy mine stays in Settlement for ever (measured: era 0 at turn 160
+  // with 1 281 alloys in the bank). So whatever the next era asks for is what it builds next.
+  const nextEra = ERAS[Math.min(ERAS.length - 1, (Number(seat.era) || 0) + 1)];
+  if (nextEra && (Number(seat.era) || 0) < ERAS.length - 1) {
+    const counts = {};
+    for (const system of mine) for (const key of system.buildings ?? []) counts[key] = (counts[key] ?? 0) + 1;
+    for (const milestone of nextEra.milestones ?? []) {
+      if (milestone.kind !== 'building' || (counts[milestone.key] ?? 0) >= milestone.n) continue;
+      const where = mine.find((system) => (system.buildings ?? []).includes('mainbase') && system.colony.queue.length < 2);
+      if (where) orders.build.push({ system: where.id, kind: 'building', key: milestone.key });
+      break;
+    }
+  }
+
+  // A fleet is not a warband: the rigs and haulers that share its berths stay in the belt while the
+  // warships go raiding. Without this split every rival's fleet carried a miner, the raid rule below
+  // skipped it, and for a hundred matches no warship ever left home (measured: 0 captures in 6 seeds).
+  const warband = (fleet) => {
+    const fighting = fleet.ships.filter((ship) => isCombatHull(ship.type));
+    if (!fighting.length || fighting.length === fleet.ships.length) return fleet;
+    fleet.ships = fleet.ships.filter((ship) => !isCombatHull(ship.type));
+    const band = {
+      id: `${fleet.id}:war${(state.nextFleet = (Number(state.nextFleet) || 0) + 1)}`,
+      seat: fleet.seat,
+      system: fleet.system,
+      ships: fighting,
+      move: null,
+    };
+    state.fleets.push(band);
+    return band;
+  };
+
   for (const fleet of state.fleets.filter((entry) => entry.seat === seatId && !entry.move)) {
     const here = systemOf(state, fleet.system);
     if (!here) continue;
     // A colony ship was already spoken for above (it lands, or flies to ground that can hold it).
     if (fleet.ships.some((ship) => SHIPS[ship.type]?.colonizer)) continue;
-    if (!fleetPower(fleet)) continue;    // A mining rig, a hauler or a lab is a working hull, not a warship: it stays on
-    // station, because sending the belt's only transport to raid a star stops the yard.
-    if (fleet.ships.some((ship) => SHIPS[ship.type]?.hold
+    if (!fleetPower(fleet)) continue;    // A mining rig, a hauler or a lab is a working hull, not a warship.
+    const band = warband(fleet);
+    // A fleet that still has work to do in its own belt — a hauler loading, a rig cutting — does not
+    // sail until the warships outnumber the ones staying behind.
+    if (band === fleet && fleet.ships.some((ship) => SHIPS[ship.type]?.hold
       || SHIPS[ship.type]?.capacity
-      || SHIPS[ship.type]?.science)) continue;
+      || SHIPS[ship.type]?.science)
+      && !fleet.ships.some((ship) => isCombatHull(ship.type))) continue;
+    // Only an **enemy** world is a target. An empty one cannot be taken by a warship — a colony
+    // ship settles it — and for a hundred matches the rivals were sailing their fleets to empty
+    // rocks and sitting there, which is why no war ever ended.
+    // Fleets in one system fight as one stack (`resolveBattle` groups them by seat), so the
+    // decision has to weigh the stack, not the single hull writing the order: two corvettes that
+    // each passed on a target were a war that never started.
+    const stack = fleetsAt(state, here.id)
+      .filter((other) => other.seat === seatId && !other.move)
+      .reduce((sum, other) => sum + fleetPower(other), 0);
     const targets = state.systems
-      .filter((system) => system.id !== here.id)
+      .filter((system) => system.owner !== null && system.owner !== seatId)
       .map((system) => {
         const path = findPath(state, here.id, system.id);
         if (!path) return null;
-        const defence = system.owner === seatId ? null : militiaOf(system) + fleetsAt(state, system.id)
+        const defence = militiaOf(system) + stationFireOf(system) + fleetsAt(state, system.id)
           .filter((other) => other.seat !== seatId)
           .reduce((sum, other) => sum + fleetPower(other), 0);
-        const value = system.owner === null
-          ? (PLANET_TYPES[system.type]?.habit ? 40 + system.size * 6 : 0)
-          : 30 + system.size * 4 + militiaOf(system);
+        const value = 30 + system.size * 4 + militiaOf(system);
         return { system, path, defence, value };
       })
       .filter(Boolean)
-      .filter((target) => target.defence !== null && target.defence <= fleetPower(fleet) * 1.25)
+      .filter((target) => target.defence !== null && target.defence <= stack * 1.25)
       .sort((a, b) => (b.value / (b.path.cost + 1)) - (a.value / (a.path.cost + 1)) || a.system.id.localeCompare(b.system.id));
-    if (targets[0]) orders.move.push({ fleet: fleet.id, to: targets[0].system.id });
+    if (targets[0]) orders.move.push({ fleet: band.id, to: targets[0].system.id });
+    else {
+      // Too weak to take anything: fly to the strongest friendly squadron instead of dying alone.
+      // A war is won by a massed fleet, and two fleets in one system fight together.
+      const power = fleetPower(band);
+      const rally = state.fleets
+        .filter((other) => other.seat === seatId && other.id !== band.id && !other.move
+          && other.system !== here.id && fleetPower(other) > 0
+          && (fleetPower(other) > power || (fleetPower(other) === power && String(other.id) < String(band.id))))
+        .sort((a, b) => fleetPower(b) - fleetPower(a))[0];
+      if (rally) orders.move.push({ fleet: band.id, to: rally.system });
+    }
+  }
+
+  // The station and the belt: a rival spends its **surplus** here, never the metals a queued hull
+  // is waiting for. One purchase a turn at most, because a world builds once a turn.
+  // Food is not a matter of habit: a station that cannot feed its crew loses it, whoever is captain.
+  // One deck feeds six, so a growing crew wants another one — the rule is a headcount, not a key.
+  if (capital?.station && Number(capital.builtTurn) !== state.turn) {
+    const decks = state.systems
+      .filter((system) => system.owner === seatId)
+      .reduce((sum, system) => sum + (system.station?.modules ?? []).filter((module) => module.key === 'hydro').length, 0);
+    const crew = Math.round(Number(seat.crew) || 0);
+    // Two spare rations of headroom, so the next arrival is fed before it arrives.
+    if (crew + 2 > decks * 6 && (seat.stock.alloys ?? 0) >= 45) {
+      placeModule(state, seatId, { system: capital.id, key: 'hydro' });
+    }
+  }
+  if (rng.next() < style.economy || airLow || gasThin) {
+    const alloys = Math.max(0, seat.stock.alloys ?? 0);
+    const metals = Math.max(0, seat.stock.metals ?? 0);
+    let bought = false;
+    // **Air first.** A crew breathes half a volatile a turn and a bank gives it straight back; a
+    // station without gas loses a person every three turns, which is how every rival died before
+    // this rule existed.
+    if (gasBank && spareStaff >= MODULES.scoop.staff && alloys >= MODULES.scoop.cost && metals >= MODULES.scoop.ore) {
+      bought = placeOp(state, seatId, { system: gasBank.system.id, key: 'scoop', bank: gasBank.bank.id }).ok;
+    }
+    // A seat breathing its last tank buys **nothing else** until the scoop is paid for. Measured:
+    // the seats that died of thirst were not short of banks — one held fifty of them — they were
+    // short of the forty-five alloys, because every other purchase kept taking them first.
+    if (!bought && gasBank && alloys < MODULES.scoop.cost) return orders;
+    if (!bought && capital?.station && Number(capital.builtTurn) !== state.turn && alloys >= 45) {
+      const has = (key) => (capital.station.modules ?? []).some((module) => module.key === key);
+      const crew = Math.round(Number(seat.crew) || 0);
+      const beds = housingOf(state, seatId);
+      let key = null;
+      // The refinery is the one module that turns a mountain of ore into a fleet: a bank of six
+      // hundred and a yard that still waits is the economy standing still. It goes up first.
+      if (!has('refinery') && alloys >= 90 && metals >= 40) key = 'refinery';
+      else if (crew >= beds && alloys >= 120) key = 'habitat';
+      else if (!has('lab') && alloys >= 120 && metals >= 20) key = 'lab';
+      else if (!has('power') && alloys >= 120 && metals >= 20) key = 'power';
+      if (key && spareStaff >= (MODULES[key]?.staff ?? 0)) bought = placeModule(state, seatId, { system: capital.id, key }).ok;
+    }
+    if (!bought && spareStaff >= (MODULES.platform?.staff ?? 1) && alloys >= 70 && metals >= style.metals) {
+      const best = mine
+        .flatMap((system) => (system.fields ?? [])
+          .filter((field) => field.reserve > 0)
+          .map((field) => ({
+            system,
+            field,
+            open: (system.fieldOps ?? []).filter((op) => op.field === field.id).length < Math.min(FIELD.slots, field.richness),
+          })))
+        .filter((entry) => entry.open)
+        .sort((a, b) => b.field.richness - a.field.richness || b.field.reserve - a.field.reserve)[0];
+      if (best) placeOp(state, seatId, { system: best.system.id, key: 'platform', field: best.field.id });
+    }
   }
   return orders;
+}
+
+/* ------------------------------------------------------------ orbital economy -- */
+
+/**
+ * The economy of the sector map (2026-12-08): a **station** over every held world, **modules**
+ * on its berths, **mining platforms** on asteroid fields, **gas scoops** inside nebula banks,
+ * and the **crew** that operates all of it. Every number a captain sees comes from `incomeOf`,
+ * and `resolveEconomy` is the only place that banks it.
+ *
+ * The two streams are deliberately unlike each other: ore is **hauled** and **runs out**, gas is
+ * **piped** and **never does**. That is the whole lesson of the layer.
+ */
+
+/** The four rungs of a station. `berths` holds modules; `housing` is how many crew can live. */
+export const STATION_LEVELS = Object.freeze([
+  { level: 1, name: 'Outpost', berths: 4, housing: 6, era: 0, crew: 0, cost: { alloys: 0, metals: 0, polymers: 0 } },
+  { level: 2, name: 'Base', berths: 8, housing: 12, era: 1, crew: 10, cost: { alloys: 180, metals: 40, polymers: 6 } },
+  { level: 3, name: 'Port', berths: 12, housing: 20, era: 2, crew: 18, cost: { alloys: 320, metals: 80, polymers: 14 } },
+  { level: 4, name: 'Citadel', berths: 16, housing: 32, era: 3, crew: 30, cost: { alloys: 560, metals: 140, polymers: 28 } },
+]);
+
+/**
+ * Everything the build menu can raise. `where` is the anchor — `berth` on a station, `field` on
+ * an asteroid field, `bank` inside a nebula bank — and it is the only thing that decides which
+ * tab the entry appears under. `cost` is alloy work, `ore` is metals, `polymer` is polymers.
+ * The menu is generated from this table; never write a module list in HTML.
+ */
+export const MODULES = Object.freeze({
+  habitat: {
+    label: 'Habitat ring', where: 'berth', cost: 70, ore: 12, polymer: 0, staff: 0, housing: 4,
+    upkeep: { energy: 1 }, era: 0,
+    desc: 'Four more beds. A station that cannot house a crew cannot grow one.',
+  },
+  hydro: {
+    label: 'Hydroponic deck', where: 'berth', cost: 45, ore: 8, polymer: 0, staff: 0,
+    upkeep: { energy: 1, volatiles: 1 }, yields: { food: 6 }, era: 0,
+    desc: 'Six food a turn: the only thing that keeps a crew from shrinking.',
+  },
+  power: {
+    label: 'Power plant', where: 'berth', cost: 55, ore: 10, polymer: 0, staff: 0, yields: { energy: 4 }, era: 0,
+    desc: 'Four energy a turn, and the difference between a station and a hulk.',
+  },
+  lab: {
+    label: 'Research module', where: 'berth', cost: 55, ore: 8, polymer: 0, staff: 2,
+    upkeep: { energy: 1 }, yields: { science: 2 }, era: 0,
+    desc: 'Two science a turn, and the era ladder moves.',
+  },
+  silo: {
+    label: 'Ore silo', where: 'berth', cost: 40, ore: 8, polymer: 0, staff: 0, era: 0,
+    desc: 'A dry hold: ore landed here is booked before the bins overflow.',
+  },
+  refinery: {
+    label: 'Refinery', where: 'berth', cost: 90, ore: 18, polymer: 3, staff: 2, upkeep: { energy: 2 }, era: 0,
+    convert: { from: { metals: 4, volatiles: 1 }, to: { alloys: 2 } },
+    desc: 'Ore into alloys on station: four ore and a breath of gas for two alloys.',
+  },
+  polymer: {
+    label: 'Polymer plant', where: 'berth', cost: 80, ore: 14, polymer: 0, staff: 2,
+    upkeep: { energy: 1, volatiles: 2 }, yields: { polymers: 1 }, era: 0,
+    desc: 'Gas into the one material every habitat and platform is built from.',
+  },
+  yard: {
+    label: 'Yard berth', where: 'berth', cost: 140, ore: 40, polymer: 4, staff: 3,
+    upkeep: { energy: 2 }, yard: true, era: 1,
+    desc: 'A second yard: hulls can be laid down here as well.',
+  },
+  shield: {
+    label: 'Shield array', where: 'berth', cost: 90, ore: 20, polymer: 2, staff: 0,
+    upkeep: { energy: 3 }, shield: 60, era: 1,
+    desc: 'The colony shield, raised from orbit: sixty points, and it regrows.',
+  },
+  relay: {
+    label: 'Drone relay', where: 'berth', cost: 100, ore: 20, polymer: 3, staff: 1,
+    upkeep: { energy: 2 }, relay: true, era: 2,
+    desc: 'Lifts one field’s ore without a hauler: the chore becomes a decision.',
+  },
+  platform: {
+    label: 'Mining platform', where: 'field', cost: 70, ore: 15, polymer: 0, staff: 2,
+    upkeep: { energy: 1 }, era: 0,
+    desc: 'Anchored on a field: two plus the field’s richness, into a 60-ore bin.',
+  },
+  deepcore: {
+    label: 'Deep-core extractor', where: 'field', cost: 90, ore: 20, polymer: 4, staff: 3,
+    upkeep: { energy: 2 }, upgradeOf: 'platform', era: 2,
+    desc: 'Twice the rate and twice the draw: the right answer on a field you will lose.',
+  },
+  scoop: {
+    label: 'Gas scoop', where: 'bank', cost: 45, ore: 8, polymer: 0, staff: 1,
+    upkeep: { energy: 2 }, era: 0,
+    desc: 'Inside a bank: gas is piped to the station, so it needs no hauler.',
+  },
+  condenser: {
+    label: 'Condenser', where: 'bank', cost: 80, ore: 14, polymer: 5, staff: 2,
+    upkeep: { energy: 3 }, upgradeOf: 'scoop', era: 2,
+    desc: 'A hungrier scoop: three volatiles per point of the bank’s density.',
+  },
+});
+
+/** The field and bank rules: how much a place is worth, and what a bin can hold. */
+export const FIELD = Object.freeze({ reservePerRichness: 220, bin: 60, slots: 3, blind: 0.5, refund: 0.25 });
+export const BANK = Object.freeze({ slots: 3 });
+/** What one crew eats and breathes in a turn, and how fast a starved station loses people. */
+export const CREW = Object.freeze({ food: 1, volatiles: 0.5, growth: 1, hungerTurns: 6, moraleUp: 0.02, moraleDown: 0.08 });
+
+const hashText = (text) => {
+  let hash = 2166136261;
+  for (const char of String(text ?? '')) {
+    hash ^= char.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+};
+
+/** The station on a world, or null. A world with no station is a world with no berths. */
+export const stationOf = (system) => (system?.station ? system.station : null);
+
+/** The level a station is at, as its table row. No station reads as level 0 (berths 0). */
+export function stationLevel(system) {
+  const level = Math.round(Number(system?.station?.level) || 0);
+  if (!level) return { level: 0, name: 'No station', berths: 0, housing: 0, era: 0, crew: 0, cost: { alloys: 0, metals: 0, polymers: 0 } };
+  return STATION_LEVELS[Math.max(0, Math.min(STATION_LEVELS.length - 1, level - 1))];
+}
+
+/**
+ * The station as a **target** (owner's rule, 2026-12-09): it has shields and hull, it fires while
+ * the shields hold, and once they are down it goes silent and can be taken by a boarding party.
+ * The numbers scale with the rung, so a Citadel is a siege and an Outpost is an afternoon.
+ */
+export const STATION_DEFENCE = Object.freeze({
+  shieldPerLevel: 40, hullPerLevel: 60, firePerLevel: 9, regenPerLevel: 6,
+});
+
+export const stationShieldMax = (system) => (stationOf(system) ? STATION_DEFENCE.shieldPerLevel * Math.max(1, stationLevel(system).level) : 0);
+export const stationHullMax = (system) => (stationOf(system) ? STATION_DEFENCE.hullPerLevel * Math.max(1, stationLevel(system).level) : 0);
+export const stationShieldOf = (system) => Math.max(0, Math.round(Number(stationOf(system)?.shield ?? stationShieldMax(system))));
+export const stationHullOf = (system) => Math.max(0, Math.round(Number(stationOf(system)?.hull ?? stationHullMax(system))));
+
+/** A station whose shields are down, or whose hull is gone, is silent: it neither fires nor defends. */
+export const stationSilent = (system) => !stationOf(system) || stationShieldOf(system) <= 0 || stationHullOf(system) <= 0;
+
+/** What a live station adds to a system's defence — the guns that make a fleet bombard, not rush. */
+export const stationFireOf = (system) => (stationSilent(system) ? 0 : STATION_DEFENCE.firePerLevel * Math.max(1, stationLevel(system).level));
+
+/** How many berths a station has, and how many are taken. */
+export const berthCount = (system) => stationLevel(system).berths;
+export const berthsUsed = (system) => (stationOf(system)?.modules ?? []).length;
+
+/** The heading a sector's station ring wears, so two worlds do not read identically. */
+export const stationYaw = (system) => (hashText(system?.id ?? 'sector') % 1000) / 1000 * Math.PI * 2;
+
+/**
+ * Where a berth sits: on a ring around the station mark, one ring per four berths, the ring
+ * growing with the station's level — so a captain sees the investment from orbit. The near
+ * limit is the world (`stationFloor`), the far limit is the sector's rim (`STATION_MAX`).
+ */
+export function berthPosition(system, index, level = 1) {
+  const slot = Math.max(0, Math.floor(Number(index) || 0));
+  const ringIndex = Math.floor(slot / 4);
+  const inRing = slot % 4;
+  // The berths hang in a short arc beside the station, not all round the world: a module is
+  // something a captain can see is *on* the station.
+  const base = Math.PI + (stationYaw(system) - Math.PI) * 0.15;
+  const angle = base + ((inRing + 0.5) / 4 - 0.5) * 1.6 + ringIndex * 0.18;
+  const floor = stationFloor(system);
+  const radius = Math.min(STATION_MAX - 1, Math.max(floor + 1, Math.round(worldRadiusOf(system) * (1.35 + 0.22 * ringIndex))));
+  return {
+    x: Math.round(Math.cos(angle) * radius),
+    y: Math.round(Math.sin(angle * 2) * radius * 0.1),
+    z: Math.round(Math.sin(angle) * radius),
+    yaw: angle,
+    ring: ringIndex,
+    level: Math.max(1, Math.round(Number(level) || 1)),
+  };
+}
+
+/**
+ * Where the station itself stands: on the berth ring's own circle, between two berths, so the
+ * modules orbit it rather than hide inside it. Derived, never saved.
+ */
+export function stationMarkOf(system) {
+  // The default shot looks at the world from the far side of −x/−z, so the station stands on
+  // that bearing — a little off it per system, never behind the planet where nobody would see it.
+  const angle = Math.PI + (stationYaw(system) - Math.PI) * 0.15;
+  const radius = Math.min(STATION_MAX - 1, Math.max(stationFloor(system) + 1, Math.round(worldRadiusOf(system) * 1.35)));
+  return {
+    x: Math.round(Math.cos(angle) * radius),
+    y: Math.round(Math.sin(angle * 2) * radius * 0.1),
+    z: Math.round(Math.sin(angle) * radius),
+    yaw: angle,
+    level: Math.max(1, stationLevel(system).level || 1),
+  };
+}
+
+/** Every station this seat holds, the capital first — that is also the staffing priority. */export function stationsOf(state, seatId) {
+  const capital = mainBaseOf(state, seatId)?.id ?? null;
+  return state.systems
+    .filter((system) => system.owner === seatId && stationOf(system))
+    .sort((a, b) => (a.id === capital ? -1 : b.id === capital ? 1 : String(a.id).localeCompare(String(b.id))));
+}
+
+/** Beds across the seat: each station's own housing plus every habitat ring on it. */
+/**
+ * How many crew a seat can grow to. The owner's rule (2026-12-09): **people live on the ships and
+ * in the settlements — a habitat ring is not a permit to exist.** So the ceiling is the population
+ * the seat actually holds, plus whatever building raises it; a station with no colony behind it
+ * houses nobody it did not bring.
+ */
+export function housingOf(state, seatId) {
+  let room = 0;
+  for (const system of state.systems) {
+    if (system.owner !== seatId) continue;
+    // A settlement houses its own founders even at pop 1, so a landed colony never starves itself
+    // of the three people who came down in the hull.
+    room += Math.max(3, Math.round(Number(system.colony?.pop) || 0));
+  }
+  for (const system of stationsOf(state, seatId)) {
+    for (const module of stationOf(system).modules ?? []) room += MODULES[module.key]?.housing ?? 0;
+  }
+  return room;
+}
+
+/** The modules of one station that do something, with their tier multiplier folded in. */
+export const moduleYieldOf = (key, tier = 1) => {
+  const module = MODULES[key];
+  if (!module?.yields) return {};
+  const scale = tier >= 3 ? 2.25 : tier >= 2 ? 1.5 : 1;
+  return Object.fromEntries(Object.entries(module.yields).map(([resource, value]) => [resource, Math.round(value * scale)]));
+};
+
+/**
+ * How much of every staffed thing is actually staffed. Crew is the seat's, work is the
+ * station's: people are shared out capital first, then by station name, then in build order —
+ * and every worker given is a share of one module's output.
+ */
+export function staffPlan(state, seatId) {
+  const seat = seatOf(state, seatId);
+  let left = Math.max(0, Math.round(Number(seat?.crew) || 0));
+  const moduleShare = {};
+  const opShare = {};
+  const take = (need) => {
+    const wanted = Math.max(0, Math.round(Number(need) || 0));
+    if (!wanted) return 1;
+    const given = Math.min(left, wanted);
+    left -= given;
+    return given / wanted;
+  };
+  for (const system of stationsOf(state, seatId)) {
+    for (const module of stationOf(system).modules ?? []) {
+      const need = MODULES[module.key]?.staff ?? 0;
+      moduleShare[`${system.id}:${module.key}`] = take(need);
+    }
+  }
+  for (const system of state.systems) {
+    if (system.owner !== seatId) continue;
+    for (const op of system.fieldOps ?? []) opShare[op.id] = take(MODULES[op.kind]?.staff ?? 2);
+    for (const op of system.gasOps ?? []) opShare[op.id] = take(MODULES[op.kind]?.staff ?? 1);
+  }
+  return { moduleShare, opShare, crew: Math.round(Number(seat?.crew) || 0), unassigned: left };
+}
+
+/** Why a module may not be raised here, or null. One sentence, produced by the rules. */
+export function moduleProblem(state, seatId, order) {
+  const seat = seatOf(state, seatId);
+  const system = systemOf(state, order?.system);
+  const module = MODULES[order?.key];
+  if (!seat || !system) return 'That world is not on the map.';
+  if (system.owner !== seatId) return 'Not your world.';
+  if (!module) return 'No such module.';
+  if (module.where !== 'berth') return `${module.label} is not built on a station.`;
+  if (!stationOf(system)) return 'There is no station here to build onto.';
+  if ((seat.era ?? 0) < (module.era ?? 0)) return `${module.label} needs the ${ERAS[module.era].name} era.`;
+  // Some things a station has one of — a yard, a shield, a relay, a refinery. A habitat ring, a
+  // deck, a plant or a lab can be raised again: a growing station needs more than one.
+  const unique = new Set(['silo', 'refinery', 'polymer', 'yard', 'shield', 'relay']);
+  if (unique.has(order.key) && (stationOf(system).modules ?? []).some((entry) => entry.key === order.key)) {
+    return `${system.name} already has a ${module.label.toLowerCase()}.`;
+  }
+  if (berthsUsed(system) >= berthCount(system)) return `${stationLevel(system).name} has no free berth — raise the station.`;
+  if (Number(system.builtTurn) === state.turn) return `${system.name} has already ordered a build this turn.`;
+  if ((seat.stock.alloys ?? 0) < module.cost) return `Not enough alloys (${module.cost} needed).`;
+  if ((seat.stock.metals ?? 0) < (module.ore ?? 0)) return `Not enough ore (${module.ore} needed).`;
+  if ((seat.stock.polymers ?? 0) < (module.polymer ?? 0)) return `Not enough polymers (${module.polymer} needed).`;
+  return null;
+}
+
+/** Why an operation may not be anchored here, or null. */
+export function opProblem(state, seatId, order) {
+  const seat = seatOf(state, seatId);
+  const system = systemOf(state, order?.system);
+  const module = MODULES[order?.key];
+  if (!seat || !system) return 'That world is not on the map.';
+  if (system.owner !== seatId) return 'Not your world.';
+  if (!module) return 'No such operation.';
+  if (module.where === 'berth') return `${module.label} is a station module.`;
+  if ((seat.era ?? 0) < (module.era ?? 0)) return `${module.label} needs the ${ERAS[module.era].name} era.`;
+  if ((seat.stock.alloys ?? 0) < module.cost) return `Not enough alloys (${module.cost} needed).`;
+  if ((seat.stock.metals ?? 0) < (module.ore ?? 0)) return `Not enough ore (${module.ore} needed).`;
+  if ((seat.stock.polymers ?? 0) < (module.polymer ?? 0)) return `Not enough polymers (${module.polymer} needed).`;
+  if (module.where === 'field') {
+    const field = (system.fields ?? []).find((entry) => entry.id === order.field);
+    if (!field) return 'A platform lies on a stone, not in open sky — pick a field.';
+    if (!(field.reserve > 0)) return 'This field is worked out — the ore is gone.';
+    const here = (system.fieldOps ?? []).filter((op) => op.field === field.id).length;
+    if (here >= Math.min(FIELD.slots, Math.max(1, field.richness))) return 'Every berth of this field is taken.';
+  }
+  if (module.where === 'bank') {
+    const bank = (system.banks ?? []).find((entry) => entry.id === order.bank);
+    if (!bank) return 'A scoop has to sit inside the cloud, not beside it.';
+    const here = (system.gasOps ?? []).filter((op) => op.bank === bank.id).length;
+    if (here >= Math.min(BANK.slots, Math.max(1, bank.density))) return 'This bank has as many scoops as it will take.';
+  }
+  if (Number(system.builtTurn) === state.turn) return `${system.name} has already ordered a build this turn.`;
+  return null;
+}
+
+/** Raise a module on a berth: paid now, online on the next turn's income. */
+export function placeModule(state, seatId, order) {
+  const problem = moduleProblem(state, seatId, order);
+  if (problem) return { ok: false, why: problem };
+  const seat = seatOf(state, seatId);
+  const system = systemOf(state, order.system);
+  const module = MODULES[order.key];
+  seat.stock.alloys -= module.cost;
+  seat.stock.metals -= module.ore ?? 0;
+  seat.stock.polymers -= module.polymer ?? 0;
+  system.station.modules.push({ key: order.key, tier: 1, turn: state.turn });
+  system.builtTurn = state.turn;
+  if (module.shield) system.shield = colonyShieldMax(system);
+  say(state, seatId, `${system.name}: ${module.label} comes online on the station.`);
+  return { ok: true };
+}
+
+/** Anchor a mining platform or a gas scoop: paid now, cutting from the next turn. */
+export function placeOp(state, seatId, order) {
+  const problem = opProblem(state, seatId, order);
+  if (problem) return { ok: false, why: problem };
+  const seat = seatOf(state, seatId);
+  const system = systemOf(state, order.system);
+  const module = MODULES[order.key];
+  seat.stock.alloys -= module.cost;
+  seat.stock.metals -= module.ore ?? 0;
+  seat.stock.polymers -= module.polymer ?? 0;
+  if (module.where === 'field') {
+    const field = (system.fields ?? []).find((entry) => entry.id === order.field);
+    const place = fieldStonesPlace(system, field);
+    system.fieldOps = [...(system.fieldOps ?? []), {
+      id: `${system.id}:${order.key}-${(system.fieldOps ?? []).length}`,
+      field: field.id,
+      kind: order.key,
+      richness: field.richness,
+      bin: 0,
+      blind: !(field.surveyed ?? []).includes(seatId),
+      x: place.x, y: place.y, z: place.z,
+      yaw: place.yaw,
+    }];
+    say(state, seatId, `${system.name}: a ${module.label.toLowerCase()} is anchored on ${field.id.split(':').pop()}.`);
+  } else {
+    const bank = (system.banks ?? []).find((entry) => entry.id === order.bank);
+    system.gasOps = [...(system.gasOps ?? []), {
+      id: `${system.id}:${order.key}-${(system.gasOps ?? []).length}`,
+      bank: bank.id,
+      kind: order.key,
+      density: bank.density,
+      x: Math.round(bank.x), y: Math.round(bank.y), z: Math.round(bank.z),
+      yaw: stationYaw(system),
+    }];
+    say(state, seatId, `${system.name}: a ${module.label.toLowerCase()} is drinking the bank.`);
+  }
+  system.builtTurn = state.turn;
+  return { ok: true };
+}
+
+/** Where on a field a platform stands: on a stone near the middle, not in the empty sky. */
+function fieldStonesPlace(system, field) {
+  const marks = (field.marks ?? []).filter((stone) => stone);
+  const stone = marks.length ? marks[Math.floor(marks.length / 2)] : null;
+  return {
+    x: Math.round(stone?.x ?? field.x),
+    y: Math.round(stone?.y ?? field.y),
+    z: Math.round(stone?.z ?? field.z),
+    yaw: stationYaw(system),
+  };
+}
+
+/** Raise the station one rung: paid in full, and the berths appear at once. */
+export function levelUpProblem(state, seatId, systemId) {
+  const seat = seatOf(state, seatId);
+  const system = systemOf(state, systemId);
+  if (!seat || !system) return 'That world is not on the map.';
+  if (system.owner !== seatId) return 'Not your world.';
+  if (!stationOf(system)) return 'There is no station here to raise.';
+  const level = stationLevel(system);
+  if (level.level >= STATION_LEVELS.length) return `${system.name} is already a ${level.name}.`;
+  const next = STATION_LEVELS[level.level];
+  if ((seat.era ?? 0) < next.era) return `A ${next.name} needs the ${ERAS[next.era].name} era.`;
+  if ((seat.crew ?? 0) < next.crew) return `A ${next.name} needs a crew of ${next.crew} (you have ${Math.round(seat.crew ?? 0)}).`;
+  if ((seat.stock.alloys ?? 0) < next.cost.alloys) return `Not enough alloys (${next.cost.alloys} needed).`;
+  if ((seat.stock.metals ?? 0) < next.cost.metals) return `Not enough ore (${next.cost.metals} needed).`;
+  if ((seat.stock.polymers ?? 0) < next.cost.polymers) return `Not enough polymers (${next.cost.polymers} needed).`;
+  return null;
+}
+
+export function levelUp(state, seatId, systemId) {
+  const problem = levelUpProblem(state, seatId, systemId);
+  if (problem) return { ok: false, why: problem };
+  const seat = seatOf(state, seatId);
+  const system = systemOf(state, systemId);
+  const next = STATION_LEVELS[stationLevel(system).level];
+  seat.stock.alloys -= next.cost.alloys;
+  seat.stock.metals -= next.cost.metals;
+  seat.stock.polymers -= next.cost.polymers;
+  system.station.level = next.level;
+  system.station.since = state.turn;
+  say(state, seatId, `${system.name}: the station becomes a ${next.name} — ${next.berths} berths, ${next.housing} beds.`);
+  return { ok: true };
+}
+
+/**
+ * One turn of the seat's economy, as rows. **The single truth**: `resolveEconomy` banks exactly
+ * these totals, and the console prints exactly these rows. Nothing else may add a yield.
+ */
+export function incomeOf(state, seatId) {
+  const seat = seatOf(state, seatId);
+  const base = seatYields(state, seatId);
+  const totals = {
+    energy: base.net.energy,
+    alloys: base.net.alloys,
+    science: base.net.science,
+    metals: 0, volatiles: 0, polymers: 0, food: 0,
+  };
+  const rows = [];
+  const bottlenecks = [];
+  const staff = staffPlan(state, seatId);
+  const morale = Math.max(0.8, Math.min(1.2, Number(seat?.morale ?? 1)));
+  const plan = { fieldOps: [], fields: [] };
+
+  // — extraction: every platform cuts into its own bin, and the field's reserve pays for it.
+  for (const system of state.systems) {
+    if (system.owner !== seatId) continue;
+    const ops = system.fieldOps ?? [];
+    if (!ops.length) continue;
+    const drawn = new Map();
+    const silo = (system.station?.modules ?? []).some((entry) => entry.key === 'silo') ? 60 : 0;
+    const binCap = FIELD.bin + silo;
+    for (const op of ops) {
+      const field = (system.fields ?? []).find((entry) => entry.id === op.field) ?? null;
+      const reserve = Math.max(0, Number(field?.reserve ?? 0) - (drawn.get(op.field) ?? 0));
+      const room = Math.max(0, binCap - Math.max(0, Number(op.bin) || 0));
+      const richness = Math.max(1, Math.min(3, Number(op.richness) || 1));
+      // Blind or not is read from the field itself, not frozen at the anchor: a survey done
+      // later turns the other half on without rebuilding the platform.
+      const blind = !(field?.surveyed ?? []).includes(seatId);
+      const rate = (2 + richness) * (op.kind === 'deepcore' ? 2 : 1) * (blind ? FIELD.blind : 1);
+      const share = staff.opShare[op.id] ?? 1;
+      const cut = Math.max(0, Math.min(Math.round(rate * share * morale), reserve, room));
+      if (cut) drawn.set(op.field, (drawn.get(op.field) ?? 0) + cut);
+      const bin = Math.max(0, Number(op.bin) || 0) + cut;
+      plan.fieldOps.push({ id: op.id, bin });
+      rows.push({
+        system: system.id, where: 'field', kind: op.kind, staffing: share,
+        yields: { metals: cut },
+        note: blind ? 'unsurveyed — half yield' : reserve <= 0 ? 'worked out' : null,
+      });
+      if (reserve <= 0 && cut === 0) bottlenecks.push(`${system.id}: a field is worked out`);
+      if (room <= 0 && cut === 0) bottlenecks.push(`${system.id}: a bin is full — no hauler`);
+    }
+    for (const field of system.fields ?? []) {
+      const drawnHere = drawn.get(field.id) ?? 0;
+      if (drawnHere) plan.fields.push({ id: field.id, reserve: Math.max(0, Number(field.reserve ?? 0) - drawnHere) });
+    }
+    // — the lift: ore leaves a bin only if something in this system carries it. A **silo** on
+    //   the station is the one thing that makes a bin bigger.
+    const totalBin = ops.reduce((sum, op) => sum
+      + Math.max(0, plan.fieldOps.find((entry) => entry.id === op.id)?.bin ?? 0), 0);
+    const haulers = state.fleets
+      .filter((fleet) => fleet.system === system.id && fleet.seat === seatId && !fleet.move)
+      .reduce((sum, fleet) => sum + fleet.ships.reduce((load, ship) => load + (SHIPS[ship.type]?.capacity ?? 0), 0), 0);
+    const relayed = (system.station?.modules ?? []).some((entry) => MODULES[entry.key]?.relay) ? 10_000 : 0;
+    // A station always sends its own shuttle down to a field: five ore a turn, so a platform is
+    // never a dead end. A hauler is what turns five into thirty, and the relay what removes the
+    // haul altogether — the bottleneck stays, but a captain is never stuck with a full bin.
+    const shuttle = system.station ? 5 : 0;
+    const lift = haulers + relayed + shuttle;
+    const landed = Math.max(0, Math.min(totalBin, lift));
+    totals.metals += landed;
+    // Drain the bins in build order, so the same turn always lands the same ore.
+    let left = landed;
+    for (const op of ops) {
+      const entry = plan.fieldOps.find((item) => item.id === op.id);
+      if (!entry || !left) continue;
+      const take = Math.min(entry.bin, left);
+      entry.bin -= take;
+      left -= take;
+    }
+    if (totalBin - landed > 0) {
+      bottlenecks.push(`${system.id}: ${Math.round(totalBin - landed)} ore waits in orbit — no hauler`);
+      rows.push({ system: system.id, where: 'field', kind: 'haul', yields: {}, note: `${Math.round(totalBin - landed)} held` });
+    }
+    if (landed) rows.push({ system: system.id, where: 'field', kind: 'landed', yields: { metals: landed } });
+  }
+
+  // — a seat is never dead in place: the yard will always lay down a **prospector** for no ore (see
+  //   the queue step), so the ore economy cannot be lost, only delayed. Nothing else is free.
+
+  // — gas: piped, so it arrives with nothing in the sky but the scoop itself.
+  for (const system of state.systems) {
+    if (system.owner !== seatId) continue;
+    for (const op of system.gasOps ?? []) {
+      const density = Math.max(1, Math.min(3, Number(op.density) || 1));
+      const rate = op.kind === 'condenser' ? density * 3 : 1 + 2 * density;
+      const share = staff.opShare[op.id] ?? 1;
+      const gas = Math.max(0, Math.round(rate * share * morale));
+      totals.volatiles += gas;
+      rows.push({ system: system.id, where: 'bank', kind: op.kind, staffing: share, yields: { volatiles: gas } });
+    }
+  }
+
+  // — modules: yields, conversions and the upkeep they cost whether they run or not.
+  for (const system of stationsOf(state, seatId)) {
+    for (const module of stationOf(system).modules ?? []) {
+      const entry = MODULES[module.key];
+      if (!entry) continue;
+      const share = staff.moduleShare[`${system.id}:${module.key}`] ?? 1;
+      const tier = Math.max(1, Math.min(3, Number(module.tier) || 1));
+      const yields = moduleYieldOf(module.key, tier);
+      const out = {};
+      for (const [resource, value] of Object.entries(yields)) {
+        // A farm feeds people whatever their mood: food is the one yield morale does not scale,
+        // or a crew at its beds would starve itself one bad turn at a time.
+        const share2 = resource === 'food' ? share : share * morale;
+        out[resource] = Math.max(0, Math.round(value * share2));
+        totals[resource] = (totals[resource] ?? 0) + out[resource];
+      }
+      if (entry.convert) {
+        const rate = Math.round(share * morale * 4);
+        // Air is for the crew before it is for industry. A refinery burns a volatile for every four
+        // ore it smelts, and a seat that lets it do so while its people are short is smelting its
+        // own atmosphere — measured: the seats that lost crew held fifty banks and seven refineries.
+        const crewGas = Math.ceil(Math.max(0, Math.round(Number(seat.crew) || 0)) * CREW.volatiles);
+        const spare = Math.max(0, Math.floor(((seat.stock.volatiles ?? 0) + totals.volatiles - crewGas) * 0.75));
+        const oreWant = Math.min(rate, Math.max(0, seat.stock.metals ?? 0), spare * 4);
+        const gasWant = oreWant ? Math.max(1, Math.ceil(oreWant / 4)) : 0;
+        const made = Math.round((oreWant / 4) * 2);
+        if (made > 0) {
+          out.alloys = made;
+          totals.alloys += made;
+          totals.metals -= oreWant;
+          totals.volatiles -= gasWant;
+        }
+        rows.push({ system: system.id, where: 'berth', kind: module.key, staffing: share, consumes: { metals: oreWant, volatiles: gasWant }, yields: { alloys: made } });
+      } else if (Object.keys(out).length) {
+        rows.push({ system: system.id, where: 'berth', kind: module.key, staffing: share, yields: out });
+      }
+      for (const [resource, value] of Object.entries(entry.upkeep ?? {})) {
+        totals[resource] = (totals[resource] ?? 0) - value;
+      }
+      if (share < 1) bottlenecks.push(`${system.id}: ${entry.label} understaffed (${Math.round(share * 100)} %)`);
+    }
+  }
+
+  // — operation upkeep, then the crew's own needs. Food and air are taken last because they
+  //   are what a captain must answer for: a shortfall is attrition, not a warning.
+  for (const system of state.systems) {
+    if (system.owner !== seatId) continue;
+    for (const op of [...(system.fieldOps ?? []), ...(system.gasOps ?? [])]) {
+      const entry = MODULES[op.kind];
+      for (const [resource, value] of Object.entries(entry?.upkeep ?? {})) {
+        totals[resource] = (totals[resource] ?? 0) - value;
+      }
+    }
+  }
+  const crew = Math.max(0, Math.round(Number(seat?.crew) || 0));
+  const needFood = crew * CREW.food;
+  const needGas = Math.ceil(crew * CREW.volatiles);
+  totals.food -= needFood;
+  totals.volatiles -= needGas;
+  rows.push({ where: 'seat', kind: 'life support', consumes: { food: needFood, volatiles: needGas } });
+
+  return { totals, rows, bottlenecks, staff, crew, housing: housingOf(state, seatId), plan, morale };
+}
+
+/**
+ * Bank one seat's economy: extraction, gas, modules, upkeep, life support, then the crew that
+ * lives on it. Returns the rows so the caller can say what happened.
+ */
+export function resolveEconomy(state, seatId) {
+  const income = incomeOf(state, seatId);
+  const seat = seatOf(state, seatId);
+  if (!seat) return income;
+  // A station left alone closes its shields again: a siege has to be pressed, not abandoned. The
+  // regrowth runs before the turn's salvos, so a fleet over a live station always meets the bubble
+  // it earned, and a fleet that knocked it down *this* turn still finds it down when it boards.
+  for (const system of stationsOf(state, seatId)) {
+    const station = stationOf(system);
+    if (!station) continue;
+    const ceiling = stationShieldMax(system);
+    const regen = STATION_DEFENCE.regenPerLevel * Math.max(1, stationLevel(system).level);
+    if (stationShieldOf(system) < ceiling) station.shield = Math.min(ceiling, stationShieldOf(system) + regen);
+    if (stationShieldOf(system) > 0) station.down = false;
+  }
+  const before = { ...seat.stock };
+  for (const [resource, value] of Object.entries(income.totals)) {
+    if (!Number.isFinite(value)) continue;
+    const next = Math.round((seat.stock[resource] ?? 0) + value);
+    // Energy is allowed to go negative: that is the fleet-mothball rule, and it lives in
+    // `resolveTurn`. Everything else is clamped, because a negative store is not a state.
+    seat.stock[resource] = resource === 'energy' ? next : Math.max(0, next);
+  }
+  // The bins and the reserves move only now, so a preview never spends a turn.
+  for (const system of state.systems) {
+    if (system.owner !== seatId) continue;
+    for (const op of system.fieldOps ?? []) {
+      const entry = income.plan.fieldOps.find((item) => item.id === op.id);
+      if (entry) op.bin = entry.bin;
+    }
+    for (const field of system.fields ?? []) {
+      const entry = income.plan.fields.find((item) => item.id === field.id);
+      if (entry) field.reserve = entry.reserve;
+    }
+  }
+  // Crew: grows into a free bed while there is food to spare, and shrinks when there is not.
+  const short = (before.food ?? 0) + income.totals.food < 0
+    || (before.volatiles ?? 0) + income.totals.volatiles < 0;
+  const housing = housingOf(state, seatId);
+  let crew = Math.max(0, Math.round(Number(seat.crew) || 0));
+  if (short) {
+    seat.hunger = (seat.hunger ?? 0) + 1;
+    seat.morale = Math.max(0.8, Number(seat.morale ?? 1) - CREW.moraleDown);
+    if (seat.hunger >= CREW.hungerTurns && crew > 0) {
+      crew -= 1;
+      seat.hunger = 0;
+      say(state, seatId, `${seat.name}: a crew member leaves — the station cannot feed the people it has.`);
+    }
+  } else {
+    seat.hunger = 0;
+    seat.morale = Math.min(1.2, Number(seat.morale ?? 1) + CREW.moraleUp);
+    // People arrive every other turn, as the worlds' populations do: growth that outruns the
+    // farms is how a station starves itself with a full larder next door. The tick lives on the
+    // seat so the cadence is the same whether the turn is resolved by the server or by a test.
+    seat.crewTick = !seat.crewTick;
+    if (seat.crewTick && crew < housing && (seat.stock.food ?? 0) >= 2) crew += CREW.growth;
+  }
+  seat.crew = crew;
+  surveyFields(state, seatId);
+  return income;
+}
+
+/**
+ * Prospecting: a parked hull of the seat surveys the nearest unsurveyed field in its system, one
+ * a turn. It costs nothing but the hull's time — a scout finally has a job, and an unsurveyed
+ * platform is a blind one (half yield).
+ */
+function surveyFields(state, seatId) {
+  for (const fleet of state.fleets) {
+    if (fleet.seat !== seatId || fleet.move || !fleet.ships.length) continue;
+    const system = state.systems.find((entry) => entry.id === fleet.system);
+    if (!system) continue;
+    const mark = fleet.station ?? { x: 0, y: 0, z: 0 };
+    const open = (system.fields ?? []).filter((field) => !(field.surveyed ?? []).includes(seatId));
+    if (!open.length) continue;
+    const near = (field) => Math.hypot((field.x ?? 0) - (mark.x ?? 0), (field.y ?? 0) - (mark.y ?? 0), (field.z ?? 0) - (mark.z ?? 0));
+    const nearest = open.reduce((best, field) => (!best || near(field) < near(best) ? field : best), null);
+    if (!nearest) continue;
+    nearest.surveyed = [...(nearest.surveyed ?? []), seatId];
+  }
 }
 
 /* -------------------------------------------------------------------- view -- */
@@ -2076,8 +3084,16 @@ export function viewFor(state, seatId) {
         ...system,
         colony: system.colony ? { pop: system.colony.pop, queue: [], progress: 0, hidden: true } : null,
         buildings: [],
+        // The station's shape is public — a captain can see a citadel from orbit — but its
+        // modules, its ore and its survey work are not.
+        station: system.station ? { level: system.station.level, modules: [] } : null,
+        fields: (system.fields ?? []).map((field) => ({ ...field, reserve: 0, richness: 0, surveyed: [] })),
+        fieldOps: (system.fieldOps ?? []).map((op) => ({ ...op, bin: 0, blind: true })),
+        gasOps: [],
       }
       : system)),
+    // The seat's own economy, as rows: one truth, computed once on the server.
+    income: incomeOf(state, seatId),
     fleets: state.fleets.map((fleet) => (mine(fleet.seat)
       ? fleet
       : { id: fleet.id, seat: fleet.seat, system: fleet.system, move: fleet.move, ships: [], strength: fleetPower(fleet), hulls: fleet.ships.length })),

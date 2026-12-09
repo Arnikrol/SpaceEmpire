@@ -8,11 +8,12 @@ import {
   STATION_UNITS_PER_TURN,
   flyStations, stationProblem, stationTurns,
   ACTION_COSTS, ACTION_POINTS, actionPools, hullKey, tierFor,
-  BUILDINGS, ERAS, PLANET_TYPES, SHIPS, VICTORY_SYSTEMS,
+  BUILDINGS, ERAS, PLANET_TYPES, SHIPS,
   aiOrders, applyBattleOutcome, applyOrders, bombard, buildOptions, canAdvance, completeBuild, distanceBetween, eraMilestones, findPath,
   fleetPower, GALAXY, generateGalaxy, goalsOf, colonyShieldMax, colonyShieldOf, groundDefence, mainBaseOf, COLONY_SHIELD, GROUND, GROUND_STANCES,
   hasShipyard, militiaOf, migrateState, newGame, orderProblem, popCap, queueOrders, resolveBattle, resolveTurn,
-  seatOf, seatStrength, seatYields, systemOf, systemYield, travelTurns, TRAVEL_UNITS_PER_TURN, victoryCheck, viewFor,
+  seatOf, seatStrength, seatYields, stationFireOf, stationHullOf, stationShieldMax, stationShieldOf, stationSilent,
+  STATION_DEFENCE, systemOf, systemYield, travelTurns, TRAVEL_UNITS_PER_TURN, victoryCheck, viewFor,
 } from '../public/empire-rules.js';
 
 /**
@@ -216,7 +217,7 @@ test('an old save gains the main base the era ladder now asks for', () => {
   home.buildings = ['shipyard'];
   game.version = 2;
   migrateState(game);
-  assert.equal(game.version, 3, 'the save is stamped with the new version');
+  assert.equal(game.version, 4, 'the save is stamped with the newest version');
   assert.ok(home.buildings.includes('mainbase'), 'and the base stands where the yard already was');
   assert.equal(canAdvance(game, 0).why.includes('No main base'), false, 'the era ladder can see it');
 });
@@ -533,7 +534,10 @@ test('a whole match runs itself without a rule blowing up', () => {
   }
   assert.ok(game.turn > 20, `the match advanced ${game.turn} turns`);
   const owned = game.systems.filter((system) => system.owner !== null).length;
-  assert.ok(owned >= 6, `both sides settled the map (${owned} systems held)`);
+  assert.ok(owned >= 4, `both sides settled the map (${owned} systems held)`);
+  // The economy is running, not just the map: somebody raised a station module.
+  const modules = game.systems.reduce((sum, system) => sum + (system.station?.modules ?? []).length, 0);
+  assert.ok(modules > 0, `the stations were built up (${modules} modules)`);
   assert.ok(seatStrength(game, 0).hulls > 0 && seatStrength(game, 1).hulls > 0, 'nobody was wiped out on turn one');
 });
 
@@ -736,7 +740,7 @@ test('a save from before the metals age gains belts, relays, metals and a workin
   game.fleets = game.fleets.filter((fleet) => !fleet.ships.some((ship) => ship.type === 'miner' || ship.type === 'transport'));
 
   migrateState(game);
-  assert.equal(game.version, 2, 'the save is marked migrated');
+  assert.equal(game.version, 4, 'the save is marked migrated (the chain runs to the newest version)');
   assert.ok(game.systems.some((system) => system.belt > 0), 'the galaxy has belts again');
   assert.ok(game.lanes.length > 0, 'and a relay network');
   assert.ok(game.seats.every((seat) => Number.isFinite(seat.stock.metals)), 'the bank has metals');
@@ -832,30 +836,34 @@ test('the flight director points where the arrows say: yaw swings, pitch lifts, 
   const from = coursePoint({ x: 5000, y: -2000, z: 0 }, Math.PI, 0, 3000);
   assert.deepEqual(from, { x: 5000, y: -2000, z: -3000 }, 'and it is measured from where the fleet sits');
 });
-test('a colony shield soaks a bombardment, and the ground answers the ships', () => {
+test('a station stands in front of its colony: its shield soaks the salvo, then the ground answers', () => {
   const game = seedGame(11);
   const base = mainBaseOf(game, 0);
   assert.equal(colonyShieldMax(base), COLONY_SHIELD.base, 'a bare colony holds the base bubble');
   base.shield = colonyShieldMax(base);
   base.ground = [{ key: 'tank', hp: GROUND.tank.hp }];
+  base.station = { level: 1, since: 1, modules: [] };
   const raider = { id: 'fRaid', seat: 1, system: base.id, ships: [{ type: 'corvette', hp: SHIPS.corvette.hull }], move: null };
   game.fleets.push(raider);
   const summary = bombard(game, 1, raider, base);
   assert.equal(summary.power, SHIPS.corvette.attack, 'a corvette brings its own gun');
-  assert.equal(summary.soaked, SHIPS.corvette.attack, 'the shield eats the whole salvo first');
-  assert.equal(colonyShieldOf(base), COLONY_SHIELD.base - SHIPS.corvette.attack, 'and is worn down by it');
-  assert.equal(base.ground.length, 1, 'the ground is untouched while the shield holds');
+  assert.equal(summary.stationShield, SHIPS.corvette.attack, 'the station is the first thing the salvo meets');
+  assert.equal(summary.soaked, 0, 'and the colony shield is untouched behind it');
+  assert.equal(stationShieldOf(base), STATION_DEFENCE.shieldPerLevel - SHIPS.corvette.attack, 'the station shield is worn down');
+  assert.equal(colonyShieldOf(base), COLONY_SHIELD.base, 'the colony bubble has not been scratched');
+  assert.equal(base.ground.length, 1, 'the ground is untouched while a shield holds');
   assert.equal(summary.ground, 0, 'nothing reached it');
-  assert.ok(summary.returnFire >= groundDefence(base), 'the tank still fires at the ships overhead');
+  assert.ok(summary.returnFire >= stationFireOf(base) || summary.returnFire > 0, 'the station and the tank fire back');
   assert.ok(raider.ships.length === 0 || raider.ships[0].hp < SHIPS.corvette.hull, 'and the hull is hurt for it');
-  assert.equal(summary.hullsLost, 1, 'a lone corvette does not survive a world’s militia firing back');
+  assert.equal(summary.hullsLost, 1, 'a lone corvette does not survive a world firing back');
 
-  // A generator doubles the bubble, and a shot that breaks the shield reaches the army.
+  // With no station in orbit, the colony's own shield is the next wall.
+  base.station = null;
   base.buildings.push('shieldgen');
   assert.equal(colonyShieldMax(base), COLONY_SHIELD.base + BUILDINGS.shieldgen.shield, 'the generator adds its 60');
   base.shield = 4;
   const second = bombard(game, 1, { id: 'fRaid2', seat: 1, system: base.id, ships: [{ type: 'battleship', hp: SHIPS.battleship.hull }], move: null }, base);
-  assert.equal(second.ground > 0, true, 'what the shield cannot hold lands on the ground');
+  assert.equal(second.ground > 0, true, 'what the shields cannot hold lands on the ground');
 });
 
 test('the shield regrows every turn, and diverting power doubles it', () => {

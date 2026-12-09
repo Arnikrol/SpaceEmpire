@@ -64,10 +64,88 @@ export const SURFACE_TYPES = Object.freeze({
     sea: 0.0, snow: 1.2, flat: 0.8, trees: 0, water: { shallow: '#7a6aa0', deep: '#2b1f3a' },
     palette: { sea: '#2b1f3a', shore: '#4a3a5e', low: '#5b4570', mid: '#6b5285', high: '#7d5f96', dry: '#8e6fa4', rock: '#6a4f7d', peak: '#a98bc0', snow: '#d6c4e6' },
   },
+  desert: {
+    // The owner's arid world (2026-12-04): a lower sea so the hollows hold lakes, sand and stone in place of the green,
+    // a snow line only the ranges reach, and a fifth of the trees — the oases are where the palms stand.
+    sea: 0.2, snow: 0.85, flat: 0.62, trees: 0.2, water: { shallow: '#6fc0c8', deep: '#123c4a' },
+    palette: { sea: '#1d4a56', shore: '#d8c39a', low: '#c9b083', mid: '#b89a6e', high: '#a3835c', dry: '#c4a878', rock: '#9a8168', peak: '#b09a80', snow: '#efe6d6' },
+  },
 });
 
 /** The type's rules, with `terran` as the answer to a type this table has not met. */
 export const typeOf = (type) => SURFACE_TYPES[type] ?? SURFACE_TYPES.terran;
+
+/**
+ * The surface a world actually wears. Most worlds wear their own type; **one terran in five is arid** — a desert is
+ * the same plan of ground read as an arid world (the owner, 2026-12-04), and which terran is the world's own, hashed
+ * from its id so the same world is the same place every time it is opened.
+ */
+export function surfaceTypeOf(system) {
+  if (typeof system === 'string') return typeOf(system);
+  const type = system?.type ?? 'terran';
+  if (type !== 'terran') return typeOf(type) === SURFACE_TYPES.terran ? type : type;
+  const name = String(system?.id ?? '');
+  let hash = 2166136261;
+  for (let index = 0; index < name.length; index += 1) {
+    hash ^= name.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % 5 === 0 ? 'desert' : 'terran';
+}
+
+/**
+ * The world as the one map repeated — the owner's 2026-12-04 rule: *"use current map as a tile for a bigger map, do
+ * not scale anything, just add 10 more tiles"*. Four tiles across and three deep, and every odd tile is the map
+ * **mirrored** through the seam, so a coast meets a coast and a captain walks across without a cliff.
+ *
+ * `local(x, z)` is the world point read back onto the one map: the tile it falls in, its coordinates on that tile,
+ * and the map point (in [-span/2, span/2]) the mirror folds it to. `toWorld(mapX, mapZ, tileX, tileZ)` is the
+ * inverse, which is what `oreSeatCopies` needs to stand the map's own ore on every tile.
+ */
+export function tiledWorld(span, tilesX = 1, tilesZ = 1) {
+  const worldX = span * tilesX;
+  const worldZ = span * tilesZ;
+  const fold = (value, tiles) => {
+    const edge = -((tiles * span) / 2);
+    const slot = Math.min(tiles - 1, Math.max(0, Math.floor((value - edge) / span)));
+    const within = Math.min(span, Math.max(0, value - edge - slot * span));
+    const mirrored = slot % 2 === 1;
+    return { tile: slot, u: within, map: (mirrored ? span - within : within) - span / 2 };
+  };
+  return Object.freeze({
+    span,
+    tilesX,
+    tilesZ,
+    worldX,
+    worldZ,
+    local(x, z) {
+      const ix = fold(x, tilesX);
+      const iz = fold(z, tilesZ);
+      return { ux: ix.tile, uz: iz.tile, x: ix.map, z: iz.map };
+    },
+    toWorld(mapX, mapZ, tileX = 0, tileZ = 0) {
+      const u = Math.min(span, Math.max(0, mapX + span / 2));
+      const v = Math.min(span, Math.max(0, mapZ + span / 2));
+      const withinX = tileX % 2 === 1 ? span - u : u;
+      const withinZ = tileZ % 2 === 1 ? span - v : v;
+      return {
+        x: -(worldX / 2) + tileX * span + withinX,
+        z: -(worldZ / 2) + tileZ * span + withinZ,
+      };
+    },
+    /** The same inverse under the name the tiling tests read it by. */
+    at(mapX, mapZ, tileX = 0, tileZ = 0) {
+      return this.toWorld(mapX, mapZ, tileX, tileZ);
+    },
+    tiles() {
+      const all = [];
+      for (let iz = 0; iz < tilesZ; iz += 1) {
+        for (let ix = 0; ix < tilesX; ix += 1) all.push({ ix, iz });
+      }
+      return all;
+    },
+  });
+}
 
 /** A stable number from a world's own identity: its id, its type and its size, so a world's ground never changes. */
 export function surfaceSeed(system) {
